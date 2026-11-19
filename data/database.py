@@ -106,6 +106,21 @@ class AyakaDatabase:
                         weather_location TEXT
                     )
                 ''')
+
+                # Bật Row-Level Security (RLS) để khóa truy cập công khai qua Supabase API
+                for table in (
+                    "users",
+                    "web_sessions",
+                    "gacha_pity",
+                    "gacha_inventory",
+                    "chat_history",
+                    "guild_config",
+                    "scheduled_tasks",
+                ):
+                    try:
+                        await db.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
+                    except Exception as rls_err:
+                        logger.warning(f"Không thể bật RLS cho bảng {table}: {rls_err}")
             logger.info("Đã kết nối và khởi tạo Database PostgreSQL thành công!")
         except Exception as e:
             logger.error(f"Lỗi khởi tạo Database PostgreSQL: {e}")

@@ -643,6 +643,11 @@ class MusicCog(commands.Cog):
                     source = discord.PCMVolumeTransformer(source, volume=self.volumes.get(guild_id, 1.0))
                     self.track_started_at[guild_id] = time.monotonic()
                     vc.play(source, after=lambda e, gid=guild_id, s=song: self._after_play(gid, s, e))
+                    dave_ready = getattr(getattr(vc, '_connection', None), 'can_encrypt', None)
+                    logger.info(
+                        f"[Guild {guild_id}] Bắt đầu phát ({song['source']}): {song['title']} "
+                        f"| protocol={song.get('protocol')} | dave_ready={dave_ready}"
+                    )
                 except Exception as e:
                     logger.error(f"[Guild {guild_id}] Lỗi khởi tạo phát nhạc cho '{song.get('title')}': {e}", exc_info=True)
                     self.current_song.pop(guild_id, None)
@@ -687,7 +692,7 @@ class MusicCog(commands.Cog):
         vc = ctx.voice_client
         try:
             if vc is None:
-                await voice_channel.connect(timeout=20.0, reconnect=True, self_deaf=True)
+                await voice_channel.connect(timeout=20.0, reconnect=True)
             elif vc.channel != voice_channel:
                 await vc.move_to(voice_channel)
             await ctx.reply(f"🎵 Ayaka đã vào kênh thoại **{voice_channel.name}** rồi đây!")
@@ -715,7 +720,7 @@ class MusicCog(commands.Cog):
 
         try:
             if vc is None:
-                vc = await voice_channel.connect(timeout=20.0, reconnect=True, self_deaf=True)
+                vc = await voice_channel.connect(timeout=20.0, reconnect=True)
             elif vc.channel != voice_channel:
                 await vc.move_to(voice_channel)
         except Exception as e:

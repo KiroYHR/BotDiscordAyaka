@@ -113,11 +113,11 @@ async def ask_ayaka(channel_id: int, user_name: str, message_text: str) -> str:
     base_delay = 2
     for attempt in range(max_retries):
         try:
-            # Chạy đồng bộ trong ThreadPool và giới hạn thời gian chạy tối đa 12s để tránh treo
+            # Chạy đồng bộ trong ThreadPool và giới hạn thời gian chạy tối đa 25s để tránh treo
             loop = asyncio.get_running_loop()
             response = await asyncio.wait_for(
                 loop.run_in_executor(None, send_sync),
-                timeout=12.0
+                timeout=25.0
             )
             
             reply = response.text or "Ayaka lắng nghe cậu... nhưng có một làn gió tuyết thoảng qua. Cậu có thể nhắc lại được không? 🌸"
