@@ -1,9 +1,10 @@
-# pyrefly: ignore [missing-import]
 import asyncpg
 import json
 import logging
 import math
 import os
+from datetime import datetime, timedelta
+import pytz
 
 logger = logging.getLogger("AyakaDatabase")
 
@@ -129,7 +130,7 @@ class AyakaDatabase:
             if row:
                 try:
                     return json.loads(row['history_json'])
-                except:
+                except Exception:
                     return []
             return []
 
@@ -193,10 +194,6 @@ class AyakaDatabase:
 
     async def claim_daily(self, user_id: str) -> dict:
         """Thực hiện điểm danh hàng ngày tăng Hảo cảm."""
-        import time
-        from datetime import datetime, timedelta
-        import pytz
-        
         user_id = str(user_id)
         if not self.pool: return {"success": False, "msg": "Không thể kết nối DB."}
         
@@ -250,10 +247,6 @@ class AyakaDatabase:
             return {"success": True, "streak": streak, "affection": affection, "affection_gained": affection_gained, "primos_gained": primos_gained}
 
     async def claim_monthly(self, user_id: str) -> dict:
-        import time
-        from datetime import datetime, timedelta
-        import pytz
-        
         user_id = str(user_id)
         if not self.pool: return {"success": False, "msg": "Không thể kết nối DB."}
         
@@ -337,7 +330,6 @@ class AyakaDatabase:
             logger.error(f"Lỗi khi xóa lịch trình: {e}")
             return False
 
-# Tạo một instance duy nhất (Singleton pattern) để dùng chung
     async def save_session(self, session_id, user_id, discord_data):
         """Lưu phiên bản web dashboard session."""
         if not self.pool:
@@ -370,4 +362,5 @@ class AyakaDatabase:
             logger.error(f"Lỗi get_session: {e}")
         return None
 
+# Tạo một instance duy nhất (Singleton pattern) để dùng chung
 db_manager = AyakaDatabase()

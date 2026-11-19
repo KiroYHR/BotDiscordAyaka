@@ -6,10 +6,13 @@ __pycache__/
 # Environment secrets
 .env
 
-# Audio temporary files
+# Audio & temporary files
 temp_audio/
+temp_docs/
 *.mp3
 *.wav
 *.webm
+*.log
 ayaka_data.db
+data/ayaka_data.db
 ffmpeg.exe

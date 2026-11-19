@@ -146,18 +146,28 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // Khởi chạy ngay lần đầu
+    // Khởi chạy dữ liệu ban đầu và cập nhật định kỳ
     createParticles();
     fetchStatus();
     fetchMusic();
     updateMood();
+    window.loadChannels();
+    window.loadSchedules();
+    window.fetchLeaderboard();
+    window.fetchUserProfile();
 
-    // Tự động cập nhật mỗi 3 giây (Dữ liệu)
+    // Kiểm tra URL Hash để mở đúng tab
+    if (window.location.hash) {
+        const hash = window.location.hash.substring(1);
+        if (['dashboard', 'schedule', 'leaderboard', 'gacha', 'system'].includes(hash)) {
+            window.switchTab(hash);
+        }
+    }
+
     setInterval(fetchStatus, 3000);
     setInterval(fetchMusic, 3000);
-
-    // Tự động đổi tâm trạng mỗi 10 giây
     setInterval(updateMood, 10000);
+    setInterval(window.fetchLeaderboard, 60000);
 });
 
 // --- Logic Custom Modal ---
@@ -211,16 +221,21 @@ let channelsData = [];
 window.loadChannels = function() {
     const guildSelect = document.getElementById('guild-select');
     const channelSelect = document.getElementById('channel-select');
-    
+    if (!guildSelect || !channelSelect) return;
+
     // Nếu dropdown guild đang trống, tải dữ liệu từ API
     if (guildSelect.options.length <= 1 && channelsData.length === 0) {
         fetch('/api/channels').then(res => res.json()).then(data => {
             channelsData = data;
-            const guilds = new Set();
-            data.forEach(c => guilds.add(c.guild_id));
-            
-            guilds.forEach(gid => {
-                const guildName = data.find(c => c.guild_id === gid).name.split(' (')[1].replace(')', '');
+            const seenGuilds = new Map();
+            data.forEach(c => {
+                if (!seenGuilds.has(c.guild_id)) {
+                    const fallbackGuild = (c.name.split(' (')[1] || '').replace(/\)$/, '');
+                    seenGuilds.set(c.guild_id, c.guild_name || fallbackGuild || c.guild_id);
+                }
+            });
+
+            seenGuilds.forEach((guildName, gid) => {
                 const opt = document.createElement('option');
                 opt.value = gid;
                 opt.textContent = guildName;
@@ -229,7 +244,7 @@ window.loadChannels = function() {
         });
         return;
     }
-    
+
     // Nếu user chọn máy chủ, lọc danh sách kênh
     const selectedGuild = guildSelect.value;
     channelSelect.innerHTML = '<option value="">-- Chọn Kênh --</option>';
@@ -237,7 +252,7 @@ window.loadChannels = function() {
         channelsData.filter(c => c.guild_id === selectedGuild).forEach(c => {
             const opt = document.createElement('option');
             opt.value = c.id;
-            opt.textContent = c.name.split(' ')[0]; // Lấy tên kênh
+            opt.textContent = c.channel_name || c.name.split(' ')[0];
             channelSelect.appendChild(opt);
         });
     }
@@ -330,22 +345,24 @@ window.deleteSchedule = function(id) {
     });
 };
 
-document.addEventListener('DOMContentLoaded', () => {
-    window.loadChannels();
-    window.loadSchedules();
-});
-
 // --- Logic Chuyển Tab (Navigation) ---
 window.switchTab = function(tabId) {
-    // Xóa active khỏi tất cả các nút
     document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.remove('active'));
-    // Ẩn tất cả các tab
     document.querySelectorAll('.tab-pane').forEach(tab => tab.classList.remove('active'));
-    
-    // Thêm active cho nút được bấm
-    document.getElementById('btn-tab-' + tabId).classList.add('active');
-    // Hiện tab tương ứng
-    document.getElementById('tab-' + tabId).classList.add('active');
+
+    const btn = document.getElementById('btn-tab-' + tabId);
+    const pane = document.getElementById('tab-' + tabId);
+    if (btn) btn.classList.add('active');
+    if (pane) pane.classList.add('active');
+
+    if (tabId === 'companion') {
+        window.initPixelArt();
+        if (window.gameEngine && typeof window.gameEngine.startLoop === 'function') {
+            window.gameEngine.startLoop();
+        }
+    } else if (tabId === 'gacha' && typeof loadGachaCollection === 'function') {
+        loadGachaCollection();
+    }
 };
 
 // --- Logic Bảng Xếp Hạng (Leaderboard) ---
@@ -397,20 +414,6 @@ window.fetchLeaderboard = async function() {
     }
 };
 
-document.addEventListener('DOMContentLoaded', () => {
-    window.fetchLeaderboard();
-    setInterval(window.fetchLeaderboard, 60000);
-    
-    // Kiểm tra URL Hash để mở đúng tab
-    if (window.location.hash) {
-        const hash = window.location.hash.substring(1); // Xóa dấu #
-        if (['dashboard', 'schedule', 'leaderboard', 'system'].includes(hash)) {
-            window.switchTab(hash);
-        }
-    }
-});
-
-
 // --- Logic Phase 9: Đăng Nhập & Hảo Cảm ---
 window.fetchUserProfile = async function() {
     try {
@@ -438,6 +441,11 @@ window.fetchUserProfile = async function() {
 };
 
 window.claimDaily = async function() {
+    const avatar = document.getElementById('ayaka-pixel-avatar');
+    if (avatar) {
+        avatar.click();
+    }
+
     const btn = document.getElementById('btn-daily-claim');
     btn.disabled = true;
     btn.textContent = 'Đang nhận...';
@@ -457,11 +465,6 @@ window.claimDaily = async function() {
     btn.disabled = false;
     btn.innerHTML = '<i class="fa-solid fa-gift"></i> Điểm Danh Ngay';
 };
-
-document.addEventListener('DOMContentLoaded', () => {
-    window.fetchUserProfile();
-});
-
 
 // --- Logic Giai Đoạn 10: Tương tác Pixel Art ---
 let pixelArtInitialized = false;
@@ -505,30 +508,4 @@ window.initPixelArt = function() {
     });
     
     pixelArtInitialized = true;
-};
-
-// Override lại hàm claimDaily để kết hợp hiệu ứng Pixel Art
-const originalClaimDaily = window.claimDaily;
-window.claimDaily = async function() {
-    // Kích hoạt hoạt ảnh vui vẻ
-    const avatar = document.getElementById('ayaka-pixel-avatar');
-    if (avatar) {
-        avatar.click(); // Giả lập click để Ayaka nhảy lên vui mừng
-    }
-    
-    // Chạy lại logic ban đầu
-    if (originalClaimDaily) {
-        await originalClaimDaily();
-    }
-};
-
-// Sửa switchTab để khởi tạo Pixel Art khi nhấn vào tab Đồng Hành
-const originalSwitchTab = window.switchTab;
-window.switchTab = function(tabId) {
-    if (originalSwitchTab) {
-        originalSwitchTab(tabId);
-    }
-    if (tabId === 'companion') {
-        window.initPixelArt();
-    }
 };

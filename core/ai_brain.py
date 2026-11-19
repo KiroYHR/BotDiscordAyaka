@@ -78,7 +78,7 @@ async def sync_history_to_db(channel_id: int):
                 parts = content.parts
                 if parts and len(parts) > 0 and hasattr(parts[0], 'text'):
                     history_data.append({"role": role, "text": parts[0].text})
-        except:
+        except Exception:
             pass
             
     if history_data:
@@ -113,8 +113,8 @@ async def ask_ayaka(channel_id: int, user_name: str, message_text: str) -> str:
     base_delay = 2
     for attempt in range(max_retries):
         try:
-            # Chạy đồng bộ trong ThreadPool và giới hạn thời gian chạy tối đa 10s để tránh treo
-            loop = asyncio.get_event_loop()
+            # Chạy đồng bộ trong ThreadPool và giới hạn thời gian chạy tối đa 12s để tránh treo
+            loop = asyncio.get_running_loop()
             response = await asyncio.wait_for(
                 loop.run_in_executor(None, send_sync),
                 timeout=12.0

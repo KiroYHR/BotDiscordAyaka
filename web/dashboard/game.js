@@ -32,6 +32,7 @@ class GameEngine {
             w: false, a: false, s: false, d: false
         };
 
+        this.rafId = null;
         this.init();
     }
 
@@ -53,7 +54,6 @@ class GameEngine {
 
             // Extract collision layer if exists
             this.collisionLayer = this.mapData.layers.find(l => l.name.toLowerCase() === 'collision');
-            console.log("Map Loaded:", this.mapData);
             
             // Adjust canvas size to map size if needed
             this.canvas.width = this.mapData.width * this.TILE_SIZE;
@@ -68,8 +68,11 @@ class GameEngine {
         // Setup input listeners
         this.setupInput();
 
-        // Start game loop for player movement
-        requestAnimationFrame(() => this.gameLoop());
+        // Chỉ chạy game loop khi tab Đồng Hành đang hiển thị
+        const companionTab = document.getElementById('tab-companion');
+        if (companionTab && companionTab.classList.contains('active')) {
+            this.startLoop();
+        }
     }
 
     renderMap() {
@@ -245,9 +248,20 @@ class GameEngine {
         camera.style.transform = `translate(${cameraX}px, ${cameraY}px) scale(${scale})`;
     }
 
+    startLoop() {
+        if (!this.rafId) {
+            this.rafId = requestAnimationFrame(() => this.gameLoop());
+        }
+    }
+
     gameLoop() {
+        const companionTab = document.getElementById('tab-companion');
+        if (!companionTab || !companionTab.classList.contains('active')) {
+            this.rafId = null;
+            return;
+        }
         this.updatePlayer();
-        requestAnimationFrame(() => this.gameLoop());
+        this.rafId = requestAnimationFrame(() => this.gameLoop());
     }
 }
 

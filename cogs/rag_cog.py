@@ -3,11 +3,9 @@ from discord.ext import commands
 import logging
 import asyncio
 import os
-import aiohttp
 from google import genai
 from google.genai import types
 from core import config
-from data.prompts import AYAKA_SYSTEM_PROMPT
 
 logger = logging.getLogger("AyakaRAG")
 
@@ -20,10 +18,11 @@ class RAGCog(commands.Cog):
             logger.error(f"Lỗi khởi tạo Gemini Client trong RAGCog: {e}")
             self.client = None
 
-    async def download_file(self, attachment: discord.Attachment) -> str:
-        """Tải file đính kèm xuống local tạm thời"""
+    async def download_file(self, message_id: int, attachment: discord.Attachment) -> str:
+        """Tải file đính kèm xuống local tạm thời với tên duy nhất."""
         os.makedirs("temp_docs", exist_ok=True)
-        file_path = os.path.join("temp_docs", attachment.filename)
+        safe_name = os.path.basename(attachment.filename)
+        file_path = os.path.join("temp_docs", f"{message_id}_{safe_name}")
         await attachment.save(file_path)
         return file_path
 
@@ -55,14 +54,15 @@ class RAGCog(commands.Cog):
             return
             
         msg = await ctx.reply("⏳ Đang tải tài liệu vào Tàng thư các của hiệp hội Yashiro...")
+        local_path = None
         
         try:
             # Tải file về local
-            local_path = await self.download_file(attachment)
+            local_path = await self.download_file(ctx.message.id, attachment)
             
             await msg.edit(content="⏳ Đang nạp tài liệu vào tiềm thức AI, cậu đợi tớ đọc xíu nhé (có thể mất vài chục giây)...")
             
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             
             def process_document():
                 # 1. Upload file to Gemini
@@ -89,10 +89,6 @@ class RAGCog(commands.Cog):
                 
             # Chạy trong Thread để tránh block bot
             answer = await loop.run_in_executor(None, process_document)
-            
-            # Xóa file local
-            if os.path.exists(local_path):
-                os.remove(local_path)
                 
             # Cắt bớt nếu câu trả lời quá dài (>2000 ký tự Discord limit)
             if len(answer) > 1950:
@@ -109,6 +105,12 @@ class RAGCog(commands.Cog):
                 if len(error_msg) > 1000:
                     error_msg = error_msg[:1000] + "... (Lỗi quá dài)"
                 await msg.edit(content=f"❌ Rất tiếc, tớ không thể đọc được tài liệu này. Chi tiết lỗi: {error_msg}")
+        finally:
+            if local_path and os.path.exists(local_path):
+                try:
+                    os.remove(local_path)
+                except Exception:
+                    pass
 
     @commands.command(name="summary", aliases=["tomtat", "hongbien"])
     async def summary(self, ctx, limit: int = 50):
@@ -144,7 +146,7 @@ class RAGCog(commands.Cog):
                 
             await msg.edit(content="⏳ Đang tổng hợp thành bản tin nội bộ...")
             
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             def process_summary():
                 sys_prompt = "Bạn là Kamisato Ayaka, một tiểu thư dễ thương, thanh lịch nhưng cũng rất hài hước. Hãy đóng vai một MC Bản Tin Nội Bộ, đọc đoạn lịch sử trò chuyện sau đây và tóm tắt lại những sự kiện, biến căng, hoặc những đoạn hội thoại nổi bật nhất. Sử dụng giọng văn hài hước, dễ thương, có emoji."
                 

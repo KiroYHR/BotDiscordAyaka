@@ -33,6 +33,7 @@ WMO_CODES_VI = {
 class SysCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self._last_checked_key = ""
         self.daily_greeting.start()
         
     def cog_unload(self):
@@ -45,6 +46,11 @@ class SysCog(commands.Cog):
             now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))
             current_time_str = now.strftime("%H:%M")
             current_date_str = now.strftime("%d/%m/%Y")
+
+            key = f"{current_date_str} {current_time_str}"
+            if key == self._last_checked_key:
+                return
+            self._last_checked_key = key
             
             # Lấy tất cả lịch trình
             schedules = await db_manager.get_schedules()
@@ -82,7 +88,7 @@ class SysCog(commands.Cog):
         message_text = None
         if client:
             try:
-                loop = asyncio.get_event_loop()
+                loop = asyncio.get_running_loop()
                 response = await loop.run_in_executor(
                     None, 
                     lambda: client.models.generate_content(model=config.GEMINI_MODEL_NAME, contents=full_prompt)
@@ -99,7 +105,7 @@ class SysCog(commands.Cog):
             if target_channel:
                 try:
                     await target_channel.send(message_text)
-                except:
+                except Exception:
                     pass
 
     async def _get_json(self, session: aiohttp.ClientSession, url: str, params: dict = None, retries: int = 2):
@@ -186,7 +192,7 @@ class SysCog(commands.Cog):
         )
         
         try:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             response = await loop.run_in_executor(
                 None, 
                 lambda: client.models.generate_content(model=config.GEMINI_MODEL_NAME, contents=full_prompt)
@@ -214,8 +220,9 @@ class SysCog(commands.Cog):
     async def sysinfo(self, ctx):
         """Báo cáo trạng thái phần cứng của máy chủ Host"""
         async with ctx.typing():
-            # CPU
-            cpu_usage = psutil.cpu_percent(interval=1)
+            # Chạy psutil.cpu_percent(interval=1) ở thread pool để tránh chặn event loop
+            loop = asyncio.get_running_loop()
+            cpu_usage = await loop.run_in_executor(None, psutil.cpu_percent, 1)
             cpu_count = psutil.cpu_count(logical=True)
             
             # RAM
@@ -256,15 +263,16 @@ class SysCog(commands.Cog):
             
             await ctx.send(embed=embed)
 
-async def setup(bot):
-    await bot.add_cog(SysCog(bot))
+
 class HelpSelect(discord.ui.Select):
     def __init__(self, bot):
         self.bot = bot
         options = [
             discord.SelectOption(label="Trợ Giúp Cơ Bản", description="Cách giao tiếp với Ayaka", emoji="🌸", value="basic"),
             discord.SelectOption(label="Âm Nhạc", description="Lệnh liên quan đến trình phát nhạc", emoji="🎵", value="music"),
-            discord.SelectOption(label="Cấp Độ & Bảng Xếp Hạng", description="Tính năng kinh nghiệm (EXP)", emoji="🏆", value="level"),
+            discord.SelectOption(label="Gacha & Minigame", description="Cầu nguyện đa vũ trụ & trò chơi", emoji="🌠", value="gacha"),
+            discord.SelectOption(label="Cấp Độ & Bảng Xếp Hạng", description="Kinh nghiệm (EXP) & Điểm danh", emoji="🏆", value="level"),
+            discord.SelectOption(label="Game & Tiện Ích AI", description="Tra cứu HoyoLab, đọc PDF, chỉnh ảnh", emoji="🎮", value="tools"),
             discord.SelectOption(label="Hệ Thống", description="Các lệnh về máy chủ và bot", emoji="⚙️", value="sys")
         ]
         super().__init__(placeholder="Chọn danh mục cần hướng dẫn...", min_values=1, max_values=1, options=options)
@@ -282,24 +290,47 @@ class HelpSelect(discord.ui.Select):
         elif self.values[0] == "music":
             embed.title = "🎵 Trợ Giúp Âm Nhạc"
             embed.description = (
-                "• `!play <tên bài>` hoặc `!p`: Tìm và phát nhạc.\n"
-                "• `!skip` hoặc `!s`: Bỏ qua bài hiện tại.\n"
-                "• `!stop` hoặc `!leave`: Dừng phát và rời kênh thoại.\n"
-                "• `!lyrics` hoặc `!loibaihat`: Tìm lời bài hát đang phát.\n"
+                "• `!join` (`!j`): Mời Ayaka vào kênh thoại.\n"
+                "• `!play <tên bài/link>` (`!p`): Tìm và phát nhạc.\n"
+                "• `!pause` / `!resume`: Tạm dừng hoặc phát tiếp.\n"
+                "• `!skip` (`!s`): Bỏ qua bài hiện tại.\n"
+                "• `!stop` (`!leave`, `!disconnect`): Dừng phát và rời kênh thoại.\n"
+                "• `!lyrics` (`!loibaihat`): Tìm lời bài hát đang phát.\n"
                 "*(Cậu cũng có thể dùng trực tiếp các nút bấm trên giao diện Trình Phát Nhạc nhé!)*"
             )
+        elif self.values[0] == "gacha":
+            embed.title = "🌠 Gacha & Minigame"
+            embed.description = (
+                "• `!gacha [1|10]` (`!quay`, `!roll`): Cầu nguyện nhân vật đa vũ trụ (Genshin, HSR, ZZZ).\n"
+                "• `!coinflip <cược> [sấp/ngửa]` (`!cf`, `!tungdongxu`): Tung đồng xu cược Nguyên Thạch.\n"
+                "• `!rps <cược>` (`!oantuti`): Oẳn tù tì cùng Ayaka.\n"
+                "• `!trivia` (`!dovui`): Đố vui kiến thức HoYoverse nhận 50 💎.\n"
+                f"• **Bộ sưu tập trên Web:** [{config.WEB_BASE_URL.split('://')[-1]}]({config.WEB_BASE_URL})"
+            )
         elif self.values[0] == "level":
-            embed.title = "🏆 Hệ Thống Cấp Độ"
+            embed.title = "🏆 Hệ Thống Cấp Độ & Quà"
             embed.description = (
                 "• Tương tác (nhắn tin) trong server sẽ giúp cậu nhận được EXP.\n"
                 "• `!rank`, `!level` hoặc `!capdo`: Xem Thẻ Cấp Độ của cậu hoặc người khác.\n"
-                f"• **Bảng Xếp Hạng:** Xem danh sách Top server tại [{config.WEB_BASE_URL.split('://')[-1]}/#leaderboard]({config.WEB_BASE_URL}/#leaderboard)"
+                "• `!daily` (`!diemdanh`): Điểm danh hằng ngày nhận Hảo Cảm + 160 💎.\n"
+                "• `!monthly` (`!thang`): Nhận quà hằng tháng + 1600 💎.\n"
+                f"• **Bảng Xếp Hạng:** [{config.WEB_BASE_URL.split('://')[-1]}/#leaderboard]({config.WEB_BASE_URL}/#leaderboard)"
+            )
+        elif self.values[0] == "tools":
+            embed.title = "🎮 Game & Tiện Ích AI"
+            embed.description = (
+                "• `!gs <UID>` / `!hsr <UID>` / `!zzz <UID>`: Tra cứu hồ sơ HoyoLab.\n"
+                "• `!askpdf [câu hỏi]` (`!doc`, `!hoitailieu`): Đọc và phân tích tài liệu đính kèm.\n"
+                "• `!summary [số tin]` (`!tomtat`, `!hongbien`): Tóm tắt cuộc trò chuyện trong kênh.\n"
+                "• `!filter <blur|contour|emboss|bw>` (`!boloc`): Áp dụng bộ lọc cho ảnh đính kèm."
             )
         elif self.values[0] == "sys":
             embed.title = "⚙️ Lệnh Hệ Thống"
             embed.description = (
                 "• `!ping`: Xem độ trễ kết nối.\n"
-                "• `!sysinfo`, `!hardware`: Trạng thái máy chủ Host.\n"
+                "• `!sysinfo`, `!hardware`, `!status`: Trạng thái máy chủ Host.\n"
+                "• `!help` (`!trogiup`, `!h`): Hiển thị bảng hướng dẫn này.\n"
+                "• `!testwelcome` *(Quản trị viên)*: Xem trước thiệp chào mừng."
             )
             
         await interaction.response.edit_message(embed=embed, view=self.view)

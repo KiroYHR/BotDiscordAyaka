@@ -41,7 +41,6 @@ class ImageCog(commands.Cog):
         - human: Chuyên tách người (cosplay) - Mặc định
         - anime: Chuyên tách ảnh anime 2D
         - hq: Chất lượng cao nhất (rất chậm)
-        - hq: Chất lượng cao nhất (rất chậm)
         """
         if not HAS_REMBG:
             await ctx.reply("❌ Rất tiếc, tính năng xóa phông nền AI (Rembg) tạm thời bị vô hiệu hóa do bộ nhớ của máy chủ đám mây miễn phí quá nhỏ (chỉ 512MB RAM), không đủ không gian để nạp lõi AI này.")
@@ -68,7 +67,7 @@ class ImageCog(commands.Cog):
 
         async with ctx.typing():
             try:
-                loop = asyncio.get_event_loop()
+                loop = asyncio.get_running_loop()
                 
                 def process_rmbg():
                     session = new_session(session_name)
@@ -109,7 +108,7 @@ class ImageCog(commands.Cog):
             
         async with ctx.typing():
             try:
-                loop = asyncio.get_event_loop()
+                loop = asyncio.get_running_loop()
                 
                 def process_image():
                     img = Image.open(io.BytesIO(image_bytes))

@@ -7,41 +7,16 @@ import random
 from io import BytesIO
 
 try:
-    from PIL import Image, ImageDraw, ImageFont, ImageFilter
+    from PIL import Image, ImageDraw, ImageFilter
     import aiohttp
+    from core.card_utils import ART_PATH, fit_text, load_font
     HAS_PIL = True
 except ImportError:
     HAS_PIL = False
 
 logger = logging.getLogger("AyakaWelcome")
 
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONT_DIR = os.path.join(ROOT_DIR, "assets", "fonts")
-ART_PATH = os.path.join(ROOT_DIR, "web", "dashboard", "assets", "emojis", "ayaka_model.png")
 CARD_W, CARD_H = 1100, 400
-
-
-def load_font(weight: str, size: int):
-    """Font Be Vietnam Pro đi kèm repo (hỗ trợ đầy đủ tiếng Việt, không phụ thuộc font hệ thống)."""
-    try:
-        return ImageFont.truetype(os.path.join(FONT_DIR, f"BeVietnamPro-{weight}.ttf"), size)
-    except Exception:
-        try:
-            return ImageFont.load_default(size=size)
-        except TypeError:
-            return ImageFont.load_default()
-
-
-def _fit_text(draw, text, weight, max_size, min_size, max_width):
-    """Thu nhỏ cỡ chữ cho vừa khung, nếu vẫn dài thì cắt kèm dấu …"""
-    for size in range(max_size, min_size - 1, -2):
-        font = load_font(weight, size)
-        if draw.textlength(text, font=font) <= max_width:
-            return text, font
-    font = load_font(weight, min_size)
-    while text and draw.textlength(text + "…", font=font) > max_width:
-        text = text[:-1]
-    return text + "…", font
 
 
 def render_welcome_card(avatar_bytes, display_name: str, username: str, guild_name: str, member_count: int) -> bytes:
@@ -125,10 +100,10 @@ def render_welcome_card(avatar_bytes, display_name: str, username: str, guild_na
     d = ImageDraw.Draw(overlay)
     tx, text_w = 320, 430
     d.text((tx, 92), "C H À O   M Ừ N G", font=load_font("Bold", 22), fill=(170, 220, 255, 255))
-    name, name_font = _fit_text(d, display_name, "ExtraBold", 58, 30, text_w)
+    name, name_font = fit_text(d, display_name, "ExtraBold", 58, 30, text_w)
     d.text((tx + 2, 165 + 3), name, font=name_font, fill=(10, 12, 40, 140), anchor="lm")
     d.text((tx, 165), name, font=name_font, fill=(255, 255, 255, 255), anchor="lm")
-    sub, sub_font = _fit_text(d, f"đã đến với {guild_name}", "Medium", 26, 18, text_w)
+    sub, sub_font = fit_text(d, f"đã đến với {guild_name}", "Medium", 26, 18, text_w)
     d.text((tx, 208), sub, font=sub_font, fill=(225, 232, 255, 255))
 
     badge_font = load_font("Bold", 20)

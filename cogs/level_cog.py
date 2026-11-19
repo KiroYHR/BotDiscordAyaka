@@ -7,36 +7,15 @@ from io import BytesIO
 import aiohttp
 import discord
 from discord.ext import commands
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
-from data.database import db_manager
 from core import config
+from core.card_utils import ART_PATH, fit_text, load_font
+from data.database import db_manager
 
 logger = logging.getLogger("AyakaLevel")
 
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONT_DIR = os.path.join(ROOT_DIR, "assets", "fonts")
-ART_PATH = os.path.join(ROOT_DIR, "web", "dashboard", "assets", "emojis", "ayaka_model.png")
 CARD_W, CARD_H = 1050, 360
-
-def load_font(weight: str, size: int):
-    try:
-        return ImageFont.truetype(os.path.join(FONT_DIR, f"BeVietnamPro-{weight}.ttf"), size)
-    except Exception:
-        try:
-            return ImageFont.load_default(size=size)
-        except TypeError:
-            return ImageFont.load_default()
-
-def _fit_text(draw, text, weight, max_size, min_size, max_width):
-    for size in range(max_size, min_size - 1, -2):
-        font = load_font(weight, size)
-        if draw.textlength(text, font=font) <= max_width:
-            return text, font
-    font = load_font(weight, min_size)
-    while text and draw.textlength(text + "…", font=font) > max_width:
-        text = text[:-1]
-    return text + "…", font
 
 def render_rank_card(avatar_bytes, display_name: str, username: str, rank_str: str, level: int, exp: int, exp_in_level: int, exp_needed: int, primogems: int) -> bytes:
     W, H = CARD_W, CARD_H
@@ -135,7 +114,7 @@ def render_rank_card(avatar_bytes, display_name: str, username: str, rank_str: s
     d.text((tx, 45), "H Ồ   S Ơ   R È N   L U Y Ệ N", font=load_font("Bold", 18), fill=(170, 220, 255, 255))
     
     # Tên & Username
-    name, name_font = _fit_text(d, display_name, "ExtraBold", 42, 26, 310)
+    name, name_font = fit_text(d, display_name, "ExtraBold", 42, 26, 310)
     d.text((tx + 2, 92 + 2), name, font=name_font, fill=(10, 12, 40, 140), anchor="lm")
     d.text((tx, 92), name, font=name_font, fill=(255, 255, 255, 255), anchor="lm")
     
@@ -318,7 +297,7 @@ class LevelCog(commands.Cog):
                 )
                 embed.add_field(name="🔥 Chuỗi Điểm Danh", value=f"**{streak} ngày**", inline=True)
                 embed.add_field(name="💖 Tổng Hảo Cảm", value=f"**{affection} trái tim**", inline=True)
-                embed.set_thumbnail(url=ctx.author.avatar.url if ctx.author.avatar else None)
+                embed.set_thumbnail(url=ctx.author.display_avatar.url)
                 await ctx.reply(embed=embed)
             else:
                 await ctx.reply(f"❌ {result.get('msg')}")

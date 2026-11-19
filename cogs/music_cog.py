@@ -1,92 +1,110 @@
 import asyncio
 import logging
+import os
+import random
+import re
+import shlex
+import shutil
+import sys
+import time
+import urllib.parse
+
+import aiohttp
 import discord
 from discord.ext import commands
 import yt_dlp
-import aiohttp
-import urllib.parse
-import random
-import re
 
 logger = logging.getLogger("AyakaMusic")
 
-YTDL_OPTIONS = {
-    'format': 'bestaudio/best',
-    'outtmpl': '%(extractor)s-%(id)s-%(title)s.%(ext)s',
-    'restrictfilenames': True,
-    'noplaylist': True,
-    'nocheckcertificate': True,
-    'ignoreerrors': False,
-    'logtostderr': False,
-    'quiet': True,
-    'no_warnings': True,
-    'default_search': 'ytsearch',
-    'source_address': '0.0.0.0',
-    'extractor_args': {'youtube': {'player_client': ['android', 'web']}}
-}
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-FFMPEG_OPTIONS = {
-    'before_options': '-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5',
-    'options': '-vn'
-}
 
-ytdl = yt_dlp.YoutubeDL(YTDL_OPTIONS)
+def build_ytdl_options(default_search: str) -> dict:
+    """Tạo cấu hình yt-dlp tối ưu cho luồng âm thanh ổn định."""
+    opts = {
+        'outtmpl': '%(extractor)s-%(id)s-%(title)s.%(ext)s',
+        'restrictfilenames': True,
+        'noplaylist': True,
+        'nocheckcertificate': True,
+        'ignoreerrors': False,
+        'logtostderr': False,
+        'quiet': True,
+        'no_warnings': True,
+        'default_search': default_search,
+        'source_address': '0.0.0.0',
+    }
+    if default_search == 'ytsearch':
+        opts['format'] = (
+            'bestaudio[ext=webm]/bestaudio[ext=m4a]/'
+            'bestaudio[protocol^=http][protocol!=m3u8_native]/bestaudio/best'
+        )
+        # Ưu tiên client tv/web thay vì android để giảm yêu cầu PO token & lỗi 403
+        opts['extractor_args'] = {'youtube': {'player_client': ['tv', 'web']}}
+        cookies_file = os.getenv('YOUTUBE_COOKIES_FILE', '').strip()
+        if cookies_file and os.path.exists(cookies_file):
+            opts['cookiefile'] = cookies_file
+    else:
+        opts['format'] = (
+            'bestaudio[protocol=http]/'
+            'bestaudio[protocol^=http][protocol!=m3u8_native]/bestaudio/best'
+        )
+    return opts
+
 
 def format_duration(seconds):
-    if not seconds: return "00:00"
+    if not seconds:
+        return "00:00"
     m, s = divmod(int(seconds), 60)
     h, m = divmod(m, 60)
     if h > 0:
         return f"{h:02d}:{m:02d}:{s:02d}"
     return f"{m:02d}:{s:02d}"
 
+
 class MusicPlayerView(discord.ui.View):
     def __init__(self, cog, guild_id, suggestions=None):
         super().__init__(timeout=None)
         self.cog = cog
         self.guild_id = guild_id
-        
-        # Thêm Menu thả xuống Gợi ý (Row 2)
-        if suggestions and len(suggestions) > 0:
+
+        # Menu thả xuống gợi ý bài hát tương tự (Row 2)
+        if suggestions:
             options = []
-            for i, s in enumerate(suggestions[:5]):
-                desc = s.get('channel', 'YouTube')
-                if not desc: desc = "YouTube"
+            for s in suggestions[:5]:
+                desc = s.get('channel') or 'SoundCloud'
                 options.append(discord.SelectOption(
-                    label=s['title'][:90], # Discord giới hạn 100 ký tự
+                    label=s['title'][:90],
                     value=s['url'],
                     description=desc[:90],
                     emoji="🎵"
                 ))
-            
             if options:
                 select = discord.ui.Select(
-                    placeholder="🎶 Chọn bài hát gợi ý tương tự...", 
-                    options=options, 
+                    placeholder="🎶 Chọn bài hát gợi ý tương tự...",
+                    options=options,
                     row=2
                 )
                 select.callback = self.select_callback
                 self.add_item(select)
 
     async def select_callback(self, interaction: discord.Interaction):
-        # Khi người dùng chọn 1 bài từ danh sách gợi ý
         url = interaction.data['values'][0]
-        await interaction.response.send_message(f"🔍 Ayaka đang chuẩn bị bài hát gợi ý...", ephemeral=True)
-        
+        await interaction.response.send_message("🔍 Ayaka đang chuẩn bị bài hát gợi ý...", ephemeral=True)
+
         try:
             song_info = await self.cog.extract_info(url, interaction.user.mention)
             queue = self.cog.get_queue(self.guild_id)
             queue.append(song_info)
-            
+
             vc = interaction.guild.voice_client
             if not self.cog.is_playing.get(self.guild_id, False) and (not vc or not vc.is_playing()):
                 self.cog.bot.loop.create_task(self.cog._async_play_next(self.guild_id))
             else:
                 await self.cog.update_player_message(self.guild_id)
-                
+
             await interaction.edit_original_response(content=f"✅ Đã thêm **{song_info['title']}** vào hàng đợi!")
         except Exception as e:
-            logger.error(f"Lỗi gợi ý: {e}")
+            logger.error(f"Lỗi phát bài gợi ý: {e}")
             await interaction.edit_original_response(content="❌ Có lỗi xảy ra khi tải bài hát này.")
 
     @discord.ui.button(emoji="⏯️", style=discord.ButtonStyle.primary, row=0)
@@ -104,7 +122,8 @@ class MusicPlayerView(discord.ui.View):
     async def skip(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer()
         vc = interaction.guild.voice_client
-        if vc and vc.is_playing():
+        if vc and (vc.is_playing() or vc.is_paused()):
+            self.cog._manual_action[self.guild_id] = 'skip'
             vc.stop()
         else:
             await self.cog.update_player_message(self.guild_id)
@@ -113,12 +132,7 @@ class MusicPlayerView(discord.ui.View):
     async def stop(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer()
         vc = interaction.guild.voice_client
-        if vc:
-            self.cog.get_queue(self.guild_id).clear()
-            self.cog.is_playing[self.guild_id] = False
-            self.cog.current_song.pop(self.guild_id, None)
-            await vc.disconnect()
-        await self.cog.update_player_message(self.guild_id)
+        await self.cog._stop_playback(self.guild_id, vc)
 
     @discord.ui.button(emoji="🔀", style=discord.ButtonStyle.secondary, row=0)
     async def shuffle(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -133,7 +147,6 @@ class MusicPlayerView(discord.ui.View):
         await interaction.response.defer()
         current_loop = self.cog.loop_mode.get(self.guild_id, 0)
         self.cog.loop_mode[self.guild_id] = (current_loop + 1) % 3
-        # 0: Off, 1: Track, 2: Queue
         await self.cog.update_player_message(self.guild_id)
 
     @discord.ui.button(emoji="🔉", style=discord.ButtonStyle.secondary, row=1)
@@ -141,7 +154,6 @@ class MusicPlayerView(discord.ui.View):
         await interaction.response.defer()
         vc = interaction.guild.voice_client
         if vc and vc.source and isinstance(vc.source, discord.PCMVolumeTransformer):
-            # Giảm 20% âm lượng mỗi lần bấm cho rõ rệt
             vc.source.volume = max(0.1, round(vc.source.volume - 0.2, 1))
             self.cog.volumes[self.guild_id] = vc.source.volume
         await self.cog.update_player_message(self.guild_id)
@@ -151,27 +163,26 @@ class MusicPlayerView(discord.ui.View):
         await interaction.response.defer()
         vc = interaction.guild.voice_client
         if vc and vc.source and isinstance(vc.source, discord.PCMVolumeTransformer):
-            # Tăng 20% âm lượng mỗi lần bấm
             vc.source.volume = min(2.0, round(vc.source.volume + 0.2, 1))
             self.cog.volumes[self.guild_id] = vc.source.volume
         await self.cog.update_player_message(self.guild_id)
-        
+
     @discord.ui.button(emoji="📜", label="Lyrics", style=discord.ButtonStyle.success, row=1)
     async def lyrics(self, interaction: discord.Interaction, button: discord.ui.Button):
         current = self.cog.current_song.get(self.guild_id)
         if not current:
             await interaction.response.send_message("Không có bài hát nào đang phát.", ephemeral=True)
             return
-        
+
         await interaction.response.defer(ephemeral=True)
         lyrics_text = await self.cog.fetch_lyrics(current['title'])
         if not lyrics_text:
             await interaction.followup.send("Tớ không tìm thấy lời bài hát chuẩn cho bản remix/cover này! 😥", ephemeral=True)
             return
-        
+
         if len(lyrics_text) > 3000:
             lyrics_text = lyrics_text[:3000] + "..."
-            
+
         embed = discord.Embed(title=f"📜 {current['title']}", description=lyrics_text, color=discord.Color.blue())
         await interaction.followup.send(embed=embed, ephemeral=True)
 
@@ -179,83 +190,264 @@ class MusicPlayerView(discord.ui.View):
 class MusicCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-        self.song_queues = {} 
-        self.is_playing = {}  
-        self.current_song = {} 
-        self.loop_mode = {} 
-        self.volumes = {} 
-        self.player_messages = {} 
-        self.current_suggestions = {} # Cache gợi ý cho từng guild
+        self.ffmpeg_path = self._find_ffmpeg()
+        self._ensure_opus_loaded()
+
+        self.ytdl_yt = yt_dlp.YoutubeDL(build_ytdl_options('ytsearch'))
+        self.ytdl_sc = yt_dlp.YoutubeDL(build_ytdl_options('scsearch'))
+
+        self.song_queues = {}
+        self.is_playing = {}
+        self.current_song = {}
+        self.loop_mode = {}
+        self.volumes = {}
+        self.player_messages = {}
+        self.current_suggestions = {}
         self.last_text_channel = {}
-        
+        self.disconnect_tasks = {}
+        self.track_started_at = {}
+        self._manual_action = {}
+        self._play_locks = {}
+        self._http_session = None
+
+    def _find_ffmpeg(self) -> str:
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if ffmpeg_bin:
+            return ffmpeg_bin
+        local_ffmpeg = os.path.join(ROOT_DIR, "ffmpeg.exe")
+        if os.path.exists(local_ffmpeg):
+            return local_ffmpeg
+        return "ffmpeg"
+
+    def _ensure_opus_loaded(self):
+        if not discord.opus.is_loaded():
+            try:
+                discord.opus._load_default()
+            except Exception:
+                pass
+        if not discord.opus.is_loaded():
+            for lib_name in ('libopus.so.0', 'libopus.so', 'libopus.dylib', 'opus'):
+                try:
+                    discord.opus.load_opus(lib_name)
+                    if discord.opus.is_loaded():
+                        break
+                except Exception:
+                    continue
+
+        opus_status = "OK" if discord.opus.is_loaded() else "MISSING"
+        try:
+            import davey
+            davey_status = f"OK (v{getattr(davey, '__version__', 'installed')})"
+        except ImportError:
+            davey_status = "MISSING (Discord Voice E2EE/DAVE yêu cầu gói davey)"
+
+        if opus_status == "MISSING" or davey_status.startswith("MISSING"):
+            logger.warning(f"Audio init -> FFmpeg: {self.ffmpeg_path} | Opus: {opus_status} | davey: {davey_status}")
+        else:
+            logger.info(f"Audio init -> FFmpeg: {self.ffmpeg_path} | Opus: {opus_status} | davey: {davey_status}")
+
+    def cog_unload(self):
+        for task in self.disconnect_tasks.values():
+            if task and not task.done():
+                task.cancel()
+        self.disconnect_tasks.clear()
+        if self._http_session and not self._http_session.closed:
+            self.bot.loop.create_task(self._http_session.close())
+
+    async def _get_http_session(self) -> aiohttp.ClientSession:
+        if self._http_session is None or self._http_session.closed:
+            self._http_session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8))
+        return self._http_session
+
+    def _get_play_lock(self, guild_id: int) -> asyncio.Lock:
+        lock = self._play_locks.get(guild_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._play_locks[guild_id] = lock
+        return lock
+
+    def _cancel_idle_disconnect(self, guild_id: int):
+        task = self.disconnect_tasks.pop(guild_id, None)
+        if task and not task.done():
+            task.cancel()
+
     def get_queue(self, guild_id):
         if guild_id not in self.song_queues:
             self.song_queues[guild_id] = []
         return self.song_queues[guild_id]
 
-    async def extract_info(self, url, requester):
-        loop = asyncio.get_event_loop()
+    @staticmethod
+    def _get_ffmpeg_stderr():
         try:
-            data = await loop.run_in_executor(None, lambda: ytdl.extract_info(url, download=False))
-        except Exception as e:
-            logger.warning(f"Lỗi YouTube: {e}. Thử SoundCloud...")
-            fallback_opts = dict(YTDL_OPTIONS)
-            fallback_opts['default_search'] = 'scsearch'
-            fallback_ytdl = yt_dlp.YoutubeDL(fallback_opts)
-            data = await loop.run_in_executor(None, lambda: fallback_ytdl.extract_info(url, download=False))
-            
-        if 'entries' in data:
-            data = data['entries'][0]
-            
+            sys.stderr.fileno()
+            return sys.stderr
+        except Exception:
+            return None
+
+    def _build_ffmpeg_options(self, song: dict) -> dict:
+        protocol = (song.get('protocol') or '').lower()
+        is_hls = 'm3u8' in protocol or 'hls' in protocol
+
+        if is_hls:
+            args = ['-nostdin', '-loglevel', 'warning']
+        else:
+            args = [
+                '-nostdin', '-loglevel', 'warning',
+                '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5'
+            ]
+
+        headers = song.get('http_headers') or {}
+        user_agent = str(headers.get('User-Agent') or '').replace('\r', '').replace('\n', '').strip()
+        if user_agent:
+            args.extend(['-user_agent', user_agent])
+
+        referer = str(headers.get('Referer') or '').replace('\r', '').replace('\n', '').strip()
+        if referer:
+            args.extend(['-headers', f'Referer: {referer}\r\n'])
+
         return {
-            'url': data['url'],
-            'title': data.get('title', 'Unknown Title'),
-            'webpage_url': data.get('webpage_url', url),
-            'duration': data.get('duration', 0),
-            'thumbnail': data.get('thumbnail', ''),
-            'requester': requester
+            'before_options': shlex.join(args),
+            'options': '-vn'
         }
 
-    async def get_suggestions(self, title):
-        """Lấy danh sách bài hát gợi ý từ SoundCloud để tránh Rate Limit"""
-        loop = asyncio.get_event_loop()
-        search_opts = {'quiet': True, 'extract_flat': True}
+    async def _verify_stream_url(self, stream_url: str, http_headers: dict) -> bool:
+        """Kiểm tra nhanh xem URL stream có đọc được không (tránh HTTP 403/410 im lặng)."""
+        if not stream_url:
+            return False
+        headers = dict(http_headers or {})
+        headers['Range'] = 'bytes=0-1023'
+        try:
+            session = await self._get_http_session()
+            async with session.get(stream_url, headers=headers, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+                if resp.status in (200, 206):
+                    return True
+                logger.warning(f"Stream URL kiểm tra trước trả về HTTP {resp.status}")
+                return False
+        except Exception as e:
+            logger.warning(f"Lỗi kiểm tra trước Stream URL: {e}")
+            return False
+
+    async def _resolve_youtube_title(self, url: str) -> str:
+        """Lấy tiêu đề video YouTube qua oEmbed công khai khi yt-dlp bị chặn IP."""
+        try:
+            session = await self._get_http_session()
+            oembed = f"https://www.youtube.com/oembed?url={urllib.parse.quote(url, safe='')}&format=json"
+            async with session.get(oembed, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+                if resp.status == 200:
+                    payload = await resp.json()
+                    return payload.get('title', '')
+        except Exception as e:
+            logger.debug(f"Không lấy được oEmbed YouTube: {e}")
+        return ''
+
+    def _parse_ytdl_data(self, data: dict, original_query: str, requester: str, fallback_tried: bool = False) -> dict:
+        if not data:
+            raise ValueError("Không nhận được dữ liệu từ nguồn nhạc.")
+
+        if 'entries' in data:
+            entries = [e for e in data['entries'] if e]
+            if not entries:
+                raise ValueError("Không tìm thấy bài hát phù hợp.")
+            entry = entries[0]
+        else:
+            entry = data
+
+        stream_url = entry.get('url')
+        if not stream_url and entry.get('formats'):
+            audio_formats = [f for f in entry['formats'] if f.get('acodec') != 'none' and f.get('url')]
+            if audio_formats:
+                stream_url = audio_formats[-1]['url']
+
+        if not stream_url:
+            raise ValueError("Không trích xuất được URL âm thanh trực tiếp.")
+
+        extractor = (entry.get('extractor') or entry.get('extractor_key') or '').lower()
+        source = 'soundcloud' if 'soundcloud' in extractor else 'youtube'
+
+        return {
+            'url': stream_url,
+            'title': entry.get('title', 'Unknown Title'),
+            'webpage_url': entry.get('webpage_url') or original_query,
+            'duration': entry.get('duration') or 0,
+            'thumbnail': entry.get('thumbnail') or '',
+            'requester': requester,
+            'http_headers': entry.get('http_headers') or {},
+            'protocol': entry.get('protocol') or '',
+            'source': source,
+            'extracted_at': time.monotonic(),
+            'fallback_tried': fallback_tried,
+        }
+
+    async def extract_info(self, url: str, requester: str, prefer_soundcloud: bool = False) -> dict:
+        loop = asyncio.get_running_loop()
+
+        if prefer_soundcloud or 'soundcloud.com/' in url.lower():
+            data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(url, download=False))
+            return self._parse_ytdl_data(data, url, requester, fallback_tried=prefer_soundcloud)
+
+        try:
+            data = await loop.run_in_executor(None, lambda: self.ytdl_yt.extract_info(url, download=False))
+            song = self._parse_ytdl_data(data, url, requester, fallback_tried=False)
+
+            if song['source'] == 'youtube':
+                is_live_stream = await self._verify_stream_url(song['url'], song['http_headers'])
+                if not is_live_stream:
+                    logger.warning(f"YouTube stream bị từ chối cho '{song['title']}'. Thử fallback sang SoundCloud...")
+                    fb_data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(song['title'], download=False))
+                    return self._parse_ytdl_data(fb_data, url, requester, fallback_tried=True)
+
+            return song
+        except Exception as e:
+            logger.warning(f"Lỗi nguồn chính ({url}): {e}. Thử SoundCloud...")
+            search_term = url
+            if 'youtube.com/' in url.lower() or 'youtu.be/' in url.lower():
+                resolved_title = await self._resolve_youtube_title(url)
+                if resolved_title:
+                    search_term = resolved_title
+            data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(search_term, download=False))
+            return self._parse_ytdl_data(data, url, requester, fallback_tried=True)
+
+    async def get_suggestions(self, title: str):
+        """Lấy danh sách bài hát gợi ý từ SoundCloud để tránh Rate Limit."""
+        loop = asyncio.get_running_loop()
+        search_opts = {'quiet': True, 'no_warnings': True, 'extract_flat': True}
         search_ytdl = yt_dlp.YoutubeDL(search_opts)
         try:
-            clean_track = re.sub(r'\(.*?\) | \[.*?\]', '', title).strip()
-            clean_track = clean_track.replace("Official", "").replace("MV", "").strip()
-            
+            clean_track = re.sub(r'\(.*?\)|\[.*?\]', '', title).strip()
+            clean_track = re.sub(r'\b(Official|MV|Music Video|Lyric Video|Audio)\b', '', clean_track, flags=re.IGNORECASE).strip()
+            if not clean_track:
+                clean_track = title
+
             query = f"scsearch5:{clean_track}"
             data = await loop.run_in_executor(None, lambda: search_ytdl.extract_info(query, download=False))
-            
+
             suggestions = []
-            if 'entries' in data:
-                for e in data['entries']:
-                    if e.get('title') and e.get('url') and e.get('title') != title:
-                        suggestions.append({
-                            'title': e['title'],
-                            'url': e['url'],
-                            'channel': e.get('uploader', 'SoundCloud')
-                        })
+            for e in (data.get('entries') or []):
+                if e and e.get('title') and e.get('url') and e.get('title') != title:
+                    suggestions.append({
+                        'title': e['title'],
+                        'url': e['url'],
+                        'channel': e.get('uploader', 'SoundCloud')
+                    })
             return suggestions
         except Exception as e:
             logger.error(f"Lỗi get suggestions: {e}")
             return []
-        
-    async def update_player_message(self, guild_id):
+
+    async def update_player_message(self, guild_id: int):
         channel = self.last_text_channel.get(guild_id)
-        if not channel: return
-        
+        if not channel:
+            return
+
         current = self.current_song.get(guild_id)
         queue = self.get_queue(guild_id)
-        
+
         if not current and not queue:
-            # Ngừng phát
             embed = discord.Embed(title="⏹️ Trình phát nhạc đã dừng", color=discord.Color.dark_grey())
             if guild_id in self.player_messages:
                 try:
                     await self.player_messages[guild_id].edit(embed=embed, view=None)
-                except:
+                except Exception:
                     pass
                 del self.player_messages[guild_id]
             return
@@ -263,47 +455,52 @@ class MusicCog(commands.Cog):
         loop_icons = ["", "🔂 (Bật: 1 Bài)", "🔁 (Bật: Hàng Đợi)"]
         loop_status = loop_icons[self.loop_mode.get(guild_id, 0)]
         vol = int(self.volumes.get(guild_id, 1.0) * 100)
-        
+
+        guild = self.bot.get_guild(guild_id)
+        vc = guild.voice_client if guild else None
+        is_paused = bool(vc and vc.is_paused())
+
         embed = discord.Embed(color=0x99ccff)
         suggestions = []
-        
+
         if current:
             dur = format_duration(current["duration"])
-            embed.set_author(name="Đang phát hiện tại", icon_url=self.bot.user.avatar.url if self.bot.user.avatar else None)
+            author_label = "⏸️ Đang tạm dừng" if is_paused else "Đang phát hiện tại"
+            embed.set_author(
+                name=author_label,
+                icon_url=self.bot.user.avatar.url if self.bot.user.avatar else None
+            )
             embed.title = current["title"]
             embed.url = current.get("webpage_url", "")
-            
+
             desc = f"**Người gọi:** {current['requester']}\n"
             desc += f"**Thời lượng:** `{dur}` | **Âm lượng:** {vol}%\n"
             if loop_status:
                 desc += f"**Lặp lại:** {loop_status}\n"
             embed.description = desc
-            
+
             if current["thumbnail"]:
                 embed.set_thumbnail(url=current["thumbnail"])
-                
-            # Lấy bài hát gợi ý từ cache thay vì block luồng
+
             suggestions = self.current_suggestions.get(guild_id, [])
         else:
             embed.title = "Đang tải nhạc..."
 
-        # Danh sách chờ (Up Next)
         if queue:
             queue_str = ""
             for i, q in enumerate(queue[:10]):
                 dur = format_duration(q['duration'])
                 queue_str += f"**{i+1}.** {q['title']} `[{dur}]` - {q['requester']}\n"
-            
+
             if len(queue) > 10:
                 queue_str += f"\n*+ {len(queue) - 10} bài hát nữa trong hàng đợi...*"
-                
+
             embed.add_field(name="Up Next:", value=queue_str, inline=False)
         else:
             embed.add_field(name="Up Next:", value="*Trống*", inline=False)
 
         view = MusicPlayerView(self, guild_id, suggestions=suggestions)
-        
-        # Cập nhật hoặc gửi tin nhắn mới
+
         old_msg = self.player_messages.get(guild_id)
         if old_msg:
             try:
@@ -313,67 +510,197 @@ class MusicCog(commands.Cog):
                 pass
             except Exception as e:
                 logger.error(f"Lỗi edit player: {e}")
-                
-        # Nếu chưa có hoặc bị xóa, gửi mới
+
         new_msg = await channel.send(embed=embed, view=view)
         self.player_messages[guild_id] = new_msg
 
-    def play_next(self, guild_id):
-        self.bot.loop.create_task(self._async_play_next(guild_id))
-        
-    async def _async_play_next(self, guild_id):
-        queue = self.get_queue(guild_id)
-        current = self.current_song.get(guild_id)
-        lmode = self.loop_mode.get(guild_id, 0)
-        
-        if current:
-            if lmode == 1:
-                queue.insert(0, current)
-            elif lmode == 2:
-                queue.append(current)
-                
-        guild = self.bot.get_guild(guild_id)
-        if not guild or not guild.voice_client: return
-        vc = guild.voice_client
+    def _after_play(self, guild_id: int, song: dict, error):
+        asyncio.run_coroutine_threadsafe(
+            self._on_track_end(guild_id, song, error),
+            self.bot.loop
+        )
 
-        if len(queue) > 0:
-            self.is_playing[guild_id] = True
-            song = queue.pop(0)
-            self.current_song[guild_id] = song
-            
-            try:
-                source = discord.FFmpegPCMAudio(song['url'], executable="ffmpeg", **FFMPEG_OPTIONS)
-                # Bọc Transformer với volume hiện tại
-                source = discord.PCMVolumeTransformer(source, volume=self.volumes.get(guild_id, 1.0))
-                vc.play(source, after=lambda e: self.play_next(guild_id))
-            except Exception as e:
-                logger.error(f"Lỗi phát nhạc: {e}")
-                self.play_next(guild_id)
-                return
-                
-            await self.update_player_message(guild_id)
-            # Fetch gợi ý trong background sau khi cập nhật Player để tránh delay
-            self.bot.loop.create_task(self._fetch_and_update_suggestions(guild_id, song['title']))
-        else:
+    async def _on_track_end(self, guild_id: int, song: dict, error):
+        manual = self._manual_action.pop(guild_id, None)
+        elapsed = time.monotonic() - self.track_started_at.get(guild_id, time.monotonic())
+
+        if error:
+            logger.error(f"[Guild {guild_id}] Lỗi AudioPlayer khi phát '{song.get('title')}': {error}")
+
+        if manual == 'stop':
             self.is_playing[guild_id] = False
-            self.current_song.pop(guild_id, None)
-            self.current_suggestions.pop(guild_id, None)
-            await self.update_player_message(guild_id)
-            await asyncio.sleep(60)
-            if not self.is_playing.get(guild_id) and guild.voice_client:
-                await guild.voice_client.disconnect()
+            return
 
-    async def _fetch_and_update_suggestions(self, guild_id, title):
-        suggestions = await self.get_suggestions(title)
-        self.current_suggestions[guild_id] = suggestions
+        guild = self.bot.get_guild(guild_id)
+        vc = guild.voice_client if guild else None
+
+        # Nếu FFmpeg thoát quá sớm (< 3s) trên bài có thời lượng > 5s => luồng audio bị chặn/chết
+        if not manual and elapsed < 3.0 and song.get('duration', 0) > 5 and vc and vc.is_connected():
+            if song.get('source') == 'youtube' and not song.get('fallback_tried', False):
+                logger.warning(f"[Guild {guild_id}] Stream YouTube '{song['title']}' ngắt sớm sau {elapsed:.2f}s. Thử SoundCloud fallback...")
+                self.current_song.pop(guild_id, None)
+                try:
+                    fb_song = await self.extract_info(song['title'], song['requester'], prefer_soundcloud=True)
+                    fb_song['fallback_tried'] = True
+                    self.get_queue(guild_id).insert(0, fb_song)
+                except Exception as fb_err:
+                    logger.error(f"[Guild {guild_id}] Fallback SoundCloud thất bại cho '{song['title']}': {fb_err}")
+                    channel = self.last_text_channel.get(guild_id)
+                    if channel:
+                        try:
+                            await channel.send(f"⚠️ Không thể phát âm thanh cho **{song['title']}** (nguồn phát bị chặn). Đang bỏ qua...")
+                        except Exception:
+                            pass
+            else:
+                logger.error(f"[Guild {guild_id}] Stream thoát sớm sau {elapsed:.2f}s dù đã thử fallback: {song.get('title')}")
+                self.current_song.pop(guild_id, None)
+                channel = self.last_text_channel.get(guild_id)
+                if channel:
+                    try:
+                        await channel.send(f"⚠️ Không thể phát âm thanh cho **{song['title']}** (FFmpeg không đọc được luồng). Đang bỏ qua...")
+                    except Exception:
+                        pass
+
+        await self._async_play_next(guild_id)
+
+    async def _idle_disconnect(self, guild_id: int):
+        try:
+            await asyncio.sleep(60)
+            guild = self.bot.get_guild(guild_id)
+            if guild and guild.voice_client and not self.is_playing.get(guild_id) and not self.get_queue(guild_id):
+                await guild.voice_client.disconnect()
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.disconnect_tasks.pop(guild_id, None)
+
+    async def _stop_playback(self, guild_id: int, vc):
+        self._manual_action[guild_id] = 'stop'
+        self._cancel_idle_disconnect(guild_id)
+        self.get_queue(guild_id).clear()
+        self.is_playing[guild_id] = False
+        self.current_song.pop(guild_id, None)
+        self.current_suggestions.pop(guild_id, None)
+        if vc:
+            if vc.is_playing() or vc.is_paused():
+                vc.stop()
+            if vc.is_connected():
+                await vc.disconnect()
         await self.update_player_message(guild_id)
+
+    async def _async_play_next(self, guild_id: int):
+        retry_next = False
+
+        async with self._get_play_lock(guild_id):
+            guild = self.bot.get_guild(guild_id)
+            if not guild or not guild.voice_client or not guild.voice_client.is_connected():
+                self.is_playing[guild_id] = False
+                self.current_song.pop(guild_id, None)
+                return
+
+            vc = guild.voice_client
+            if vc.is_playing() or vc.is_paused():
+                return
+
+            queue = self.get_queue(guild_id)
+            prev_song = self.current_song.get(guild_id)
+            lmode = self.loop_mode.get(guild_id, 0)
+
+            if prev_song:
+                if lmode == 1:
+                    queue.insert(0, prev_song)
+                elif lmode == 2:
+                    queue.append(prev_song)
+
+            if len(queue) > 0:
+                self._cancel_idle_disconnect(guild_id)
+                self.is_playing[guild_id] = True
+                song = queue.pop(0)
+                self.current_song[guild_id] = song
+
+                # Làm mới URL nếu đã trích xuất quá 20 phút (thường gặp khi loop hoặc hàng đợi dài)
+                if time.monotonic() - song.get('extracted_at', 0) > 1200:
+                    try:
+                        refreshed = await self.extract_info(
+                            song.get('webpage_url') or song['title'],
+                            song['requester'],
+                            prefer_soundcloud=(song.get('source') == 'soundcloud')
+                        )
+                        refreshed['fallback_tried'] = song.get('fallback_tried', False)
+                        song = refreshed
+                        self.current_song[guild_id] = song
+                    except Exception as refresh_err:
+                        logger.warning(f"[Guild {guild_id}] Không thể làm mới URL cho '{song['title']}': {refresh_err}")
+
+                try:
+                    ffmpeg_opts = self._build_ffmpeg_options(song)
+                    source = discord.FFmpegPCMAudio(
+                        song['url'],
+                        executable=self.ffmpeg_path,
+                        stderr=self._get_ffmpeg_stderr(),
+                        **ffmpeg_opts
+                    )
+                    source = discord.PCMVolumeTransformer(source, volume=self.volumes.get(guild_id, 1.0))
+                    self.track_started_at[guild_id] = time.monotonic()
+                    vc.play(source, after=lambda e, gid=guild_id, s=song: self._after_play(gid, s, e))
+                except Exception as e:
+                    logger.error(f"[Guild {guild_id}] Lỗi khởi tạo phát nhạc cho '{song.get('title')}': {e}", exc_info=True)
+                    self.current_song.pop(guild_id, None)
+                    channel = self.last_text_channel.get(guild_id)
+                    if channel:
+                        try:
+                            await channel.send(f"❌ Không thể phát bài **{song.get('title')}**: `{str(e)[:120]}`")
+                        except Exception:
+                            pass
+                    retry_next = True
+
+                if not retry_next:
+                    await self.update_player_message(guild_id)
+                    self.bot.loop.create_task(self._fetch_and_update_suggestions(guild_id, song))
+            else:
+                self.is_playing[guild_id] = False
+                self.current_song.pop(guild_id, None)
+                self.current_suggestions.pop(guild_id, None)
+                await self.update_player_message(guild_id)
+                self._cancel_idle_disconnect(guild_id)
+                self.disconnect_tasks[guild_id] = self.bot.loop.create_task(self._idle_disconnect(guild_id))
+
+        if retry_next:
+            self.bot.loop.create_task(self._async_play_next(guild_id))
+
+    async def _fetch_and_update_suggestions(self, guild_id: int, song: dict):
+        suggestions = await self.get_suggestions(song['title'])
+        if self.current_song.get(guild_id) is song:
+            self.current_suggestions[guild_id] = suggestions
+            await self.update_player_message(guild_id)
+
+    @commands.command(name="join", aliases=["j"])
+    async def join(self, ctx):
+        if not ctx.guild:
+            await ctx.reply("Tớ chỉ có thể vào kênh thoại ở trong Máy Chủ (Server) thôi. 🌸")
+            return
+        if not ctx.author.voice:
+            await ctx.reply("Cậu phải vào một kênh thoại (Voice Channel) trước nhé! 🌸")
+            return
+
+        voice_channel = ctx.author.voice.channel
+        vc = ctx.voice_client
+        try:
+            if vc is None:
+                await voice_channel.connect(timeout=20.0, reconnect=True, self_deaf=True)
+            elif vc.channel != voice_channel:
+                await vc.move_to(voice_channel)
+            await ctx.reply(f"🎵 Ayaka đã vào kênh thoại **{voice_channel.name}** rồi đây!")
+        except Exception as e:
+            logger.error(f"Lỗi kết nối kênh thoại: {e}", exc_info=True)
+            await ctx.reply(f"❌ Không thể tham gia kênh thoại lúc này: `{str(e)[:120]}`")
 
     @commands.command(name="play", aliases=["p"])
     async def play(self, ctx, *, search: str = None):
         if not ctx.guild:
             await ctx.reply("Tớ chỉ có thể phát nhạc ở trong Máy Chủ (Server) thôi. 🌸")
             return
-            
+
         if not search:
             await ctx.reply("Cậu muốn tớ phát bài gì nào? Hãy gõ thêm tên bài hát nhé (VD: `!play Nhạc Lofi`) 🌸")
             return
@@ -381,44 +708,80 @@ class MusicCog(commands.Cog):
         if not ctx.author.voice:
             await ctx.reply("Cậu phải vào một kênh thoại (Voice Channel) trước thì tớ mới biết phải hát ở đâu chứ! 🌸")
             return
-            
+
         voice_channel = ctx.author.voice.channel
         vc = ctx.voice_client
         self.last_text_channel[ctx.guild.id] = ctx.channel
-        
-        if vc is None:
-            await voice_channel.connect()
-        elif vc.channel != voice_channel:
-            await vc.move_to(voice_channel)
-            
-        try: await ctx.message.delete(delay=2)
-        except: pass
-        
+
+        try:
+            if vc is None:
+                vc = await voice_channel.connect(timeout=20.0, reconnect=True, self_deaf=True)
+            elif vc.channel != voice_channel:
+                await vc.move_to(voice_channel)
+        except Exception as e:
+            logger.error(f"Lỗi kết nối kênh thoại: {e}", exc_info=True)
+            await ctx.reply(f"❌ Ayaka không thể kết nối vào kênh thoại: `{str(e)[:120]}` ❄️")
+            return
+
+        try:
+            await ctx.message.delete(delay=2)
+        except Exception:
+            pass
+
         status_msg = await ctx.send(f"🔍 Đang tìm kiếm: `{search}`...")
-        
+
         try:
             song_info = await self.extract_info(search, ctx.author.mention)
             queue = self.get_queue(ctx.guild.id)
             queue.append(song_info)
-            
+
             await status_msg.delete()
-            
-            if not self.is_playing.get(ctx.guild.id, False) and not ctx.voice_client.is_playing():
+
+            if not self.is_playing.get(ctx.guild.id, False) and not vc.is_playing():
                 self.bot.loop.create_task(self._async_play_next(ctx.guild.id))
             else:
                 await self.update_player_message(ctx.guild.id)
-                
+
         except Exception as e:
-            logger.error(f"Lỗi tìm nhạc: {e}")
-            await status_msg.edit(content=f"Tớ xin lỗi... Có lỗi hệ thống: `{str(e)[:100]}` ❄️")
+            logger.error(f"Lỗi tìm nhạc: {e}", exc_info=True)
+            await status_msg.edit(content=f"Tớ xin lỗi... Không tìm hoặc phát được bài này: `{str(e)[:100]}` ❄️")
+
+    @commands.command(name="pause")
+    async def pause(self, ctx):
+        vc = ctx.voice_client
+        if vc and vc.is_playing():
+            vc.pause()
+            await self.update_player_message(ctx.guild.id)
+            try:
+                await ctx.message.delete()
+            except Exception:
+                pass
+        else:
+            await ctx.reply("Hiện tại không có bản nhạc nào đang phát cả cậu ạ.")
+
+    @commands.command(name="resume")
+    async def resume(self, ctx):
+        vc = ctx.voice_client
+        if vc and vc.is_paused():
+            vc.resume()
+            await self.update_player_message(ctx.guild.id)
+            try:
+                await ctx.message.delete()
+            except Exception:
+                pass
+        else:
+            await ctx.reply("Trình phát nhạc hiện không ở trạng thái tạm dừng cậu ạ.")
 
     @commands.command(name="skip", aliases=["s"])
     async def skip(self, ctx):
         vc = ctx.voice_client
-        if vc and vc.is_playing():
+        if vc and (vc.is_playing() or vc.is_paused()):
+            self._manual_action[ctx.guild.id] = 'skip'
             vc.stop()
-            try: await ctx.message.delete()
-            except: pass
+            try:
+                await ctx.message.delete()
+            except Exception:
+                pass
         else:
             await ctx.reply("Hiện tại không có bản nhạc nào đang phát cả cậu ạ.")
 
@@ -426,32 +789,31 @@ class MusicCog(commands.Cog):
     async def stop(self, ctx):
         vc = ctx.voice_client
         if vc:
-            self.get_queue(ctx.guild.id).clear()
-            self.is_playing[ctx.guild.id] = False
-            self.current_song.pop(ctx.guild.id, None)
-            await vc.disconnect()
-            await self.update_player_message(ctx.guild.id)
-            try: await ctx.message.delete()
-            except: pass
+            self.last_text_channel[ctx.guild.id] = ctx.channel
+            await self._stop_playback(ctx.guild.id, vc)
+            try:
+                await ctx.message.delete()
+            except Exception:
+                pass
         else:
             await ctx.reply("Tớ không ở trong kênh thoại nào cả.")
 
     async def fetch_lyrics(self, track_name: str) -> str:
         try:
-            # Dọn dẹp tên bài hát tốt hơn: Xóa mọi thứ trong ngoặc đơn () hoặc ngoặc vuông []
-            clean_track = re.sub(r'\(.*?\) | \[.*?\]', '', track_name).strip()
-            # Xóa các từ khóa Official, MV, Remix nếu có
-            clean_track = clean_track.replace("Official", "").replace("MV", "").replace("Music Video", "").strip()
-            
+            clean_track = re.sub(r'\(.*?\)|\[.*?\]', '', track_name).strip()
+            clean_track = re.sub(r'\b(Official|MV|Music Video|Lyric Video|Audio)\b', '', clean_track, flags=re.IGNORECASE).strip()
+            if not clean_track:
+                clean_track = track_name
+
             track_encoded = urllib.parse.quote(clean_track)
             url = f"https://lrclib.net/api/search?track_name={track_encoded}"
-            
-            async with aiohttp.ClientSession() as session:
-                async with session.get(url, headers={'User-Agent': 'AyakaBot/1.0'}) as response:
-                    if response.status == 200:
-                        data = await response.json()
-                        if data and len(data) > 0:
-                            return data[0].get('plainLyrics')
+
+            session = await self._get_http_session()
+            async with session.get(url, headers={'User-Agent': 'AyakaBot/1.0'}) as response:
+                if response.status == 200:
+                    data = await response.json()
+                    if data:
+                        return data[0].get('plainLyrics')
         except Exception as e:
             logger.error(f"Lỗi khi tìm lyrics: {e}")
         return None
@@ -462,20 +824,21 @@ class MusicCog(commands.Cog):
         if not self.is_playing.get(guild_id, False) or guild_id not in self.current_song:
             await ctx.reply("🎵 Hiện tại Ayaka không phát bài nhạc nào cả cậu ạ.")
             return
-            
+
         current = self.current_song[guild_id]
-        await ctx.reply(f"🔍 Đang tìm lời bài hát **{current['title']}**...")
-        
+        status_msg = await ctx.reply(f"🔍 Đang tìm lời bài hát **{current['title']}**...")
+
         lyrics_text = await self.fetch_lyrics(current['title'])
         if not lyrics_text:
-            await ctx.send("Tớ không tìm thấy lời bài hát chuẩn cho bản phối này! 😥")
+            await status_msg.edit(content="Tớ không tìm thấy lời bài hát chuẩn cho bản phối này! 😥")
             return
-            
+
         if len(lyrics_text) > 3000:
             lyrics_text = lyrics_text[:3000] + "..."
-            
+
         embed = discord.Embed(title=f"📜 {current['title']}", description=lyrics_text, color=discord.Color.blue())
-        await ctx.send(embed=embed)
+        await status_msg.edit(content=None, embed=embed)
+
 
 async def setup(bot):
     await bot.add_cog(MusicCog(bot))

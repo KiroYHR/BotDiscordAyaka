@@ -1,10 +1,10 @@
-import sys
+import io
 import logging
+import sys
 import discord
 from discord.ext import commands
-from core import config
-from core import ai_brain
-import io
+from core import ai_brain, config
+from web.web_dashboard import start_web_server
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 
@@ -47,8 +47,6 @@ async def setup_hook():
         except Exception as e:
             logger.error(f"Lỗi khi tải module cogs.{extension}: {e}")
 
-from web.web_dashboard import start_web_server
-
 @bot.event
 async def on_ready():
     """Kích hoạt khi bot kết nối thành công đến Discord."""
@@ -64,9 +62,11 @@ async def on_ready():
         name="tiếng tuyết rơi & gió Inazuma 🌸❄️"
     )
     await bot.change_presence(status=discord.Status.online, activity=activity)
-    
-    # Khởi động Web Dashboard Server (Không block luồng chính)
-    bot.loop.create_task(start_web_server(bot, port=928))
+
+    # Khởi động Web Dashboard Server duy nhất một lần (tránh lỗi port khi reconnect)
+    if not getattr(bot, "_web_server_started", False):
+        bot._web_server_started = True
+        bot.loop.create_task(start_web_server(bot, port=928))
 
 async def send_split_message(channel: discord.abc.Messageable, text: str, reference=None):
     """Gửi tin nhắn an toàn, tự động chia nhỏ nếu vượt quá 1900 ký tự của Discord."""

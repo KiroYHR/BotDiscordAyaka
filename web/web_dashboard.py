@@ -1,14 +1,14 @@
 import os
-import json
 import logging
 import uuid
 from urllib.parse import urlencode
 from aiohttp import web
 import aiohttp
-import discord
 from core import config
+from data.database import db_manager
 
 logger = logging.getLogger("AyakaWeb")
+DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dashboard')
 
 
 
@@ -45,7 +45,7 @@ class WebDashboard:
         self.app.router.add_get('/gacha.js', self.serve_gacha_js)
         
         # Đường dẫn tuyệt đối để tránh lỗi không tìm thấy file
-        assets_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dashboard', 'assets')
+        assets_path = os.path.join(DASHBOARD_DIR, 'assets')
         self.app.router.add_static('/assets/', path=assets_path, name='assets')
         
         data_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
@@ -98,7 +98,6 @@ class WebDashboard:
                         return web.Response(text="Không thể lấy thông tin user từ Discord.", status=400)
                         
                     session_id = str(uuid.uuid4())
-                    from data.database import db_manager
                     await db_manager.save_session(session_id, user_data['id'], user_data)
                     
                     response = web.HTTPFound('/')
@@ -111,7 +110,6 @@ class WebDashboard:
         if not session_id:
             return web.json_response({"authenticated": False})
             
-        from data.database import db_manager
         session_data = await db_manager.get_session(session_id)
         if not session_data:
             return web.json_response({"authenticated": False})
@@ -120,7 +118,6 @@ class WebDashboard:
         user_id = session_data["user_id"]
         
         # Get from DB
-        from data.database import db_manager
         db_profile = await db_manager.get_user_profile(user_id)
         
         if not db_profile:
@@ -148,7 +145,6 @@ class WebDashboard:
         if not session_id:
             return web.json_response({"success": False, "msg": "Vui lòng đăng nhập trước!"})
             
-        from data.database import db_manager
         session_data = await db_manager.get_session(session_id)
         if not session_data:
             return web.json_response({"success": False, "msg": "Phiên đăng nhập hết hạn!"})
@@ -163,7 +159,6 @@ class WebDashboard:
         if not session_id:
             return web.json_response({"success": False, "msg": "Vui lòng đăng nhập trước!"})
             
-        from data.database import db_manager
         session_data = await db_manager.get_session(session_id)
         if not session_data:
             return web.json_response({"success": False, "msg": "Phiên đăng nhập hết hạn!"})
@@ -222,13 +217,14 @@ class WebDashboard:
                     channels.append({
                         "id": str(channel.id),
                         "name": f"#{channel.name} ({guild.name})",
+                        "channel_name": f"#{channel.name}",
+                        "guild_name": guild.name,
                         "guild_id": str(guild.id)
                     })
         return web.json_response(channels)
 
     async def api_get_schedules(self, request):
         """Lấy danh sách báo thức."""
-        from data.database import db_manager
         schedules = await db_manager.get_schedules()
         return web.json_response(schedules)
 
@@ -245,7 +241,6 @@ class WebDashboard:
             if not all([guild_id, channel_id, time_str, prompt]):
                 return web.json_response({"success": False, "error": "Thiếu dữ liệu"})
 
-            from data.database import db_manager
             success, err_msg = await db_manager.add_schedule(guild_id, channel_id, time_str, prompt, weather_location)
             if success:
                 return web.json_response({"success": True})
@@ -262,7 +257,6 @@ class WebDashboard:
             if not schedule_id:
                 return web.json_response({"success": False, "error": "Thiếu ID"})
                 
-            from data.database import db_manager
             success = await db_manager.delete_schedule(int(schedule_id))
             return web.json_response({"success": success})
         except Exception as e:
@@ -271,7 +265,6 @@ class WebDashboard:
 
     async def api_leaderboard(self, request):
         """Trả về danh sách top 50 người dùng có EXP cao nhất."""
-        from data.database import db_manager
         top_users = await db_manager.get_top_users(limit=50)
         
         result = []
@@ -300,7 +293,6 @@ class WebDashboard:
                 "msg": "Vui lòng đăng nhập để đồng bộ kho nhân vật của bạn!"
             })
             
-        from data.database import db_manager
         session_data = await db_manager.get_session(session_id)
         if not session_data:
             return web.json_response({
@@ -347,7 +339,6 @@ class WebDashboard:
         if not session_id:
             return web.json_response({"success": False, "msg": "Vui lòng đăng nhập Discord trước khi cầu nguyện!"})
             
-        from data.database import db_manager
         session_data = await db_manager.get_session(session_id)
         if not session_data:
             return web.json_response({"success": False, "msg": "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại!"})
@@ -371,30 +362,31 @@ class WebDashboard:
 
     # Các hàm phục vụ file tĩnh (Frontend)
     async def serve_index(self, request):
-        with open('web/dashboard/index.html', 'r', encoding='utf-8') as f:
+        with open(os.path.join(DASHBOARD_DIR, 'index.html'), 'r', encoding='utf-8') as f:
             return web.Response(text=f.read(), content_type='text/html')
-            
+
     async def serve_leaderboard(self, request):
         raise web.HTTPFound('/')
 
     async def serve_css(self, request):
-        with open('web/dashboard/style.css', 'r', encoding='utf-8') as f:
+        with open(os.path.join(DASHBOARD_DIR, 'style.css'), 'r', encoding='utf-8') as f:
             return web.Response(text=f.read(), content_type='text/css')
 
     async def serve_js(self, request):
-        with open('web/dashboard/app.js', 'r', encoding='utf-8') as f:
+        with open(os.path.join(DASHBOARD_DIR, 'app.js'), 'r', encoding='utf-8') as f:
             return web.Response(text=f.read(), content_type='application/javascript')
 
     async def serve_game_js(self, request):
-        with open('web/dashboard/game.js', 'r', encoding='utf-8') as f:
+        with open(os.path.join(DASHBOARD_DIR, 'game.js'), 'r', encoding='utf-8') as f:
             return web.Response(text=f.read(), content_type='application/javascript')
 
     async def serve_gacha_js(self, request):
-        with open('web/dashboard/gacha.js', 'r', encoding='utf-8') as f:
+        with open(os.path.join(DASHBOARD_DIR, 'gacha.js'), 'r', encoding='utf-8') as f:
             return web.Response(text=f.read(), content_type='application/javascript')
 
 async def start_web_server(bot, port=928):
     """Khởi động Web Server chạy ngầm trong bot."""
+    port = int(os.getenv("PORT", port))
     dash_board = WebDashboard(bot)
     runner = web.AppRunner(dash_board.app)
     await runner.setup()

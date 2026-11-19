@@ -1,4 +1,3 @@
-import asyncio
 import logging
 from core.bot import bot
 from core import config
