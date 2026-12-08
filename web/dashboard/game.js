@@ -265,11 +265,4 @@ class GameEngine {
     }
 }
 
-// Initialize the game engine when DOM is ready
-document.addEventListener('DOMContentLoaded', () => {
-    // Only init if we are on the companion tab
-    const wrapper = document.getElementById('pixel-art-wrapper');
-    if (wrapper) {
-        window.gameEngine = new GameEngine();
-    }
-});
+// GameEngine được app.js khởi tạo lười biếng khi người dùng mở tab Đồng Hành.

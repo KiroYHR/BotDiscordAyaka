@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kamisato Ayaka - Bảng Điều Khiển</title>
-    <link rel="stylesheet" href="style.css?v=2">
+    <link rel="stylesheet" href="style.css?v=3">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -23,9 +23,15 @@
                 <img src="/assets/emojis/default_avatar.png" alt="User Avatar" class="avatar" id="user-avatar">
                 <h3 id="user-name">Khách Lữ Hành</h3>
                 <p class="subtitle" id="user-subtitle">Vui lòng đăng nhập</p>
-                <div class="status-badge" style="margin-top: 10px; background: rgba(88, 101, 242, 0.2); border-color: #5865F2;">
-                    <a href="/login" style="color: #5865F2; text-decoration: none; font-weight: bold;"><i class="fa-brands fa-discord"></i> Đăng nhập Discord</a>
+                <div class="sidebar-primo" id="user-primo-badge" style="display: none;">
+                    <i class="fa-solid fa-gem"></i> <span id="sidebar-primo-count">0</span> Nguyên Thạch
                 </div>
+                <div class="status-badge" id="login-badge">
+                    <a href="/login" class="discord-login-link"><i class="fa-brands fa-discord"></i> Đăng nhập Discord</a>
+                </div>
+                <a href="/logout" id="btn-logout" class="logout-link" style="display: none;">
+                    <i class="fa-solid fa-right-from-bracket"></i> Đăng xuất
+                </a>
             </div>
             
             <nav class="sidebar-nav">
@@ -44,12 +50,20 @@
                 <button class="nav-btn" onclick="switchTab('gacha')" id="btn-tab-gacha">
                     <i class="fa-solid fa-star"></i> Bộ Sưu Tập Gacha
                 </button>
+                <button class="nav-btn" onclick="switchTab('commands')" id="btn-tab-commands">
+                    <i class="fa-solid fa-book-open"></i> Sổ Tay Lệnh
+                </button>
                 <button class="nav-btn" onclick="switchTab('system')" id="btn-tab-system">
                     <i class="fa-solid fa-microchip"></i> Hệ Thống
                 </button>
             </nav>
+
+            <button id="btn-theme-toggle" class="theme-toggle-btn" onclick="toggleTheme()" type="button">
+                <i class="fa-solid fa-moon" id="theme-toggle-icon"></i>
+                <span id="theme-toggle-text">Chế Độ Tối</span>
+            </button>
             
-            <div class="sidebar-signature" style="font-family: 'Dancing Script', cursive; font-size: 3rem; color: var(--primary-color); text-align: center; transform: rotate(-10deg); margin-top: auto; opacity: 0.8; text-shadow: 0 0 10px rgba(255,255,255,0.8);">
+            <div class="sidebar-signature">
                 Ayaka
             </div>
             
@@ -90,6 +104,14 @@
                             <p id="ping-value" class="value">-- ms</p>
                         </div>
                     </div>
+
+                    <div class="card glass">
+                        <i class="fa-solid fa-clock-rotate-left icon"></i>
+                        <div class="card-info">
+                            <h3>Hoạt Động</h3>
+                            <p id="uptime-value" class="value">--</p>
+                        </div>
+                    </div>
                 </section>
 
                 <section class="modules">
@@ -105,26 +127,24 @@
                 </section>
             </div>
 
-            <!-- Tab: Đồng Hành (Airi Companion) -->
+            <!-- Tab: Đồng Hành (Companion - Ẩn tạm thời) -->
             <div id="tab-companion" class="tab-pane">
                 <header class="tab-header">
                     <h2><i class="fa-solid fa-heart"></i> Không Gian Đồng Hành</h2>
                 </header>
                 <section class="modules">
-                    <div class="card full-width glass" style="display: flex; flex-direction: column; align-items: center; gap: 15px;">
-                        <div style="display: flex; justify-content: space-between; width: 100%; align-items: center;">
+                    <div class="card full-width glass companion-card">
+                        <div class="companion-header">
                             <div>
-                                <h3 style="margin: 0;">Mô hình Tương Tác</h3>
-                                <p style="margin: 5px 0 0 0; font-size: 0.9em; opacity: 0.8;">Độ Hảo Cảm: <strong id="user-affection">0</strong> 💖 | Chuỗi: <strong id="user-streak">0</strong> ngày 🔥</p>
+                                <h3>Mô hình Tương Tác</h3>
+                                <p class="companion-stats">Độ Hảo Cảm: <strong id="user-affection">0</strong> 💖 | Chuỗi: <strong id="user-streak">0</strong> ngày 🔥</p>
                             </div>
                             <button id="btn-daily-claim" class="btn-primary" onclick="claimDaily()"><i class="fa-solid fa-gift"></i> Điểm Danh Ngay</button>
                         </div>
-                        <div id="pixel-art-wrapper" style="width: 100%; height: 600px; border-radius: 12px; overflow: hidden; border: 2px solid rgba(255,255,255,0.2); background-color: #2b2b2b; position: relative;">
-                            <div id="game-camera" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform-origin: 0 0;">
-                                <!-- Thẻ Canvas vẽ bản đồ sẽ nằm chìm dưới cùng -->
-                                <canvas id="game-map" width="960" height="640" style="position: absolute; top: 0; left: 0; transform-origin: top left; image-rendering: pixelated;"></canvas>
-                                
-                                <div class="chat-bubble" id="ayaka-chat-bubble" style="display: none; position: absolute; background: rgba(255,255,255,0.9); color: #333; padding: 10px 15px; border-radius: 15px; font-weight: bold; box-shadow: 0 4px 6px rgba(0,0,0,0.1); font-size: 0.9rem; z-index: 10; transform-origin: bottom center;">
+                        <div id="pixel-art-wrapper">
+                            <div id="game-camera">
+                                <canvas id="game-map" width="960" height="640"></canvas>
+                                <div class="chat-bubble" id="ayaka-chat-bubble">
                                     Chào mừng chủ nhân về nhà! 🌸
                                 </div>
                                 <div class="pixel-avatar" id="ayaka-pixel-avatar"></div>
@@ -137,10 +157,14 @@
             <!-- Tab 2: Lịch Trình (Schedules) -->
             <div id="tab-schedule" class="tab-pane">
                 <header class="tab-header">
-                    <h2><i class="fa-solid fa-clock"></i> Quản Lý Lịch Trình & Báo Thức</h2>
+                    <h2><i class="fa-solid fa-clock"></i> Quản Lý Lịch Trình &amp; Báo Thức</h2>
                 </header>
                 <section class="modules">
                     <div class="card full-width glass">
+                        <div id="schedule-auth-hint" class="auth-hint-banner">
+                            <i class="fa-brands fa-discord"></i>
+                            <span>Bạn cần <a href="/login">đăng nhập Discord</a> để tạo mới hoặc xóa lịch trình nhắc nhở.</span>
+                        </div>
                         <div class="schedule-container">
                             <div class="schedule-form">
                                 <h3><i class="fa-solid fa-plus"></i> Thêm Lịch Mới</h3>
@@ -187,11 +211,11 @@
                 </header>
                 <section class="modules">
                     <div class="card large-card glass" style="width: 100%;">
-                        <div style="text-align: center; width: 100%; margin-bottom: 20px;">
+                        <div class="lb-intro">
                             <p>Tôn vinh những Nhà Lữ Hành chăm chỉ tương tác nhất cùng Ayaka 🌸</p>
                         </div>
-                        <div class="table-responsive" style="width: 100%; overflow-x: auto;">
-                            <table class="lb-table" style="width: 100%; border-collapse: separate; border-spacing: 0 10px;">
+                        <div class="table-responsive">
+                            <table class="lb-table">
                                 <tbody id="lb-body">
                                     <tr>
                                         <td colspan="4" style="text-align: center; padding: 2rem;">Đang tải dữ liệu...</td>
@@ -203,19 +227,31 @@
                 </section>
             </div>
 
-            <!-- Tab 5: Bộ Sưu Tập Gacha -->
+            <!-- Tab 4: Bộ Sưu Tập Gacha -->
             <div id="tab-gacha" class="tab-pane">
                 <header class="tab-header">
                     <h2><i class="fa-solid fa-star"></i> Bộ Sưu Tập Nhân Vật Gacha</h2>
                 </header>
-                <div class="gacha-status glass" style="padding: 15px; margin-bottom: 20px; text-align: center;">
-                    <h3>Nguyên Thạch Hiện Có: <span id="gacha-primo-count" style="color: #4df8ff; text-shadow: 0 0 8px #4df8ff;">0</span> <i class="fa-solid fa-gem" style="color: #4df8ff; text-shadow: 0 0 8px #4df8ff;"></i></h3>
-                    <p style="color: #bbb; font-size: 0.9em; margin-bottom: 15px;">(Dùng lệnh <code>!gacha 1</code> hoặc <code>!gacha 10</code> trên Discord để cầu nguyện đa vũ trụ)</p>
-                    <div style="display: flex; justify-content: center; gap: 12px; flex-wrap: wrap;">
-                        <button id="btn-roll-1" class="btn-primary" onclick="rollGachaWeb(1)" style="background: linear-gradient(135deg, #4facfe, #00f2fe); color: #0d1117; font-weight: bold;"><i class="fa-solid fa-wand-magic-sparkles"></i> Cầu Nguyện x1 (160 💎)</button>
-                        <button id="btn-roll-10" class="btn-primary" onclick="rollGachaWeb(10)" style="background: linear-gradient(135deg, #ff0844, #ffb199); color: #fff; font-weight: bold;"><i class="fa-solid fa-sparkles"></i> Cầu Nguyện x10 (1600 💎)</button>
-                        <button id="btn-claim-daily" class="btn-primary" style="background: linear-gradient(45deg, #1d976c, #93f9b9); color: #000; font-weight: bold;"><i class="fa-solid fa-calendar-day"></i> Điểm Danh Ngày (+160 💎)</button>
-                        <button id="btn-claim-monthly" class="btn-primary" style="background: linear-gradient(45deg, #f12711, #f5af19); color: #fff; font-weight: bold;"><i class="fa-solid fa-gift"></i> Quà Tháng (+1600 💎)</button>
+                <div class="gacha-status glass">
+                    <h3>Nguyên Thạch Hiện Có: <span id="gacha-primo-count" class="primo-highlight">0</span> <i class="fa-solid fa-gem primo-highlight"></i></h3>
+                    <p class="gacha-hint">Cầu nguyện trực tiếp bên dưới hoặc dùng lệnh <code>!gacha 1</code> / <code>!gacha 10</code> trên Discord</p>
+
+                    <div id="gacha-auth-banner" class="auth-hint-banner">
+                        <i class="fa-brands fa-discord"></i>
+                        <span>Hãy <a href="/login">đăng nhập Discord</a> để đồng bộ bộ sưu tập nhân vật và số Nguyên Thạch của riêng bạn!</span>
+                    </div>
+
+                    <div id="gacha-pity-bar" class="gacha-pity-strip">
+                        <span class="pity-pill">🟨 Bảo hiểm SR: <strong id="pity-4star">0</strong>/10</span>
+                        <span class="pity-pill">🌈 Bảo hiểm SSR: <strong id="pity-5star">0</strong>/100</span>
+                        <span class="pity-pill">🌠 Tổng lượt quay: <strong id="total-pulls">0</strong></span>
+                    </div>
+
+                    <div class="gacha-actions">
+                        <button id="btn-roll-1" class="btn-primary btn-roll-one" onclick="rollGachaWeb(1)"><i class="fa-solid fa-wand-magic-sparkles"></i> Cầu Nguyện x1 (160 💎)</button>
+                        <button id="btn-roll-10" class="btn-primary btn-roll-ten" onclick="rollGachaWeb(10)"><i class="fa-solid fa-star"></i> Cầu Nguyện x10 (1600 💎)</button>
+                        <button id="btn-claim-daily" class="btn-primary btn-claim-daily"><i class="fa-solid fa-calendar-day"></i> Điểm Danh Ngày (+160 💎)</button>
+                        <button id="btn-claim-monthly" class="btn-primary btn-claim-monthly"><i class="fa-solid fa-gift"></i> Quà Tháng (+1600 💎)</button>
                     </div>
                 </div>
 
@@ -254,6 +290,13 @@
                         </div>
                     </div>
 
+                    <div class="filter-group">
+                        <span class="filter-label"><i class="fa-solid fa-wand-magic-sparkles"></i> Hệ:</span>
+                        <select id="gacha-element-filter" class="filter-select" onchange="setElementFilter(this.value)">
+                            <option value="all">Tất cả hệ</option>
+                        </select>
+                    </div>
+
                     <div class="filter-search">
                         <i class="fa-solid fa-magnifying-glass search-icon"></i>
                         <input type="text" id="gacha-search-input" placeholder="Tìm kiếm nhân vật..." oninput="onGachaSearch(this.value)">
@@ -270,12 +313,36 @@
                 <div id="gacha-collection-grid" class="gacha-grid"></div>
             </div>
 
+            <!-- Tab 5: Sổ Tay Lệnh (Commands) -->
+            <div id="tab-commands" class="tab-pane">
+                <header class="tab-header">
+                    <h2><i class="fa-solid fa-book-open"></i> Sổ Tay Lệnh Kamisato Ayaka</h2>
+                </header>
+                <div class="commands-toolbar glass">
+                    <div class="filter-buttons" id="commands-category-filters">
+                        <button class="filter-btn active" data-cat="all" onclick="setCommandCategory('all')">Tất cả</button>
+                        <button class="filter-btn" data-cat="ai" onclick="setCommandCategory('ai')">🗣️ AI Chat</button>
+                        <button class="filter-btn" data-cat="music" onclick="setCommandCategory('music')">🎵 Âm Nhạc</button>
+                        <button class="filter-btn" data-cat="gacha" onclick="setCommandCategory('gacha')">🌠 Gacha &amp; Quà</button>
+                        <button class="filter-btn" data-cat="minigame" onclick="setCommandCategory('minigame')">🎲 Minigame</button>
+                        <button class="filter-btn" data-cat="level" onclick="setCommandCategory('level')">🏆 Cấp Độ</button>
+                        <button class="filter-btn" data-cat="hoyolab" onclick="setCommandCategory('hoyolab')">🎮 HoyoLab</button>
+                        <button class="filter-btn" data-cat="system" onclick="setCommandCategory('system')">⚙️ Tiện Ích</button>
+                    </div>
+                    <div class="filter-search">
+                        <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                        <input type="text" id="command-search-input" placeholder="Tìm lệnh (vd: gacha, play)..." oninput="onCommandSearch(this.value)">
+                    </div>
+                </div>
+                <div id="commands-grid" class="commands-grid"></div>
+            </div>
+
             <!-- Tab 6: Hệ Thống (System) -->
             <div id="tab-system" class="tab-pane">
                 <header class="tab-header">
                     <h2><i class="fa-solid fa-microchip"></i> Thông Tin Hệ Thống Bot</h2>
                 </header>
-                <section class="modules">
+                <section class="system-grid">
                     <div class="card large-card glass">
                         <h2><i class="fa-solid fa-info-circle"></i> Thông Số Kỹ Thuật</h2>
                         <div class="system-info">
@@ -285,11 +352,27 @@
                             </div>
                             <div class="sys-row">
                                 <span>Mô Hình AI:</span>
-                                <strong>Gemini 3.8 Flash</strong>
+                                <strong id="sys-model">Đang tải...</strong>
                             </div>
                             <div class="sys-row">
-                                <span>Trí Nhớ:</span>
-                                <strong>PostgreSQL Đã Kết Nối</strong>
+                                <span>Cơ Sở Dữ Liệu:</span>
+                                <strong id="sys-db">Đang tải...</strong>
+                            </div>
+                            <div class="sys-row">
+                                <span>Thời Gian Hoạt Động:</span>
+                                <strong id="sys-uptime">--</strong>
+                            </div>
+                            <div class="sys-row">
+                                <span>Module Đang Chạy:</span>
+                                <strong id="sys-cogs">--</strong>
+                            </div>
+                            <div class="sys-row">
+                                <span>CPU / RAM Tiến Trình:</span>
+                                <strong id="sys-resources">--</strong>
+                            </div>
+                            <div class="sys-row">
+                                <span>Hệ Thống Voice (Opus):</span>
+                                <strong id="sys-voice">--</strong>
                             </div>
                         </div>
                     </div>
@@ -297,7 +380,7 @@
                     <div class="card large-card glass">
                         <h2><i class="fa-solid fa-face-smile"></i> Tâm Trạng Của Ayaka</h2>
                         <div class="mood-box">
-                            <img src="/assets/emojis/AyakaEmoji.jpg" id="mood-avatar" class="mood-img">
+                            <img src="/assets/emojis/AyakaEmoji.jpg" id="mood-avatar" class="mood-img" alt="Ayaka Mood">
                             <p class="mood-text" id="mood-text">Tâm trạng: Vui vẻ 🌸</p>
                         </div>
                     </div>
@@ -314,7 +397,7 @@
                 <i class="fa-solid fa-bell"></i>
             </div>
             <h3 id="modal-title">Thông báo</h3>
-            <p id="modal-message">Nội dung thông báo...</p>
+            <div id="modal-message" class="modal-message-body">Nội dung thông báo...</div>
             <div class="modal-actions" id="modal-actions">
                 <button id="modal-btn-ok" class="btn-primary">Đồng Ý</button>
                 <button id="modal-btn-cancel" class="btn-secondary" style="display: none;">Hủy</button>
@@ -322,9 +405,9 @@
         </div>
     </div>
 
-    <!-- Thư viện Mini-Game (Vanilla JS Engine) & Gacha -->
-    <script src="game.js?v=3"></script>
-    <script src="gacha.js?v=2"></script>
-    <script src="app.js?v=9"></script>
+    <!-- Thư viện Mini-Game & Gacha -->
+    <script src="game.js?v=4"></script>
+    <script src="gacha.js?v=3"></script>
+    <script src="app.js?v=10"></script>
 </body>
 </html>

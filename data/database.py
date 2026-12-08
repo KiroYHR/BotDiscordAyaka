@@ -52,7 +52,7 @@ class AyakaDatabase:
                     await db.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_daily_claim REAL DEFAULT 0')
                     await db.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_monthly_claim REAL DEFAULT 0')
                     await db.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS primogems INTEGER DEFAULT 0')
-                    await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS selected_character TEXT DEFAULT 'airi'")
+                    await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS selected_character TEXT DEFAULT 'ayaka'")
                 except Exception as e:
                     logger.warning(f"Lỗi khi Alter Table users (có thể đã tồn tại): {e}")
                 
@@ -376,6 +376,53 @@ class AyakaDatabase:
         except Exception as e:
             logger.error(f"Lỗi get_session: {e}")
         return None
+
+    async def delete_session(self, session_id: str):
+        """Xóa phiên đăng nhập Web Dashboard."""
+        if not self.pool or not session_id:
+            return
+        try:
+            async with self.pool.acquire() as db:
+                await db.execute('DELETE FROM web_sessions WHERE session_id = $1', session_id)
+        except Exception as e:
+            logger.error(f"Lỗi delete_session: {e}")
+
+    async def get_gacha_summary(self, user_id: str) -> dict:
+        """Lấy thống kê Pity và số lượng nhân vật sở hữu (đã gộp bản thể)."""
+        summary = {"pity_4star": 0, "pity_5star": 0, "total_pulls": 0, "owned_count": 0}
+        if not self.pool:
+            return summary
+        uid = str(user_id)
+        try:
+            async with self.pool.acquire() as db:
+                pity_row = await db.fetchrow(
+                    'SELECT pity_4star, pity_5star, total_pulls FROM gacha_pity WHERE user_id = $1',
+                    uid
+                )
+                if pity_row:
+                    summary["pity_4star"] = pity_row["pity_4star"] or 0
+                    summary["pity_5star"] = pity_row["pity_5star"] or 0
+                    summary["total_pulls"] = pity_row["total_pulls"] or 0
+                rows = await db.fetch(
+                    'SELECT character_id FROM gacha_inventory WHERE user_id = $1 AND copies > 0',
+                    uid
+                )
+                unique_ids = set()
+                for r in rows:
+                    cid = r["character_id"]
+                    if cid.startswith("gs_aether_"):
+                        cid = "gs_aether"
+                    elif cid.startswith("gs_lumine_"):
+                        cid = "gs_lumine"
+                    elif cid.startswith("hsr_caelus_"):
+                        cid = "hsr_caelus"
+                    elif cid.startswith("hsr_stelle_"):
+                        cid = "hsr_stelle"
+                    unique_ids.add(cid)
+                summary["owned_count"] = len(unique_ids)
+        except Exception as e:
+            logger.error(f"Lỗi get_gacha_summary: {e}")
+        return summary
 
 # Tạo một instance duy nhất (Singleton pattern) để dùng chung
 db_manager = AyakaDatabase()

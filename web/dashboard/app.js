@@ -1,46 +1,229 @@
-document.addEventListener('DOMContentLoaded', () => {
+function escapeHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
-    // Hàm gọi API lấy trạng thái bot
+function formatDurationSec(seconds) {
+    const sec = Math.max(0, Math.floor(Number(seconds) || 0));
+    if (!sec) return '';
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function formatUptime(seconds) {
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    const d = Math.floor(total / 86400);
+    const h = Math.floor((total % 86400) / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h ${m}m`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+}
+
+// --- Danh mục Sổ Tay Lệnh ---
+const COMMANDS_CATALOG = [
+    { cmd: '@Kamisato Ayaka <nội dung>', aliases: 'Reply / DM', cat: 'ai', catLabel: 'AI Chat', desc: 'Trò chuyện tự nhiên với Kamisato Ayaka có lưu trí nhớ hội thoại theo kênh.' },
+    { cmd: '!reset', aliases: '!clear', cat: 'ai', catLabel: 'AI Chat', desc: 'Xóa lịch sử trò chuyện AI của kênh hiện tại để bắt đầu chủ đề mới.' },
+    { cmd: '!askpdf [câu hỏi]', aliases: '!doc, !hoitailieu', cat: 'ai', catLabel: 'AI Chat', desc: 'Đọc và phân tích tài liệu đính kèm (PDF, TXT, DOCX, CSV...).' },
+    { cmd: '!summary [số tin]', aliases: '!tomtat, !hongbien', cat: 'ai', catLabel: 'AI Chat', desc: 'Tóm tắt 5–200 tin nhắn gần nhất trong kênh thành bản tin vui nhộn.' },
+
+    { cmd: '!join', aliases: '!j', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Mời Ayaka tham gia kênh thoại bạn đang đứng.' },
+    { cmd: '!play <tên bài/link>', aliases: '!p', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tìm kiếm và phát nhạc từ YouTube / SoundCloud kèm bảng điều khiển & gợi ý.' },
+    { cmd: '!pause / !resume', aliases: 'Nút ⏯️', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tạm dừng hoặc tiếp tục phát bản nhạc hiện tại.' },
+    { cmd: '!skip', aliases: '!s', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Bỏ qua bài đang phát để chuyển sang bài kế tiếp trong hàng đợi.' },
+    { cmd: '!stop', aliases: '!leave, !disconnect', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Dừng phát nhạc, xóa hàng đợi và rời khỏi kênh thoại.' },
+    { cmd: '!lyrics', aliases: '!loibaihat', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tra cứu lời bài hát đang phát qua LRCLIB.' },
+
+    { cmd: '!gacha [1|10]', aliases: '!quay, !roll', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Cầu nguyện nhân vật đa vũ trụ (Genshin, HSR, ZZZ) với tỉ lệ L/SSR/SR/R.' },
+    { cmd: '!daily', aliases: '!diemdanh', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Điểm danh hằng ngày nhận Hảo Cảm và 160 Nguyên Thạch (reset 03:00 sáng).' },
+    { cmd: '!monthly', aliases: '!thang', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Nhận quà ưu đãi hằng tháng (+1.600 Nguyên Thạch).' },
+
+    { cmd: '!coinflip <cược> [sấp/ngửa]', aliases: '!cf, !tungdongxu', cat: 'minigame', catLabel: 'Minigame', desc: 'Tung đồng xu cược Nguyên Thạch để nhân đôi hoặc mất cược.' },
+    { cmd: '!rps <cược>', aliases: '!oantuti', cat: 'minigame', catLabel: 'Minigame', desc: 'Chơi Kéo - Búa - Bao cược Nguyên Thạch cùng Ayaka.' },
+    { cmd: '!trivia', aliases: '!dovui', cat: 'minigame', catLabel: 'Minigame', desc: 'Đố vui kiến thức HoYoverse (30 giây), người trả lời đúng đầu tiên nhận 50 💎.' },
+
+    { cmd: '!rank [@user]', aliases: '!level, !capdo', cat: 'level', catLabel: 'Cấp Độ', desc: 'Hiển thị thẻ cấp độ PIL kèm thứ hạng, EXP và số Nguyên Thạch.' },
+    { cmd: '!reset_exp_all', aliases: 'Admin', cat: 'level', catLabel: 'Cấp Độ', desc: 'Quản trị viên đặt lại toàn bộ điểm EXP trên máy chủ về 0.' },
+
+    { cmd: '!gs <UID>', aliases: '!genshin', cat: 'hoyolab', catLabel: 'HoyoLab', desc: 'Tra cứu hồ sơ người chơi Genshin Impact từ HoYoLAB.' },
+    { cmd: '!hsr <UID>', aliases: '!starrail', cat: 'hoyolab', catLabel: 'HoyoLab', desc: 'Tra cứu vé thông hành Honkai: Star Rail từ HoYoLAB.' },
+    { cmd: '!zzz <UID>', aliases: '!zenless', cat: 'hoyolab', catLabel: 'HoyoLab', desc: 'Tra cứu hồ sơ Proxy Zenless Zone Zero từ HoYoLAB.' },
+
+    { cmd: '!filter <blur|contour|emboss|bw>', aliases: '!boloc', cat: 'system', catLabel: 'Tiện Ích', desc: 'Áp dụng bộ lọc hình ảnh cho ảnh đính kèm hoặc ảnh được reply.' },
+    { cmd: '!ping', aliases: 'Độ trễ', cat: 'system', catLabel: 'Tiện Ích', desc: 'Kiểm tra độ trễ kết nối hiện tại của bot.' },
+    { cmd: '!sysinfo', aliases: '!hardware, !status', cat: 'system', catLabel: 'Tiện Ích', desc: 'Xem thông số CPU, RAM, ổ cứng và hệ điều hành máy chủ.' },
+    { cmd: '!help', aliases: '!trogiup, !h', cat: 'system', catLabel: 'Tiện Ích', desc: 'Mở bảng hướng dẫn tương tác trực tiếp ngay trên Discord.' },
+    { cmd: '!testwelcome', aliases: 'Admin', cat: 'system', catLabel: 'Tiện Ích', desc: 'Quản trị viên xem trước thiệp chào mừng thành viên mới.' },
+];
+
+let cmdState = { category: 'all', query: '' };
+
+window.setCommandCategory = function(cat) {
+    cmdState.category = cat;
+    document.querySelectorAll('#commands-category-filters .filter-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-cat') === cat);
+    });
+    window.renderCommands();
+};
+
+window.onCommandSearch = function(query) {
+    cmdState.query = (query || '').trim().toLowerCase();
+    window.renderCommands();
+};
+
+window.copyCommand = function(cmdText, btn) {
+    const cleanCmd = cmdText.split(' ')[0].replace(/[<\[].*/, '');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(cleanCmd).then(() => {
+            if (btn) {
+                const old = btn.innerHTML;
+                btn.innerHTML = '<i class="fa-solid fa-check"></i> Đã chép';
+                setTimeout(() => { btn.innerHTML = old; }, 1400);
+            }
+        }).catch(() => {});
+    }
+};
+
+window.renderCommands = function() {
+    const grid = document.getElementById('commands-grid');
+    if (!grid) return;
+
+    const filtered = COMMANDS_CATALOG.filter(item => {
+        if (cmdState.category !== 'all' && item.cat !== cmdState.category) return false;
+        if (cmdState.query) {
+            const hay = `${item.cmd} ${item.aliases} ${item.desc} ${item.catLabel}`.toLowerCase();
+            if (!hay.includes(cmdState.query)) return false;
+        }
+        return true;
+    });
+
+    if (filtered.length === 0) {
+        grid.innerHTML = `
+            <div class="empty-state" style="grid-column: 1 / -1;">
+                <i class="fa-solid fa-ghost"></i>
+                <p>Không tìm thấy lệnh nào phù hợp.</p>
+            </div>`;
+        return;
+    }
+
+    grid.innerHTML = filtered.map(item => `
+        <div class="command-card glass">
+            <div class="command-card-head">
+                <span class="cmd-code">${escapeHtml(item.cmd)}</span>
+                <button class="btn-copy-cmd" type="button" data-cmd="${escapeHtml(item.cmd)}" onclick="copyCommand(this.dataset.cmd, this)">
+                    <i class="fa-solid fa-copy"></i> Copy
+                </button>
+            </div>
+            <div class="cmd-aliases">Lệnh tắt / Phân loại: <strong>${escapeHtml(item.aliases)}</strong></div>
+            <div class="cmd-desc">${escapeHtml(item.desc)}</div>
+            <span class="cmd-cat-tag">${escapeHtml(item.catLabel)}</span>
+        </div>
+    `).join('');
+};
+
+// --- Theme Sáng / Tối ---
+function applyTheme(isDark) {
+    document.body.classList.toggle('dark-mode', isDark);
+    const icon = document.getElementById('theme-toggle-icon');
+    const text = document.getElementById('theme-toggle-text');
+    if (icon) icon.className = isDark ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+    if (text) text.textContent = isDark ? 'Chế Độ Sáng' : 'Chế Độ Tối';
+}
+
+window.toggleTheme = function() {
+    const nextDark = !document.body.classList.contains('dark-mode');
+    applyTheme(nextDark);
+    try {
+        localStorage.setItem('ayaka_theme', nextDark ? 'dark' : 'light');
+    } catch (e) {}
+};
+
+// --- Khởi tạo chính ---
+document.addEventListener('DOMContentLoaded', () => {
+    try {
+        if (localStorage.getItem('ayaka_theme') === 'dark') {
+            applyTheme(true);
+        }
+    } catch (e) {}
+
     async function fetchStatus() {
         try {
             const response = await fetch('/api/status');
             const data = await response.json();
 
-            document.getElementById('guild-count').textContent = data.guilds;
-            document.getElementById('user-count').textContent = data.users;
-            document.getElementById('ping-value').textContent = data.latency + ' ms';
-            document.getElementById('bot-name').textContent = data.bot_name;
+            const guildEl = document.getElementById('guild-count');
+            const userEl = document.getElementById('user-count');
+            const pingEl = document.getElementById('ping-value');
+            const uptimeStr = formatUptime(data.uptime_seconds);
+            const uptimeEl = document.getElementById('uptime-value');
+            const botNameEl = document.getElementById('bot-name');
 
+            if (guildEl) guildEl.textContent = data.guilds;
+            if (userEl) userEl.textContent = data.users;
+            if (pingEl) pingEl.textContent = data.latency + ' ms';
+            if (uptimeEl) uptimeEl.textContent = uptimeStr;
+            if (botNameEl) botNameEl.textContent = data.bot_name;
+
+            const sysModel = document.getElementById('sys-model');
+            const sysDb = document.getElementById('sys-db');
+            const sysUptime = document.getElementById('sys-uptime');
+            const sysCogs = document.getElementById('sys-cogs');
+            const sysRes = document.getElementById('sys-resources');
+            const sysVoice = document.getElementById('sys-voice');
+
+            if (sysModel) sysModel.textContent = data.model_name || 'Gemini Flash';
+            if (sysDb) sysDb.textContent = data.db_connected ? 'PostgreSQL Đã Kết Nối ✅' : 'Chế độ RAM (Chưa kết nối DB) ⚠️';
+            if (sysUptime) sysUptime.textContent = uptimeStr;
+            if (sysCogs) sysCogs.textContent = `${data.cogs_count ?? '--'} module`;
+            if (sysRes) sysRes.textContent = `CPU ${data.cpu_percent ?? '--'}% • RAM ${data.ram_used_mb ?? '--'} MB (${data.ram_percent ?? '--'}%)`;
+            if (sysVoice) sysVoice.textContent = data.opus_loaded ? 'Opus Sẵn Sàng 🎵' : 'Opus Chưa Nạp ⚠️';
         } catch (error) {
             console.error('Lỗi khi lấy trạng thái:', error);
         }
     }
 
-    // Biến lưu trữ trạng thái HTML hiện tại
-    let currentMusicHTML = "";
+    let currentMusicHTML = '';
 
-    // Hàm gọi API lấy thông tin bài hát
     async function fetchMusic() {
         try {
             const response = await fetch('/api/music');
             const data = await response.json();
 
             const musicContainer = document.getElementById('music-container');
-            let newHTML = "";
+            if (!musicContainer) return;
 
+            let newHTML = '';
             if (data.playing && data.tracks.length > 0) {
                 data.tracks.forEach(track => {
+                    const dur = formatDurationSec(track.duration);
+                    const sourceBadge = track.source ? `<span class="track-badge">${escapeHtml(track.source)}</span>` : '';
+                    const queueInfo = track.queue_count > 0 ? `<span><i class="fa-solid fa-list"></i> +${track.queue_count} bài chờ</span>` : '';
+                    const durInfo = dur ? `<span><i class="fa-solid fa-clock"></i> ${dur}</span>` : '';
+                    const thumbHTML = track.thumbnail
+                        ? `<img src="${escapeHtml(track.thumbnail)}" alt="Cover" class="track-thumb" onerror="this.style.display='none'">`
+                        : `<div class="track-icon"><i class="fa-solid fa-music"></i></div>`;
+
                     newHTML += `
                         <div class="track-item">
-                            <div class="track-icon">
-                                <i class="fa-solid fa-music"></i>
-                            </div>
+                            ${thumbHTML}
                             <div class="track-info">
-                                <h4>${track.title}</h4>
-                                <p><i class="fa-solid fa-server"></i> Server: ${track.server}</p>
+                                <h4>${escapeHtml(track.title)}</h4>
+                                <div class="track-meta">
+                                    <span><i class="fa-solid fa-server"></i> ${escapeHtml(track.server)}</span>
+                                    ${durInfo}
+                                    ${queueInfo}
+                                    ${sourceBadge}
+                                </div>
                             </div>
                             <div style="margin-left: auto;">
-                                <i class="fa-solid fa-compact-disc fa-spin" style="color: var(--primary-color);"></i>
+                                <i class="fa-solid fa-compact-disc fa-spin" style="color: var(--primary-color); font-size: 1.3rem;"></i>
                             </div>
                         </div>
                     `;
@@ -54,99 +237,72 @@ document.addEventListener('DOMContentLoaded', () => {
                 `;
             }
 
-            // Chỉ cập nhật DOM nếu có sự thay đổi thực sự
             if (currentMusicHTML !== newHTML) {
                 musicContainer.innerHTML = newHTML;
                 currentMusicHTML = newHTML;
             }
-
         } catch (error) {
             console.error('Lỗi khi lấy thông tin nhạc:', error);
         }
     }
 
-    // Logic thay đổi Tâm trạng ngẫu nhiên
     const moods = [
-        "Đang rất háo hức 🌸",
-        "Hơi bối rối một chút... ❄️",
-        "Vui vẻ như ngày hội mùa hè 🎆",
-        "Đang tập trung suy nghĩ 📚",
-        "Cảm thấy bình yên 🍵",
-        "Muốn ăn Sakura Mochi 🍡",
-        "Muốn gặp nhà lữ hành 🗡️",
-        "Hơi xấu hổ một chút 😳",
-        "Nhớ nhà 🎐",
+        'Đang rất háo hức 🌸',
+        'Hơi bối rối một chút... ❄️',
+        'Vui vẻ như ngày hội mùa hè 🎆',
+        'Đang tập trung suy nghĩ 📚',
+        'Cảm thấy bình yên 🍵',
+        'Muốn ăn Sakura Mochi 🍡',
+        'Muốn gặp nhà lữ hành 🗡️',
+        'Hơi xấu hổ một chút 😳',
+        'Nhớ nhà 🎐',
     ];
 
     function updateMood() {
-        // Random từ 1 đến 8 tương ứng với AyakaEmoji.jpg đến AyakaEmoji8.jpg
-        let num = Math.floor(Math.random() * 8) + 1;
-        let filename = num === 1 ? 'AyakaEmoji.jpg' : `AyakaEmoji${num}.jpg`;
-
-        let randomMoodText = moods[Math.floor(Math.random() * moods.length)];
+        const num = Math.floor(Math.random() * 8) + 1;
+        const filename = num === 1 ? 'AyakaEmoji.jpg' : `AyakaEmoji${num}.jpg`;
+        const randomMoodText = moods[Math.floor(Math.random() * moods.length)];
 
         const moodImg = document.getElementById('mood-avatar');
         const moodText = document.getElementById('mood-text');
 
         if (moodImg && moodText) {
             const newSrc = `/assets/emojis/${filename}`;
-
-            // Hiệu ứng mờ dần khi đổi
             moodImg.style.opacity = 0;
             moodText.style.opacity = 0;
-
             setTimeout(() => {
                 moodImg.src = newSrc;
                 moodText.textContent = randomMoodText;
-
                 moodImg.style.opacity = 1;
                 moodText.style.opacity = 1;
             }, 300);
         }
     }
 
-    // Cài đặt transition cho mượt
-    if (document.getElementById('mood-avatar')) document.getElementById('mood-avatar').style.transition = 'opacity 0.3s ease';
-    if (document.getElementById('mood-text')) document.getElementById('mood-text').style.transition = 'opacity 0.3s ease';
+    const moodAvatarEl = document.getElementById('mood-avatar');
+    const moodTextEl = document.getElementById('mood-text');
+    if (moodAvatarEl) moodAvatarEl.style.transition = 'opacity 0.3s ease';
+    if (moodTextEl) moodTextEl.style.transition = 'opacity 0.3s ease';
 
-    // Logic tạo hạt tuyết và hoa đào ngẫu nhiên
     function createParticles() {
         const container = document.getElementById('particles-container');
         if (!container) return;
 
-        const numParticles = 20; // Tổng số hạt muốn tạo
-        const icons = ['❄️', '🌸']; // Ký tự rơi
-
-        for (let i = 0; i < numParticles; i++) {
+        for (let i = 0; i < 20; i++) {
             const particle = document.createElement('div');
-            // Gán class chung và quyết định loại hạt
             const isSakura = Math.random() > 0.5;
             particle.classList.add('particle', isSakura ? 'sakura' : 'snow');
-
-            // Emoji tương ứng
             particle.textContent = isSakura ? '🌸' : '❄️';
-
-            // Random vị trí từ 1% đến 99% màn hình (tránh tập trung một chỗ)
-            const leftPos = Math.random() * 98 + 1;
-            particle.style.left = `${leftPos}%`;
-
-            // Random thời gian rơi (8s - 18s) để rơi tự nhiên
+            particle.style.left = `${Math.random() * 98 + 1}%`;
             const duration = Math.random() * 10 + 8;
-            // Random delay (0s - 10s) để không rơi cùng lúc
             const delay = Math.random() * 10;
-
             particle.style.animationDuration = `${duration}s, 4s`;
             particle.style.animationDelay = `${delay}s, ${delay}s`;
-
-            // Random kích thước hạt (0.8em - 1.5em)
-            const size = Math.random() * 0.7 + 0.8;
-            particle.style.fontSize = `${size}em`;
-
+            particle.style.fontSize = `${Math.random() * 0.7 + 0.8}em`;
             container.appendChild(particle);
         }
     }
 
-    // Khởi chạy dữ liệu ban đầu và cập nhật định kỳ
     createParticles();
     fetchStatus();
     fetchMusic();
@@ -155,11 +311,11 @@ document.addEventListener('DOMContentLoaded', () => {
     window.loadSchedules();
     window.fetchLeaderboard();
     window.fetchUserProfile();
+    window.renderCommands();
 
-    // Kiểm tra URL Hash để mở đúng tab
     if (window.location.hash) {
         const hash = window.location.hash.substring(1);
-        if (['dashboard', 'schedule', 'leaderboard', 'gacha', 'system'].includes(hash)) {
+        if (['dashboard', 'schedule', 'leaderboard', 'gacha', 'commands', 'system'].includes(hash)) {
             window.switchTab(hash);
         }
     }
@@ -171,6 +327,14 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // --- Logic Custom Modal ---
+function resetModalButtons(btnOk, btnCancel) {
+    const newBtnOk = btnOk.cloneNode(true);
+    const newBtnCancel = btnCancel.cloneNode(true);
+    btnOk.parentNode.replaceChild(newBtnOk, btnOk);
+    btnCancel.parentNode.replaceChild(newBtnCancel, btnCancel);
+    return { newBtnOk, newBtnCancel };
+}
+
 window.showModal = function(title, message, isConfirm = false, onConfirm = null) {
     const modal = document.getElementById('custom-modal');
     const titleEl = document.getElementById('modal-title');
@@ -178,11 +342,10 @@ window.showModal = function(title, message, isConfirm = false, onConfirm = null)
     const btnOk = document.getElementById('modal-btn-ok');
     const btnCancel = document.getElementById('modal-btn-cancel');
     const iconEl = document.getElementById('modal-icon');
-    
+
     titleEl.textContent = title;
     msgEl.textContent = message;
-    
-    // Đổi icon tùy loại
+
     if (isConfirm) {
         iconEl.innerHTML = '<i class="fa-solid fa-circle-question"></i>';
         iconEl.className = 'modal-icon warning';
@@ -196,23 +359,33 @@ window.showModal = function(title, message, isConfirm = false, onConfirm = null)
         iconEl.className = 'modal-icon';
         btnCancel.style.display = 'none';
     }
-    
+
     modal.classList.add('active');
-    
-    // Xóa sự kiện cũ
-    const newBtnOk = btnOk.cloneNode(true);
-    const newBtnCancel = btnCancel.cloneNode(true);
-    btnOk.parentNode.replaceChild(newBtnOk, btnOk);
-    btnCancel.parentNode.replaceChild(newBtnCancel, btnCancel);
-    
+    const { newBtnOk, newBtnCancel } = resetModalButtons(btnOk, btnCancel);
     newBtnOk.onclick = () => {
         modal.classList.remove('active');
         if (onConfirm) onConfirm();
     };
-    
-    newBtnCancel.onclick = () => {
-        modal.classList.remove('active');
-    };
+    newBtnCancel.onclick = () => modal.classList.remove('active');
+};
+
+window.showHtmlModal = function(titleHtml, bodyHtml, iconClass = 'fa-solid fa-star') {
+    const modal = document.getElementById('custom-modal');
+    const titleEl = document.getElementById('modal-title');
+    const msgEl = document.getElementById('modal-message');
+    const btnOk = document.getElementById('modal-btn-ok');
+    const btnCancel = document.getElementById('modal-btn-cancel');
+    const iconEl = document.getElementById('modal-icon');
+
+    iconEl.className = 'modal-icon';
+    iconEl.innerHTML = `<i class="${iconClass}"></i>`;
+    titleEl.innerHTML = titleHtml;
+    msgEl.innerHTML = bodyHtml;
+    btnCancel.style.display = 'none';
+
+    modal.classList.add('active');
+    const { newBtnOk } = resetModalButtons(btnOk, btnCancel);
+    newBtnOk.onclick = () => modal.classList.remove('active');
 };
 
 // --- Logic Quản lý Lịch Trình (Schedules) ---
@@ -223,7 +396,6 @@ window.loadChannels = function() {
     const channelSelect = document.getElementById('channel-select');
     if (!guildSelect || !channelSelect) return;
 
-    // Nếu dropdown guild đang trống, tải dữ liệu từ API
     if (guildSelect.options.length <= 1 && channelsData.length === 0) {
         fetch('/api/channels').then(res => res.json()).then(data => {
             channelsData = data;
@@ -241,11 +413,10 @@ window.loadChannels = function() {
                 opt.textContent = guildName;
                 guildSelect.appendChild(opt);
             });
-        });
+        }).catch(err => console.error('Lỗi tải danh sách kênh:', err));
         return;
     }
 
-    // Nếu user chọn máy chủ, lọc danh sách kênh
     const selectedGuild = guildSelect.value;
     channelSelect.innerHTML = '<option value="">-- Chọn Kênh --</option>';
     if (selectedGuild) {
@@ -264,16 +435,16 @@ window.saveSchedule = async function() {
     const time_str = document.getElementById('time-input').value;
     const weather_location = document.getElementById('weather-input').value;
     const prompt = document.getElementById('prompt-input').value;
-    
+
     if (!guild_id || !channel_id || !time_str || !prompt) {
         window.showModal('Thông Báo', 'Vui lòng điền đầy đủ các trường bắt buộc!');
         return;
     }
-    
+
     const btn = document.getElementById('btn-save-schedule');
     btn.textContent = 'Đang lưu...';
     btn.disabled = true;
-    
+
     try {
         const res = await fetch('/api/schedules', {
             method: 'POST',
@@ -283,13 +454,12 @@ window.saveSchedule = async function() {
         const data = await res.json();
         if (data.success) {
             window.showModal('Thành Công', 'Đã lưu lịch trình thành công!');
-            // Reset form
             document.getElementById('time-input').value = '';
             document.getElementById('weather-input').value = '';
             document.getElementById('prompt-input').value = '';
             window.loadSchedules();
         } else {
-            window.showModal('Lỗi', data.error);
+            window.showModal('Lỗi', data.error || 'Không thể lưu lịch trình.');
         }
     } catch (e) {
         window.showModal('Lỗi', 'Lỗi kết nối: ' + e);
@@ -301,25 +471,27 @@ window.saveSchedule = async function() {
 window.loadSchedules = async function() {
     const list = document.getElementById('schedule-list');
     if (!list) return;
-    
+
     try {
         const res = await fetch('/api/schedules');
         const data = await res.json();
-        
+
         if (data.length === 0) {
             list.innerHTML = '<div class="empty-state"><p>Chưa có lịch trình nào.</p></div>';
             return;
         }
-        
+
         let html = '';
         data.forEach(item => {
+            const promptPreview = item.prompt.length > 45 ? item.prompt.substring(0, 45) + '...' : item.prompt;
+            const weatherTag = item.weather_location ? `Có báo thời tiết (${escapeHtml(item.weather_location)})` : 'Chỉ nhắc nhở';
             html += `
                 <div class="schedule-item">
                     <div class="info">
-                        <h4>${item.time_str} - ${item.weather_location ? 'Có báo thời tiết' : 'Chỉ nhắc nhở'}</h4>
-                        <p><strong>Nội dung:</strong> ${item.prompt.length > 30 ? item.prompt.substring(0, 30) + '...' : item.prompt}</p>
+                        <h4>${escapeHtml(item.time_str)} - ${weatherTag}</h4>
+                        <p><strong>Nội dung:</strong> ${escapeHtml(promptPreview)}</p>
                     </div>
-                    <button class="btn-delete" onclick="deleteSchedule(${item.id})" title="Xóa lịch"><i class="fa-solid fa-trash"></i></button>
+                    <button class="btn-delete" onclick="deleteSchedule(${Number(item.id)})" title="Xóa lịch"><i class="fa-solid fa-trash"></i></button>
                 </div>
             `;
         });
@@ -337,7 +509,7 @@ window.deleteSchedule = function(id) {
             if (data.success) {
                 window.loadSchedules();
             } else {
-                window.showModal('Lỗi', 'Lỗi khi xóa: ' + data.error);
+                window.showModal('Lỗi', data.error || 'Không thể xóa lịch trình.');
             }
         } catch (e) {
             window.showModal('Lỗi', 'Lỗi kết nối: ' + e);
@@ -357,11 +529,15 @@ window.switchTab = function(tabId) {
 
     if (tabId === 'companion') {
         window.initPixelArt();
-        if (window.gameEngine && typeof window.gameEngine.startLoop === 'function') {
+        if (!window.gameEngine && typeof GameEngine === 'function') {
+            window.gameEngine = new GameEngine();
+        } else if (window.gameEngine && typeof window.gameEngine.startLoop === 'function') {
             window.gameEngine.startLoop();
         }
     } else if (tabId === 'gacha' && typeof loadGachaCollection === 'function') {
         loadGachaCollection();
+    } else if (tabId === 'commands') {
+        window.renderCommands();
     }
 };
 
@@ -372,9 +548,9 @@ window.fetchLeaderboard = async function() {
         const users = await response.json();
         const tbody = document.getElementById('lb-body');
         if (!tbody) return;
-        
+
         if (users.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="4" style="text-align: center;">Chưa có ai trong danh sách!</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="4" style="text-align: center; padding: 2rem;">Chưa có ai trong danh sách!</td></tr>';
             return;
         }
 
@@ -390,10 +566,10 @@ window.fetchLeaderboard = async function() {
                     <td class="lb-cell">#${user.rank}</td>
                     <td class="lb-cell">
                         <div class="user-info">
-                            <img src="${user.avatar}" alt="Avatar" class="user-avatar">
+                            <img src="${escapeHtml(user.avatar)}" alt="Avatar" class="user-avatar" onerror="this.src='https://cdn.discordapp.com/embed/avatars/0.png'">
                             <div>
-                                <div class="user-name">${user.display_name}</div>
-                                <div class="user-tag">@${user.username}</div>
+                                <div class="user-name">${escapeHtml(user.display_name)}</div>
+                                <div class="user-tag">@${escapeHtml(user.username)}</div>
                             </div>
                         </div>
                     </td>
@@ -401,61 +577,73 @@ window.fetchLeaderboard = async function() {
                         <span class="level-badge">Lv. ${user.level}</span>
                     </td>
                     <td class="lb-cell">
-                        ✨ ${user.exp.toLocaleString()} EXP
+                        ✨ ${Number(user.exp).toLocaleString()} EXP
                     </td>
                 </tr>
             `;
         });
         tbody.innerHTML = html;
     } catch (error) {
-        console.error("Lỗi:", error);
+        console.error('Lỗi:', error);
         const tbody = document.getElementById('lb-body');
-        if(tbody) tbody.innerHTML = '<tr><td colspan="4" style="text-align: center; color: red;">Lỗi tải dữ liệu!</td></tr>';
+        if (tbody) tbody.innerHTML = '<tr><td colspan="4" style="text-align: center; color: red;">Lỗi tải dữ liệu!</td></tr>';
     }
 };
 
-// --- Logic Phase 9: Đăng Nhập & Hảo Cảm ---
+// --- Logic Đăng Nhập & Hồ Sơ ---
 window.fetchUserProfile = async function() {
     try {
         const response = await fetch('/api/me');
         const data = await response.json();
         if (data.authenticated) {
-            document.getElementById('user-name').textContent = data.global_name || data.username;
-            document.getElementById('user-avatar').src = data.avatar;
-            document.getElementById('user-subtitle').innerHTML = `<span class="level-badge">Lv. ${data.level}</span> - ${data.exp} EXP`;
-            
-            // Cập nhật tab companion
-            document.getElementById('user-affection').textContent = data.affection;
-            document.getElementById('user-streak').textContent = data.streak;
-            
-            // Hiện nút tab Companion (Đã ẩn tạm thời theo yêu cầu)
-            // document.getElementById('btn-tab-companion').style.display = 'block';
-            
-            // Ẩn nút đăng nhập
-            const loginBtn = document.querySelector('.status-badge a[href="/login"]');
-            if(loginBtn) loginBtn.parentElement.style.display = 'none';
+            const nameEl = document.getElementById('user-name');
+            const avatarEl = document.getElementById('user-avatar');
+            const subtitleEl = document.getElementById('user-subtitle');
+            const affEl = document.getElementById('user-affection');
+            const streakEl = document.getElementById('user-streak');
+            const primoBadge = document.getElementById('user-primo-badge');
+            const primoCount = document.getElementById('sidebar-primo-count');
+            const loginBadge = document.getElementById('login-badge');
+            const logoutBtn = document.getElementById('btn-logout');
+            const scheduleHint = document.getElementById('schedule-auth-hint');
+
+            if (nameEl) nameEl.textContent = data.global_name || data.username;
+            if (avatarEl) avatarEl.src = data.avatar;
+            if (subtitleEl) subtitleEl.innerHTML = `<span class="level-badge">Lv. ${data.level}</span> - ${Number(data.exp).toLocaleString()} EXP`;
+            if (affEl) affEl.textContent = data.affection;
+            if (streakEl) streakEl.textContent = data.streak;
+            if (primoCount) primoCount.textContent = Number(data.primogems || 0).toLocaleString();
+            if (primoBadge) primoBadge.style.display = 'inline-block';
+            if (loginBadge) loginBadge.style.display = 'none';
+            if (logoutBtn) logoutBtn.style.display = 'inline-flex';
+            if (scheduleHint) scheduleHint.style.display = 'none';
         }
     } catch (e) {
-        console.error("Lỗi lấy thông tin user:", e);
+        console.error('Lỗi lấy thông tin user:', e);
     }
 };
 
 window.claimDaily = async function() {
     const avatar = document.getElementById('ayaka-pixel-avatar');
-    if (avatar) {
-        avatar.click();
-    }
+    if (avatar) avatar.click();
 
     const btn = document.getElementById('btn-daily-claim');
+    if (!btn) return;
     btn.disabled = true;
     btn.textContent = 'Đang nhận...';
     try {
         const response = await fetch('/api/daily', { method: 'POST' });
         const data = await response.json();
         if (data.success) {
-            window.showModal('Điểm Danh Thành Công 🌸', `Ayaka rất vui vì cậu đã quay lại! Cậu vừa nhận được ${data.affection_gained} 💖 Hảo Cảm.\n\nChuỗi hiện tại: ${data.streak} ngày 🔥`);
-            document.getElementById('user-affection').textContent = data.affection;
-            document.getElementById('user-streak').textContent = data.streak;
+            window.showModal(
+                'Điểm Danh Thành Công 🌸',
+                `Ayaka rất vui vì cậu đã quay lại! Cậu vừa nhận được ${data.affection_gained} 💖 Hảo Cảm và ${data.primos_gained} 💎 Nguyên Thạch.\n\nChuỗi hiện tại: ${data.streak} ngày 🔥`
+            );
+            const affEl = document.getElementById('user-affection');
+            const streakEl = document.getElementById('user-streak');
+            if (affEl) affEl.textContent = data.affection;
+            if (streakEl) streakEl.textContent = data.streak;
+            window.fetchUserProfile();
         } else {
             window.showModal('Thông Báo', data.msg);
         }
@@ -466,46 +654,39 @@ window.claimDaily = async function() {
     btn.innerHTML = '<i class="fa-solid fa-gift"></i> Điểm Danh Ngay';
 };
 
-// --- Logic Giai Đoạn 10: Tương tác Pixel Art ---
+// --- Logic Tương tác Pixel Art (Khi tab Đồng Hành mở) ---
 let pixelArtInitialized = false;
 
 window.initPixelArt = function() {
     if (pixelArtInitialized) return;
-    
+
     const avatar = document.getElementById('ayaka-pixel-avatar');
     const bubble = document.getElementById('ayaka-chat-bubble');
     if (!avatar || !bubble) return;
-    
-    // Tương tác khi Click
+
     avatar.addEventListener('click', () => {
-        // Chuyển sang Hoạt ảnh Đi bộ (Walk Down)
         avatar.classList.add('walking');
-        avatar.style.animation = 'none'; // Xóa animation cũ nếu có
-        // Cần setTimeout nhỏ để ép trình duyệt áp dụng class trước
-        setTimeout(() => {
-            avatar.style.animation = ''; // Reset để lấy animation từ class .walking
-        }, 10);
-        
-        // Hiện khung chat ngẫu nhiên
+        avatar.style.animation = 'none';
+        setTimeout(() => { avatar.style.animation = ''; }, 10);
+
         const phrases = [
-            "Chào mừng chủ nhân về nhà! 🌸",
-            "Cậu mệt rồi phải không? Nghỉ ngơi nhé! 🍵",
-            "Mỗi ngày được nhìn thấy cậu là niềm vui của tớ! ❄️",
-            "Kiếm thuật phái Kamisato luôn sẵn sàng bảo vệ cậu! 🗡️",
-            "Cậu có muốn ăn Sakura Mochi không? 🍡"
+            'Chào mừng chủ nhân về nhà! 🌸',
+            'Cậu mệt rồi phải không? Nghỉ ngơi nhé! 🍵',
+            'Mỗi ngày được nhìn thấy cậu là niềm vui của tớ! ❄️',
+            'Kiếm thuật phái Kamisato luôn sẵn sàng bảo vệ cậu! 🗡️',
+            'Cậu có muốn ăn Sakura Mochi không? 🍡',
         ];
         bubble.textContent = phrases[Math.floor(Math.random() * phrases.length)];
         bubble.style.display = 'block';
         bubble.style.opacity = '1';
-        
-        // Sau 3 giây, tắt khung chat và trở lại trạng thái chớp mắt (Blinking)
+
         setTimeout(() => {
             bubble.style.opacity = '0';
-            setTimeout(() => bubble.style.display = 'none', 300);
+            setTimeout(() => { bubble.style.display = 'none'; }, 300);
             avatar.classList.remove('walking');
-            avatar.style.animation = ''; // Reset về animation pixelBlink ban đầu
+            avatar.style.animation = '';
         }, 3000);
     });
-    
+
     pixelArtInitialized = true;
 };

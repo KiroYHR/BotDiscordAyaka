@@ -1,3 +1,4 @@
+import asyncio
 import discord
 from discord.ext import commands
 import json
@@ -11,7 +12,15 @@ class GachaCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.db = bot.db
+        self._user_locks = {}
         self.unified_pool = self.load_unified_pool()
+
+    def _get_user_lock(self, user_id: str) -> asyncio.Lock:
+        lock = self._user_locks.get(user_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._user_locks[user_id] = lock
+        return lock
 
     def load_unified_pool(self):
         pool = {'L': [], 'SSR': [], 'SR': [], 'R': []}
@@ -29,6 +38,11 @@ class GachaCog(commands.Cog):
                 rarity = c.get('rarity', 'R')
                 if rarity in pool:
                     pool[rarity].append(c)
+        total = sum(len(v) for v in pool.values())
+        logger.info(
+            f"Đã nạp {total} nhân vật Gacha "
+            f"(L={len(pool['L'])}, SSR={len(pool['SSR'])}, SR={len(pool['SR'])}, R={len(pool['R'])})"
+        )
         return pool
 
     async def init_user_pity(self, user_id: str):
@@ -48,6 +62,14 @@ class GachaCog(commands.Cog):
 
     async def perform_pulls(self, user_id: str, amount: int) -> dict:
         """Hàm dùng chung để thực hiện gacha cho cả Discord command và Web API."""
+        if not self.db.pool:
+            return {"success": False, "msg": "Cơ sở dữ liệu chưa sẵn sàng, vui lòng thử lại sau!"}
+
+        user_id = str(user_id)
+        async with self._get_user_lock(user_id):
+            return await self._execute_pulls(user_id, amount)
+
+    async def _execute_pulls(self, user_id: str, amount: int) -> dict:
         cost = amount * 160
         primos = await self.get_user_primogems(user_id)
         if primos < cost:
