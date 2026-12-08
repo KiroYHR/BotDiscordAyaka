@@ -35,7 +35,8 @@ const COMMANDS_CATALOG = [
     { cmd: '!summary [số tin]', aliases: '!tomtat, !hongbien', cat: 'ai', catLabel: 'AI Chat', desc: 'Tóm tắt 5–200 tin nhắn gần nhất trong kênh thành bản tin vui nhộn.' },
 
     { cmd: '!join', aliases: '!j', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Mời Ayaka tham gia kênh thoại bạn đang đứng.' },
-    { cmd: '!play <tên bài/link>', aliases: '!p', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tìm kiếm và phát nhạc từ YouTube / SoundCloud kèm bảng điều khiển & gợi ý.' },
+    { cmd: '!play <tên bài/link>', aliases: '!p', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tìm kiếm và phát nhạc từ YouTube / link YouTube Music / SoundCloud kèm bảng điều khiển.' },
+    { cmd: '!ytm <tên bài/link>', aliases: '!ytmusic, !ym', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tìm và phát bản audio chính thức trên YouTube Music (Opus Passthrough / 192 kbps).' },
     { cmd: '!pause / !resume', aliases: 'Nút ⏯️', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tạm dừng hoặc tiếp tục phát bản nhạc hiện tại.' },
     { cmd: '!skip', aliases: '!s', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Bỏ qua bài đang phát để chuyển sang bài kế tiếp trong hàng đợi.' },
     { cmd: '!stop', aliases: '!leave, !disconnect', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Dừng phát nhạc, xóa hàng đợi và rời khỏi kênh thoại.' },
@@ -203,7 +204,14 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.playing && data.tracks.length > 0) {
                 data.tracks.forEach(track => {
                     const dur = formatDurationSec(track.duration);
-                    const sourceBadge = track.source ? `<span class="track-badge">${escapeHtml(track.source)}</span>` : '';
+                    const sourceLabels = {
+                        ytmusic: 'YouTube Music',
+                        youtube: 'YouTube',
+                        soundcloud: 'SoundCloud',
+                    };
+                    const sourceName = sourceLabels[track.source] || track.source || '';
+                    const sourceBadge = sourceName ? `<span class="track-badge">${escapeHtml(sourceName)}</span>` : '';
+                    const audioModeBadge = track.audio_mode ? `<span class="track-badge">${escapeHtml(track.audio_mode)}</span>` : '';
                     const queueInfo = track.queue_count > 0 ? `<span><i class="fa-solid fa-list"></i> +${track.queue_count} bài chờ</span>` : '';
                     const durInfo = dur ? `<span><i class="fa-solid fa-clock"></i> ${dur}</span>` : '';
                     const thumbHTML = track.thumbnail
@@ -220,6 +228,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                     ${durInfo}
                                     ${queueInfo}
                                     ${sourceBadge}
+                                    ${audioModeBadge}
                                 </div>
                             </div>
                             <div style="margin-left: auto;">

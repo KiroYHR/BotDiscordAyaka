@@ -291,7 +291,8 @@ class HelpSelect(discord.ui.Select):
             embed.title = "🎵 Trợ Giúp Âm Nhạc"
             embed.description = (
                 "• `!join` (`!j`): Mời Ayaka vào kênh thoại.\n"
-                "• `!play <tên bài/link>` (`!p`): Tìm và phát nhạc.\n"
+                "• `!play <tên bài/link>` (`!p`): Tìm và phát nhạc (YouTube / link YouTube Music / SoundCloud).\n"
+                "• `!ytm <tên bài/link>` (`!ytmusic`, `!ym`): Tìm bản nhạc chính thức trên YouTube Music.\n"
                 "• `!pause` / `!resume`: Tạm dừng hoặc phát tiếp.\n"
                 "• `!skip` (`!s`): Bỏ qua bài hiện tại.\n"
                 "• `!stop` (`!leave`, `!disconnect`): Dừng phát và rời kênh thoại.\n"

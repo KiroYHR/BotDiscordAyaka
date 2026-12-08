@@ -246,6 +246,7 @@ class WebDashboard:
                         "duration": current_data.get("duration", 0),
                         "requester": current_data.get("requester", ""),
                         "source": current_data.get("source", "youtube"),
+                        "audio_mode": current_data.get("audio_mode", ""),
                         "queue_count": len(queue),
                     }
                 else:

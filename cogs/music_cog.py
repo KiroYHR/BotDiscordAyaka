@@ -14,6 +14,11 @@ import discord
 from discord.ext import commands
 import yt_dlp
 
+try:
+    from ytmusicapi import YTMusic
+except ImportError:
+    YTMusic = None
+
 logger = logging.getLogger("AyakaMusic")
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -149,23 +154,28 @@ class MusicPlayerView(discord.ui.View):
         self.cog.loop_mode[self.guild_id] = (current_loop + 1) % 3
         await self.cog.update_player_message(self.guild_id)
 
-    @discord.ui.button(emoji="🔉", style=discord.ButtonStyle.secondary, row=1)
-    async def vol_down(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def _adjust_volume(self, interaction: discord.Interaction, delta: float):
         await interaction.response.defer()
         vc = interaction.guild.voice_client
+        current_vol = self.cog.volumes.get(self.guild_id, 1.0)
+        new_vol = min(1.0, max(0.1, round(current_vol + delta, 2)))
+        self.cog.volumes[self.guild_id] = new_vol
         if vc and vc.source and isinstance(vc.source, discord.PCMVolumeTransformer):
-            vc.source.volume = max(0.1, round(vc.source.volume - 0.2, 1))
-            self.cog.volumes[self.guild_id] = vc.source.volume
+            vc.source.volume = new_vol
+        elif vc and vc.source:
+            await interaction.followup.send(
+                f"🎵 Đã đặt âm lượng **{int(new_vol * 100)}%** (giữ trần 100% tránh vỡ tiếng; áp dụng từ bài kế tiếp vì bài hiện tại đang phát Opus Passthrough nguyên bản).",
+                ephemeral=True
+            )
         await self.cog.update_player_message(self.guild_id)
+
+    @discord.ui.button(emoji="🔉", style=discord.ButtonStyle.secondary, row=1)
+    async def vol_down(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._adjust_volume(interaction, -0.1)
 
     @discord.ui.button(emoji="🔊", style=discord.ButtonStyle.secondary, row=1)
     async def vol_up(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.defer()
-        vc = interaction.guild.voice_client
-        if vc and vc.source and isinstance(vc.source, discord.PCMVolumeTransformer):
-            vc.source.volume = min(2.0, round(vc.source.volume + 0.2, 1))
-            self.cog.volumes[self.guild_id] = vc.source.volume
-        await self.cog.update_player_message(self.guild_id)
+        await self._adjust_volume(interaction, 0.1)
 
     @discord.ui.button(emoji="📜", label="Lyrics", style=discord.ButtonStyle.success, row=1)
     async def lyrics(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -191,6 +201,19 @@ class MusicCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.ffmpeg_path = self._find_ffmpeg()
+        try:
+            raw_bitrate = int(os.getenv("MUSIC_BITRATE", "192"))
+        except ValueError:
+            raw_bitrate = 192
+        self.music_bitrate = max(64, min(384, raw_bitrate))
+        self.opus_passthrough = os.getenv("MUSIC_OPUS_PASSTHROUGH", "true").strip().lower() not in ("0", "false", "no", "off")
+        self.ytmusic = None
+        if YTMusic is not None:
+            try:
+                self.ytmusic = YTMusic()
+            except Exception as e:
+                logger.warning(f"Không thể khởi tạo YTMusic: {e}")
+
         self._ensure_opus_loaded()
 
         self.ytdl_yt = yt_dlp.YoutubeDL(build_ytdl_options('ytsearch'))
@@ -241,10 +264,15 @@ class MusicCog(commands.Cog):
         except ImportError:
             davey_status = "MISSING (Discord Voice E2EE/DAVE yêu cầu gói davey)"
 
+        ytm_status = "OK" if self.ytmusic else "UNAVAILABLE"
+        audio_summary = (
+            f"Audio init -> FFmpeg: {self.ffmpeg_path} | Opus: {opus_status} | davey: {davey_status} "
+            f"| Bitrate: {self.music_bitrate} kbps | Passthrough: {self.opus_passthrough} | YTMusic: {ytm_status}"
+        )
         if opus_status == "MISSING" or davey_status.startswith("MISSING"):
-            logger.warning(f"Audio init -> FFmpeg: {self.ffmpeg_path} | Opus: {opus_status} | davey: {davey_status}")
+            logger.warning(audio_summary)
         else:
-            logger.info(f"Audio init -> FFmpeg: {self.ffmpeg_path} | Opus: {opus_status} | davey: {davey_status}")
+            logger.info(audio_summary)
 
     def cog_unload(self):
         for task in self.disconnect_tasks.values():
@@ -328,10 +356,11 @@ class MusicCog(commands.Cog):
             return False
 
     async def _resolve_youtube_title(self, url: str) -> str:
-        """Lấy tiêu đề video YouTube qua oEmbed công khai khi yt-dlp bị chặn IP."""
+        """Lấy tiêu đề video YouTube/YouTube Music qua oEmbed công khai khi yt-dlp bị chặn IP."""
         try:
+            normalized_url = url.replace("music.youtube.com", "www.youtube.com")
             session = await self._get_http_session()
-            oembed = f"https://www.youtube.com/oembed?url={urllib.parse.quote(url, safe='')}&format=json"
+            oembed = f"https://www.youtube.com/oembed?url={urllib.parse.quote(normalized_url, safe='')}&format=json"
             async with session.get(oembed, timeout=aiohttp.ClientTimeout(total=5)) as resp:
                 if resp.status == 200:
                     payload = await resp.json()
@@ -340,7 +369,46 @@ class MusicCog(commands.Cog):
             logger.debug(f"Không lấy được oEmbed YouTube: {e}")
         return ''
 
-    def _parse_ytdl_data(self, data: dict, original_query: str, requester: str, fallback_tried: bool = False) -> dict:
+    async def _search_ytmusic(self, query: str):
+        """Tìm kiếm bài hát chính thức trên YouTube Music (ưu tiên songs, fallback videos)."""
+        if not self.ytmusic:
+            return None
+        loop = asyncio.get_running_loop()
+
+        def _do_search():
+            for filter_type in ("songs", "videos"):
+                try:
+                    results = self.ytmusic.search(query, filter=filter_type, limit=3) or []
+                except Exception as err:
+                    logger.warning(f"Lỗi tìm YTMusic ({filter_type}) cho '{query}': {err}")
+                    results = []
+                for item in results:
+                    vid = item.get("videoId")
+                    if vid:
+                        title = item.get("title") or query
+                        artists = [a.get("name") for a in (item.get("artists") or []) if a.get("name")]
+                        formatted_title = f"{title} - {', '.join(artists)}" if artists else title
+                        thumbs = item.get("thumbnails") or []
+                        best_thumb = thumbs[-1].get("url", "") if thumbs else ""
+                        return {
+                            "video_id": vid,
+                            "url": f"https://music.youtube.com/watch?v={vid}",
+                            "title": formatted_title,
+                            "thumbnail": best_thumb,
+                        }
+            return None
+
+        return await loop.run_in_executor(None, _do_search)
+
+    def _parse_ytdl_data(
+        self,
+        data: dict,
+        original_query: str,
+        requester: str,
+        fallback_tried: bool = False,
+        is_ytmusic: bool = False,
+        ytm_meta: dict = None,
+    ) -> dict:
         if not data:
             raise ValueError("Không nhận được dữ liệu từ nguồn nhạc.")
 
@@ -352,60 +420,108 @@ class MusicCog(commands.Cog):
         else:
             entry = data
 
+        chosen_fmt = entry
         stream_url = entry.get('url')
         if not stream_url and entry.get('formats'):
             audio_formats = [f for f in entry['formats'] if f.get('acodec') != 'none' and f.get('url')]
             if audio_formats:
-                stream_url = audio_formats[-1]['url']
+                chosen_fmt = audio_formats[-1]
+                stream_url = chosen_fmt['url']
 
         if not stream_url:
             raise ValueError("Không trích xuất được URL âm thanh trực tiếp.")
 
         extractor = (entry.get('extractor') or entry.get('extractor_key') or '').lower()
-        source = 'soundcloud' if 'soundcloud' in extractor else 'youtube'
+        webpage_url = entry.get('webpage_url') or original_query
+        if 'soundcloud' in extractor:
+            source = 'soundcloud'
+        elif is_ytmusic or 'music.youtube.com' in f"{original_query} {webpage_url}".lower():
+            source = 'ytmusic'
+        else:
+            source = 'youtube'
+
+        acodec = str(chosen_fmt.get('acodec') or entry.get('acodec') or '').lower()
+        raw_abr = chosen_fmt.get('abr') or entry.get('abr') or chosen_fmt.get('tbr') or entry.get('tbr') or 0
+        abr = int(round(float(raw_abr))) if raw_abr else 0
+        ext = str(chosen_fmt.get('ext') or entry.get('ext') or '').lower()
+
+        title = entry.get('title') or (ytm_meta or {}).get('title') or 'Unknown Title'
+        thumbnail = entry.get('thumbnail') or (ytm_meta or {}).get('thumbnail') or ''
 
         return {
             'url': stream_url,
-            'title': entry.get('title', 'Unknown Title'),
-            'webpage_url': entry.get('webpage_url') or original_query,
+            'title': title,
+            'webpage_url': webpage_url,
             'duration': entry.get('duration') or 0,
-            'thumbnail': entry.get('thumbnail') or '',
+            'thumbnail': thumbnail,
             'requester': requester,
-            'http_headers': entry.get('http_headers') or {},
-            'protocol': entry.get('protocol') or '',
+            'http_headers': chosen_fmt.get('http_headers') or entry.get('http_headers') or {},
+            'protocol': chosen_fmt.get('protocol') or entry.get('protocol') or '',
+            'acodec': acodec,
+            'abr': abr,
+            'ext': ext,
+            'audio_mode': '',
             'source': source,
             'extracted_at': time.monotonic(),
             'fallback_tried': fallback_tried,
         }
 
-    async def extract_info(self, url: str, requester: str, prefer_soundcloud: bool = False) -> dict:
+    async def extract_info(
+        self,
+        url: str,
+        requester: str,
+        prefer_soundcloud: bool = False,
+        prefer_ytmusic: bool = False,
+    ) -> dict:
         loop = asyncio.get_running_loop()
+        clean_url = (url or '').strip()
+        lower_url = clean_url.lower()
+        is_direct_url = lower_url.startswith(('http://', 'https://'))
+        is_ytm_url = 'music.youtube.com/' in lower_url
 
-        if prefer_soundcloud or 'soundcloud.com/' in url.lower():
-            data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(url, download=False))
-            return self._parse_ytdl_data(data, url, requester, fallback_tried=prefer_soundcloud)
+        if prefer_soundcloud or 'soundcloud.com/' in lower_url:
+            data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(clean_url, download=False))
+            return self._parse_ytdl_data(data, clean_url, requester, fallback_tried=prefer_soundcloud)
+
+        ytm_meta = None
+        target_query = clean_url
+        if prefer_ytmusic and not is_direct_url:
+            ytm_meta = await self._search_ytmusic(clean_url)
+            if ytm_meta:
+                target_query = ytm_meta['url']
+            else:
+                target_query = f"{clean_url} official audio"
+
+        use_ytmusic = prefer_ytmusic or is_ytm_url
 
         try:
-            data = await loop.run_in_executor(None, lambda: self.ytdl_yt.extract_info(url, download=False))
-            song = self._parse_ytdl_data(data, url, requester, fallback_tried=False)
+            data = await loop.run_in_executor(None, lambda: self.ytdl_yt.extract_info(target_query, download=False))
+            song = self._parse_ytdl_data(
+                data,
+                target_query,
+                requester,
+                fallback_tried=False,
+                is_ytmusic=use_ytmusic,
+                ytm_meta=ytm_meta,
+            )
 
-            if song['source'] == 'youtube':
+            if song['source'] in ('youtube', 'ytmusic'):
                 is_live_stream = await self._verify_stream_url(song['url'], song['http_headers'])
                 if not is_live_stream:
-                    logger.warning(f"YouTube stream bị từ chối cho '{song['title']}'. Thử fallback sang SoundCloud...")
+                    logger.warning(f"Stream {song['source']} bị từ chối cho '{song['title']}'. Thử fallback sang SoundCloud...")
                     fb_data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(song['title'], download=False))
-                    return self._parse_ytdl_data(fb_data, url, requester, fallback_tried=True)
+                    return self._parse_ytdl_data(fb_data, clean_url, requester, fallback_tried=True)
 
             return song
         except Exception as e:
-            logger.warning(f"Lỗi nguồn chính ({url}): {e}. Thử SoundCloud...")
-            search_term = url
-            if 'youtube.com/' in url.lower() or 'youtu.be/' in url.lower():
-                resolved_title = await self._resolve_youtube_title(url)
+            logger.warning(f"Lỗi nguồn chính ({target_query}): {e}. Thử SoundCloud...")
+            search_term = (ytm_meta or {}).get('title') or clean_url
+            if 'youtube.com/' in search_term.lower() or 'youtu.be/' in search_term.lower():
+                resolved_title = await self._resolve_youtube_title(search_term)
                 if resolved_title:
                     search_term = resolved_title
             data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(search_term, download=False))
-            return self._parse_ytdl_data(data, url, requester, fallback_tried=True)
+            return self._parse_ytdl_data(data, clean_url, requester, fallback_tried=True)
 
     async def get_suggestions(self, title: str):
         """Lấy danh sách bài hát gợi ý từ SoundCloud để tránh Rate Limit."""
@@ -473,8 +589,17 @@ class MusicCog(commands.Cog):
             embed.title = current["title"]
             embed.url = current.get("webpage_url", "")
 
+            source_labels = {
+                "ytmusic": "YouTube Music",
+                "youtube": "YouTube",
+                "soundcloud": "SoundCloud",
+            }
+            source_name = source_labels.get(current.get("source"), "YouTube")
+            audio_mode = current.get("audio_mode") or f"Opus {self.music_bitrate} kbps"
+
             desc = f"**Người gọi:** {current['requester']}\n"
             desc += f"**Thời lượng:** `{dur}` | **Âm lượng:** {vol}%\n"
+            desc += f"**Nguồn:** {source_name} | **Âm thanh:** `{audio_mode}`\n"
             if loop_status:
                 desc += f"**Lặp lại:** {loop_status}\n"
             embed.description = desc
@@ -536,7 +661,7 @@ class MusicCog(commands.Cog):
 
         # Nếu FFmpeg thoát quá sớm (< 3s) trên bài có thời lượng > 5s => luồng audio bị chặn/chết
         if not manual and elapsed < 3.0 and song.get('duration', 0) > 5 and vc and vc.is_connected():
-            if song.get('source') == 'youtube' and not song.get('fallback_tried', False):
+            if song.get('source') in ('youtube', 'ytmusic') and not song.get('fallback_tried', False):
                 logger.warning(f"[Guild {guild_id}] Stream YouTube '{song['title']}' ngắt sớm sau {elapsed:.2f}s. Thử SoundCloud fallback...")
                 self.current_song.pop(guild_id, None)
                 try:
@@ -624,7 +749,8 @@ class MusicCog(commands.Cog):
                         refreshed = await self.extract_info(
                             song.get('webpage_url') or song['title'],
                             song['requester'],
-                            prefer_soundcloud=(song.get('source') == 'soundcloud')
+                            prefer_soundcloud=(song.get('source') == 'soundcloud'),
+                            prefer_ytmusic=(song.get('source') == 'ytmusic'),
                         )
                         refreshed['fallback_tried'] = song.get('fallback_tried', False)
                         song = refreshed
@@ -634,18 +760,54 @@ class MusicCog(commands.Cog):
 
                 try:
                     ffmpeg_opts = self._build_ffmpeg_options(song)
-                    source = discord.FFmpegPCMAudio(
-                        song['url'],
-                        executable=self.ffmpeg_path,
-                        stderr=self._get_ffmpeg_stderr(),
-                        **ffmpeg_opts
+                    vol = min(1.0, max(0.1, self.volumes.get(guild_id, 1.0)))
+                    protocol = (song.get('protocol') or '').lower()
+                    is_hls = 'm3u8' in protocol or 'hls' in protocol
+                    can_passthrough = (
+                        self.opus_passthrough
+                        and vol >= 0.99
+                        and song.get('acodec') == 'opus'
+                        and not is_hls
                     )
-                    source = discord.PCMVolumeTransformer(source, volume=self.volumes.get(guild_id, 1.0))
-                    self.track_started_at[guild_id] = time.monotonic()
-                    vc.play(source, after=lambda e, gid=guild_id, s=song: self._after_play(gid, s, e))
+
+                    if can_passthrough:
+                        source = discord.FFmpegOpusAudio(
+                            song['url'],
+                            codec='copy',
+                            executable=self.ffmpeg_path,
+                            stderr=self._get_ffmpeg_stderr(),
+                            **ffmpeg_opts
+                        )
+                        self.track_started_at[guild_id] = time.monotonic()
+                        vc.play(source, after=lambda e, gid=guild_id, s=song: self._after_play(gid, s, e))
+                        song['audio_mode'] = (
+                            f"Opus Passthrough ({song['abr']} kbps)" if song.get('abr') else "Opus Passthrough"
+                        )
+                    else:
+                        pcm_source = discord.FFmpegPCMAudio(
+                            song['url'],
+                            executable=self.ffmpeg_path,
+                            stderr=self._get_ffmpeg_stderr(),
+                            **ffmpeg_opts
+                        )
+                        source = discord.PCMVolumeTransformer(pcm_source, volume=vol)
+                        self.track_started_at[guild_id] = time.monotonic()
+                        vc.play(
+                            source,
+                            after=lambda e, gid=guild_id, s=song: self._after_play(gid, s, e),
+                            application='audio',
+                            bitrate=self.music_bitrate,
+                            bandwidth='full',
+                            signal_type='music',
+                            fec=True,
+                            expected_packet_loss=0.15,
+                        )
+                        song['audio_mode'] = f"Opus {self.music_bitrate} kbps (Music)"
+
                     dave_ready = getattr(getattr(vc, '_connection', None), 'can_encrypt', None)
                     logger.info(
                         f"[Guild {guild_id}] Bắt đầu phát ({song['source']}): {song['title']} "
+                        f"| mode={song['audio_mode']} | acodec={song.get('acodec')} | abr={song.get('abr')} "
                         f"| protocol={song.get('protocol')} | dave_ready={dave_ready}"
                     )
                 except Exception as e:
@@ -700,14 +862,14 @@ class MusicCog(commands.Cog):
             logger.error(f"Lỗi kết nối kênh thoại: {e}", exc_info=True)
             await ctx.reply(f"❌ Không thể tham gia kênh thoại lúc này: `{str(e)[:120]}`")
 
-    @commands.command(name="play", aliases=["p"])
-    async def play(self, ctx, *, search: str = None):
+    async def _handle_play_command(self, ctx, search: str = None, prefer_ytmusic: bool = False):
         if not ctx.guild:
             await ctx.reply("Tớ chỉ có thể phát nhạc ở trong Máy Chủ (Server) thôi. 🌸")
             return
 
         if not search:
-            await ctx.reply("Cậu muốn tớ phát bài gì nào? Hãy gõ thêm tên bài hát nhé (VD: `!play Nhạc Lofi`) 🌸")
+            hint = "!ytm Nhạc Lofi" if prefer_ytmusic else "!play Nhạc Lofi"
+            await ctx.reply(f"Cậu muốn tớ phát bài gì nào? Hãy gõ thêm tên bài hát nhé (VD: `{hint}`) 🌸")
             return
 
         if not ctx.author.voice:
@@ -733,10 +895,11 @@ class MusicCog(commands.Cog):
         except Exception:
             pass
 
-        status_msg = await ctx.send(f"🔍 Đang tìm kiếm: `{search}`...")
+        source_hint = "YouTube Music" if prefer_ytmusic else "nhạc"
+        status_msg = await ctx.send(f"🔍 Đang tìm kiếm {source_hint}: `{search}`...")
 
         try:
-            song_info = await self.extract_info(search, ctx.author.mention)
+            song_info = await self.extract_info(search, ctx.author.mention, prefer_ytmusic=prefer_ytmusic)
             queue = self.get_queue(ctx.guild.id)
             queue.append(song_info)
 
@@ -750,6 +913,14 @@ class MusicCog(commands.Cog):
         except Exception as e:
             logger.error(f"Lỗi tìm nhạc: {e}", exc_info=True)
             await status_msg.edit(content=f"Tớ xin lỗi... Không tìm hoặc phát được bài này: `{str(e)[:100]}` ❄️")
+
+    @commands.command(name="play", aliases=["p"])
+    async def play(self, ctx, *, search: str = None):
+        await self._handle_play_command(ctx, search, prefer_ytmusic=False)
+
+    @commands.command(name="ytm", aliases=["ytmusic", "ym"])
+    async def ytm(self, ctx, *, search: str = None):
+        await self._handle_play_command(ctx, search, prefer_ytmusic=True)
 
     @commands.command(name="pause")
     async def pause(self, ctx):
