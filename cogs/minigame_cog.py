@@ -5,6 +5,7 @@ import random
 import asyncio
 import logging
 from io import BytesIO
+from typing import Any, Optional, TypedDict, Union
 from PIL import Image, ImageDraw
 
 from core.card_utils import load_font
@@ -67,7 +68,7 @@ class MinigameCog(commands.Cog):
             ''', amount, str(user_id))
             return row['primogems'] if row else 0
 
-    async def apply_bet_outcome(self, user_id: str, bet: int, raw_delta: int) -> dict:
+    async def apply_bet_outcome(self, user_id: str, bet: int, raw_delta: int) -> dict[str, Any]:
         """Áp dụng buff Bùa Hộ Mệnh (hoàn 50% khi thua) / Cỏ 4 Lá (+25% khi thắng) và cập nhật số dư."""
         uid = str(user_id)
         final_delta = raw_delta
@@ -104,7 +105,7 @@ class MinigameCog(commands.Cog):
 
     # ------------------------------------------------------------------ COINFLIP
     @commands.command(name="coinflip", aliases=["cf", "tungdongxu"])
-    async def coinflip(self, ctx, bet: int = 0, side: str = None):
+    async def coinflip(self, ctx, bet: int = 0, side: Optional[str] = None):
         """!coinflip <cược> [sấp/ngửa]"""
         if not await self.validate_bet(ctx, bet, "!coinflip 10 [sấp/ngửa]"):
             return
@@ -139,14 +140,20 @@ class MinigameCog(commands.Cog):
             return
         await self.run_wheel_spin(ctx.author, bet, reply_target=ctx)
 
-    async def run_wheel_spin(self, user: discord.Member, bet: int, reply_target=None, followup_target=None):
+    async def run_wheel_spin(
+        self,
+        user: Union[discord.Member, discord.User],
+        bet: int,
+        reply_target: Optional[commands.Context] = None,
+        followup_target: Optional[discord.Webhook] = None,
+    ):
         async with self._get_user_lock(str(user.id)):
             primos = await self.get_primos(str(user.id))
             if primos < bet:
                 msg = f"💧 Túi của cậu chỉ còn **{primos:,}** {PRIMO}, không đủ cược **{bet:,}** {PRIMO} đâu."
-                if followup_target:
+                if followup_target is not None:
                     await followup_target.send(msg, ephemeral=True)
-                else:
+                elif reply_target is not None:
                     await reply_target.reply(msg)
                 return
 
@@ -182,14 +189,14 @@ class MinigameCog(commands.Cog):
 
             wheel_file = discord.File(BytesIO(gif_bytes), filename="wheel.gif")
             again_view = PlayAgainView(self, user, bet, "wheel")
-            if followup_target:
+            if followup_target is not None:
                 await followup_target.send(embed=embed, file=wheel_file, view=again_view)
-            else:
+            elif reply_target is not None:
                 await reply_target.reply(embed=embed, file=wheel_file, view=again_view)
 
     # ------------------------------------------------------------------ CARO 5x5
     @commands.command(name="caro", aliases=["tictactoe", "xo", "co"])
-    async def caro(self, ctx, target: str = None, bet: int = 0):
+    async def caro(self, ctx, target: Optional[str] = None, bet: int = 0):
         """!caro [@đối_thủ] [cược] - Cờ Caro 5x5 thắng 4 ô bằng nút bấm."""
         opponent = None
         parsed_bet = bet
@@ -273,7 +280,8 @@ class BaseGameView(discord.ui.View):
 
     def disable_all(self):
         for item in self.children:
-            item.disabled = True
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
 
     async def on_timeout(self):
         if self.finished or not self.message:
@@ -334,15 +342,15 @@ class CoinflipView(BaseGameView):
         embed.add_field(name="Tiền cược", value=f"**{bet:,}** {PRIMO}")
         return embed
 
-    async def flip(self, chosen: str, interaction: discord.Interaction = None, msg: discord.Message = None):
+    async def flip(self, chosen: str, interaction: Optional[discord.Interaction] = None, msg: Optional[discord.Message] = None):
         self.finished = True
         self.disable_all()
         self.stop()
 
         async def edit(**kw):
-            if interaction:
+            if interaction is not None:
                 await interaction.edit_original_response(**kw)
-            else:
+            elif msg is not None:
                 await msg.edit(**kw)
 
         for frame in range(3):
@@ -473,9 +481,10 @@ class TriviaView(discord.ui.View):
 
     def reveal(self):
         for i, item in enumerate(self.children):
-            item.disabled = True
-            if i == self.correct_index:
-                item.style = discord.ButtonStyle.success
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
+                if i == self.correct_index:
+                    item.style = discord.ButtonStyle.success
 
     def make_callback(self, index):
         async def callback(interaction: discord.Interaction):
@@ -533,7 +542,15 @@ class TriviaView(discord.ui.View):
             pass
 
 
-WHEEL_SEGMENTS = [
+class WheelSegment(TypedDict):
+    label: str
+    mult: float
+    weight: int
+    color: tuple[int, int, int]
+    desc: str
+
+
+WHEEL_SEGMENTS: list[WheelSegment] = [
     {"label": "x0", "mult": 0.0, "weight": 26, "color": (72, 82, 112), "desc": "Mất cược"},
     {"label": "x1.5", "mult": 1.5, "weight": 20, "color": (92, 178, 224), "desc": "Lời 1.5x"},
     {"label": "x0.5", "mult": 0.5, "weight": 18, "color": (235, 168, 92), "desc": "Hoàn nửa x0.5"},
@@ -563,7 +580,8 @@ def render_wheel_gif(target_index: int) -> bytes:
     for i, seg in enumerate(WHEEL_SEGMENTS):
         start = i * seg_deg
         end = (i + 1) * seg_deg
-        draw.pieslice((pad, pad, size * 2 - pad, size * 2 - pad), start=start, end=end, fill=seg["color"] + (255,), outline=(255, 255, 255, 240), width=5)
+        c = seg["color"]
+        draw.pieslice((pad, pad, size * 2 - pad, size * 2 - pad), start=start, end=end, fill=(c[0], c[1], c[2], 255), outline=(255, 255, 255, 240), width=5)
 
         mid_rad = math.radians(start + seg_deg / 2.0)
         tx = cx + r_label * math.cos(mid_rad)
@@ -574,7 +592,7 @@ def render_wheel_gif(target_index: int) -> bytes:
     draw.ellipse((pad, pad, size * 2 - pad, size * 2 - pad), outline=(255, 226, 130, 255), width=10)
     draw.ellipse((cx - 44, cy - 44, cx + 44, cy + 44), fill=(42, 50, 96, 255), outline=(255, 255, 255, 255), width=6)
     draw.ellipse((cx - 14, cy - 14, cx + 14, cy + 14), fill=(255, 183, 197, 255))
-    disc = disc_hi.resize((size, size), Image.LANCZOS)
+    disc = disc_hi.resize((size, size), Image.Resampling.LANCZOS)
 
     mid_deg = (target_index + 0.5) * seg_deg
     final_angle = (mid_deg - 270.0) % 360.0
@@ -583,7 +601,7 @@ def render_wheel_gif(target_index: int) -> bytes:
     frames = []
     durations = []
     num_frames = 22
-    bg_color = (22, 27, 54)
+    bg_color = (22, 27, 54, 255)
     ptr_x = size // 2
 
     for f in range(num_frames):
@@ -591,8 +609,8 @@ def render_wheel_gif(target_index: int) -> bytes:
         eased = 1.0 - (1.0 - p) ** 3
         angle = total_spin * eased
 
-        rotated = disc.rotate(angle, resample=Image.BICUBIC)
-        frame = Image.new("RGBA", (size, canvas_h), bg_color + (255,))
+        rotated = disc.rotate(angle, resample=Image.Resampling.BICUBIC)
+        frame = Image.new("RGBA", (size, canvas_h), bg_color)
         frame.alpha_composite(rotated, (0, top_pad))
 
         fd = ImageDraw.Draw(frame)
@@ -601,7 +619,7 @@ def render_wheel_gif(target_index: int) -> bytes:
             fill=(255, 88, 120, 255),
             outline=(255, 255, 255, 255),
         )
-        frames.append(frame.convert("P", palette=Image.ADAPTIVE, colors=128))
+        frames.append(frame.convert("P", palette=Image.Palette.ADAPTIVE, colors=128))
         durations.append(2200 if f == num_frames - 1 else int(45 + 170 * (p ** 2)))
 
     out = BytesIO()
@@ -673,7 +691,7 @@ def pick_caro_ai_move(board: list, ai_val: int = 2, human_val: int = 1, size: in
 
 
 class CaroChallengeView(discord.ui.View):
-    def __init__(self, cog: MinigameCog, p1: discord.Member, p2: discord.Member, bet: int):
+    def __init__(self, cog: MinigameCog, p1: Union[discord.Member, discord.User], p2: discord.Member, bet: int):
         super().__init__(timeout=60)
         self.cog = cog
         self.p1 = p1
@@ -727,7 +745,7 @@ class CaroChallengeView(discord.ui.View):
 class CaroBoardView(discord.ui.View):
     SIZE = 5
 
-    def __init__(self, cog: MinigameCog, p1: discord.Member, p2: discord.Member = None, bet: int = 0):
+    def __init__(self, cog: MinigameCog, p1: Union[discord.Member, discord.User], p2: Optional[discord.Member] = None, bet: int = 0):
         super().__init__(timeout=120)
         self.cog = cog
         self.p1 = p1
@@ -745,7 +763,7 @@ class CaroBoardView(discord.ui.View):
             btn.callback = self._make_cell_callback(idx)
             self.add_item(btn)
 
-    def build_embed(self, color=COLOR_INFO, winner_val: int = None, draw: bool = False) -> discord.Embed:
+    def build_embed(self, color=COLOR_INFO, winner_val: Optional[int] = None, draw: bool = False) -> discord.Embed:
         p2_label = self.p2.mention if self.p2 else "**Kamisato Ayaka (AI)**"
         bet_info = f" • Cược: **{self.bet:,}** {PRIMO}" if self.bet > 0 else " • Giao hữu"
         desc = f"❌ {self.p1.mention}  vs  ⭕ {p2_label}{bet_info}\n\n"
@@ -768,9 +786,11 @@ class CaroBoardView(discord.ui.View):
         embed.set_footer(text="Bấm trực tiếp vào ô trên bàn cờ • Hết giờ sau 120s không thao tác")
         return embed
 
-    def _sync_buttons(self, winning_cells: set = None):
+    def _sync_buttons(self, winning_cells: Optional[set[int]] = None):
         win_set = winning_cells or set()
         for idx, item in enumerate(self.children):
+            if not isinstance(item, discord.ui.Button):
+                continue
             val = self.board[idx]
             if val == 1:
                 item.label = "X"
@@ -827,7 +847,13 @@ class CaroBoardView(discord.ui.View):
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
         return callback
 
-    async def _finish_game(self, interaction: discord.Interaction, winner_val: int = None, draw: bool = False, win_cells: set = None):
+    async def _finish_game(
+        self,
+        interaction: discord.Interaction,
+        winner_val: Optional[int] = None,
+        draw: bool = False,
+        win_cells: Optional[set[int]] = None,
+    ):
         self.finished = True
         self.stop()
         self._sync_buttons(win_cells)

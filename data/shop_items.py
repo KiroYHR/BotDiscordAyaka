@@ -1,6 +1,71 @@
 """Danh mục dùng chung cho Cửa hàng, Theme thẻ !rank, Thú cưng, Buff và Theme Web."""
 
-RANK_THEMES = {
+from typing import NotRequired, TypedDict, cast
+
+
+RGBColor = tuple[int, int, int]
+RGBAColor = tuple[int, int, int, int]
+
+
+class RankTheme(TypedDict):
+    id: str
+    name: str
+    price: int
+    desc: str
+    header_label: str
+    stops: list[tuple[float, RGBColor]]
+    ring_colors: tuple[RGBAColor, RGBAColor]
+    glow_rgba: RGBAColor
+    accent_rgba: RGBAColor
+    bar_rgba: RGBAColor
+    badge_bg_rgba: RGBAColor
+    badge_outline_rgba: RGBAColor
+    particle_color: RGBColor
+    preview_gradient: str
+
+
+class ShopPet(TypedDict):
+    id: str
+    name: str
+    price: int
+    icon: str
+    daily_bonus: int
+    trivia_bonus: int
+    desc: str
+    badge_color: RGBColor
+
+
+class ShopBuff(TypedDict):
+    id: str
+    name: str
+    price: int
+    icon: str
+    desc: str
+
+
+class ShopCatalogItem(TypedDict):
+    id: str
+    type: str
+    name: str
+    price: int
+    desc: str
+    icon: str
+    daily_bonus: NotRequired[int]
+    trivia_bonus: NotRequired[int]
+    badge_color: NotRequired[RGBColor]
+
+
+class WebCharacterTheme(TypedDict):
+    id: str
+    name: str
+    title: str
+    primary: str
+    secondary: str
+    accent_text: str
+    bg_light: str
+
+
+RANK_THEMES: dict[str, RankTheme] = {
     "ayaka": {
         "id": "ayaka",
         "name": "Đêm Tuyết Inazuma",
@@ -99,7 +164,7 @@ RANK_THEMES = {
     },
 }
 
-SHOP_PETS = {
+SHOP_PETS: dict[str, ShopPet] = {
     "pet_taroumaru": {
         "id": "pet_taroumaru",
         "name": "Taroumaru",
@@ -142,7 +207,7 @@ SHOP_PETS = {
     },
 }
 
-SHOP_BUFFS = {
+SHOP_BUFFS: dict[str, ShopBuff] = {
     "buff_shield": {
         "id": "buff_shield",
         "name": "Bùa Hộ Mệnh Narukami",
@@ -159,15 +224,39 @@ SHOP_BUFFS = {
     },
 }
 
-SHOP_CATALOG = {}
-for _item in RANK_THEMES.values():
-    SHOP_CATALOG[_item["id"]] = {**_item, "type": "theme", "icon": "🎨"}
-for _item in SHOP_PETS.values():
-    SHOP_CATALOG[_item["id"]] = {**_item, "type": "pet"}
-for _item in SHOP_BUFFS.values():
-    SHOP_CATALOG[_item["id"]] = {**_item, "type": "buff"}
+SHOP_CATALOG: dict[str, ShopCatalogItem] = {}
+for _theme in RANK_THEMES.values():
+    SHOP_CATALOG[_theme["id"]] = {
+        "id": _theme["id"],
+        "type": "theme",
+        "name": _theme["name"],
+        "price": _theme["price"],
+        "desc": _theme["desc"],
+        "icon": "🎨",
+    }
+for _pet in SHOP_PETS.values():
+    SHOP_CATALOG[_pet["id"]] = {
+        "id": _pet["id"],
+        "type": "pet",
+        "name": _pet["name"],
+        "price": _pet["price"],
+        "desc": _pet["desc"],
+        "icon": _pet["icon"],
+        "daily_bonus": _pet["daily_bonus"],
+        "trivia_bonus": _pet["trivia_bonus"],
+        "badge_color": _pet["badge_color"],
+    }
+for _buff in SHOP_BUFFS.values():
+    SHOP_CATALOG[_buff["id"]] = {
+        "id": _buff["id"],
+        "type": "buff",
+        "name": _buff["name"],
+        "price": _buff["price"],
+        "desc": _buff["desc"],
+        "icon": _buff["icon"],
+    }
 
-WEB_CHARACTER_THEMES = {
+WEB_CHARACTER_THEMES: dict[str, WebCharacterTheme] = {
     "ayaka": {
         "id": "ayaka",
         "name": "Kamisato Ayaka",
@@ -241,3 +330,5 @@ WEB_CHARACTER_THEMES = {
         "bg_light": "#E9F2FD",
     },
 }
+
+_ = cast(dict[str, ShopCatalogItem], SHOP_CATALOG)

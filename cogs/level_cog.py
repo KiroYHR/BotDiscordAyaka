@@ -4,6 +4,7 @@ import random
 import asyncio
 import logging
 from io import BytesIO
+from typing import Optional, Union
 import aiohttp
 import discord
 from discord.ext import commands
@@ -12,14 +13,14 @@ from PIL import Image, ImageDraw, ImageFilter
 from core import config
 from core.card_utils import ART_PATH, fit_text, load_font
 from data.database import db_manager
-from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_CATALOG, SHOP_PETS
+from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_PETS
 
 logger = logging.getLogger("AyakaLevel")
 
 CARD_W, CARD_H = 1050, 360
 
 def render_rank_card(
-    avatar_bytes,
+    avatar_bytes: Optional[bytes],
     display_name: str,
     username: str,
     rank_str: str,
@@ -43,7 +44,14 @@ def render_rank_card(
         for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
             if t0 <= t <= t1:
                 k = (t - t0) / (t1 - t0)
-                grad.putpixel((x, 0), tuple(int(c0[i] + (c1[i] - c0[i]) * k) for i in range(3)))
+                grad.putpixel(
+                    (x, 0),
+                    (
+                        int(c0[0] + (c1[0] - c0[0]) * k),
+                        int(c0[1] + (c1[1] - c0[1]) * k),
+                        int(c0[2] + (c1[2] - c0[2]) * k),
+                    ),
+                )
                 break
     card = grad.resize((W, H)).convert("RGBA")
 
@@ -52,7 +60,7 @@ def render_rank_card(
         if os.path.exists(ART_PATH):
             art = Image.open(ART_PATH).convert("RGBA")
             scale = (H * 1.5) / art.height
-            art = art.resize((int(art.width * scale), int(art.height * scale)), Image.LANCZOS)
+            art = art.resize((int(art.width * scale), int(art.height * scale)), Image.Resampling.LANCZOS)
             art = art.crop((0, int(art.height * 0.08), art.width, int(art.height * 0.08) + H))
             fade = Image.new("L", art.size, 0)
             fd = ImageDraw.Draw(fade)
@@ -102,11 +110,11 @@ def render_rank_card(
         avatar = None
     if avatar is None:
         avatar = Image.new("RGBA", (AV, AV), (88, 101, 242, 255))
-    avatar = avatar.resize((AV * 2, AV * 2), Image.LANCZOS)
+    avatar = avatar.resize((AV * 2, AV * 2), Image.Resampling.LANCZOS)
     m = Image.new("L", (AV * 2, AV * 2), 0)
     ImageDraw.Draw(m).ellipse((0, 0, AV * 2 - 1, AV * 2 - 1), fill=255)
     avatar.putalpha(m)
-    avatar = avatar.resize((AV, AV), Image.LANCZOS)
+    avatar = avatar.resize((AV, AV), Image.Resampling.LANCZOS)
     card.alpha_composite(avatar, (cx - AV // 2, cy - AV // 2))
 
     # Badge Level dưới Avatar
@@ -161,7 +169,14 @@ def render_rank_card(
     pct = min(1.0, max(0.0, exp_in_level / max(1, exp_needed)))
 
     # Nền thanh
-    d.rounded_rectangle((bar_x, bar_y, bar_x + bar_w, bar_y + bar_h), radius=12, fill=(20, 25, 60, 200), outline=(*theme["bar_rgba"][:3], 140), width=2)
+    bar_rgb = theme["bar_rgba"]
+    d.rounded_rectangle(
+        (bar_x, bar_y, bar_x + bar_w, bar_y + bar_h),
+        radius=12,
+        fill=(20, 25, 60, 200),
+        outline=(bar_rgb[0], bar_rgb[1], bar_rgb[2], 140),
+        width=2,
+    )
     
     # Phần đã đạt
     fill_w = int(bar_w * pct)
@@ -186,8 +201,10 @@ def render_rank_card(
         pw = int(d.textlength(pet_text, font=pf)) + 42
         px, py = bar_x, bar_y + 68
         bc = pet["badge_color"]
-        d.rounded_rectangle((px, py, px + pw, py + 30), radius=15, fill=(16, 22, 48, 215), outline=(*bc, 210), width=2)
-        d.ellipse((px + 11, py + 9, px + 23, py + 21), fill=(*bc, 255))
+        bc_outline = (bc[0], bc[1], bc[2], 210)
+        bc_fill = (bc[0], bc[1], bc[2], 255)
+        d.rounded_rectangle((px, py, px + pw, py + 30), radius=15, fill=(16, 22, 48, 215), outline=bc_outline, width=2)
+        d.ellipse((px + 11, py + 9, px + 23, py + 21), fill=bc_fill)
         d.text((px + 30, py + 15), pet_text, font=pf, fill=(245, 248, 255, 255), anchor="lm")
 
     card.alpha_composite(overlay)
@@ -236,17 +253,17 @@ class LevelCog(commands.Cog):
             logger.error(f"Lỗi khi cộng EXP: {e}")
 
     @commands.command(name="rank", aliases=["level", "capdo"])
-    async def check_rank(self, ctx, member: discord.Member = None):
+    async def check_rank(self, ctx, member: Optional[discord.Member] = None):
         """Kiểm tra thẻ cấp độ và thứ hạng của bản thân hoặc thành viên khác."""
         target = member or ctx.author
         
         try:
-            profile = await db_manager.get_user_profile(str(target.id))
-            level = profile.get("level", 1) if profile else 1
-            exp = profile.get("exp", 0) if profile else 0
-            primogems = profile.get("primogems", 0) if profile else 0
-            theme_id = (profile.get("rank_theme") or "ayaka") if profile else "ayaka"
-            pet_id = (profile.get("equipped_pet") or "") if profile else ""
+            profile = await db_manager.get_user_profile(str(target.id)) or {}
+            level = int(profile.get("level") or 1)
+            exp = int(profile.get("exp") or 0)
+            primogems = int(profile.get("primogems") or 0)
+            theme_id = str(profile.get("rank_theme") or "ayaka")
+            pet_id = str(profile.get("equipped_pet") or "")
             
             # Lấy top users để tìm thứ hạng (Rank)
             top_users = await db_manager.get_top_users(limit=1000)
@@ -353,8 +370,11 @@ class LevelCog(commands.Cog):
             await ctx.reply("❌ Không thể nhận quà lúc này, có chút lỗi xảy ra cậu ạ.")
 
     @commands.command(name="give", aliases=["tang", "chuyentien"])
-    async def give_primos(self, ctx, member: discord.Member = None, amount: int = 0):
+    async def give_primos(self, ctx, member: Optional[discord.Member] = None, amount: int = 0):
         """Tặng Nguyên Thạch cho bạn bè (tối đa 500/tháng cho mỗi người nhận)."""
+        if not ctx.guild:
+            await ctx.reply("🌸 Lệnh này chỉ sử dụng được ở trong Máy Chủ (Server) thôi cậu nhé!")
+            return
         if not member or amount <= 0:
             await ctx.reply("💎 Cách dùng: `!give @tên_bạn <số_lượng>` (tối đa **500 💎/tháng** cho mỗi người nhận khác nhau).")
             return
@@ -380,7 +400,7 @@ class LevelCog(commands.Cog):
         )
         await ctx.reply(embed=embed)
 
-    def _build_shop_embed(self, category: str, primogems: int, owned_map: dict, active_theme: str, active_pet: str) -> discord.Embed:
+    def _build_shop_embed(self, category: str, primogems: int, owned_map: dict[str, int], active_theme: str, active_pet: str) -> discord.Embed:
         titles = {
             "themes": ("🎨 Cửa Hàng Nền Thẻ !rank", "Dùng `!buy <mã>` để mua hoặc `!equip <mã>` để đổi nền thẻ cấp độ!"),
             "pets": ("🐾 Cửa Hàng Thú Cưng Đồng Hành", "Thú cưng sẽ xuất hiện trên thẻ `!rank` và cộng thưởng khi `!daily` / `!trivia`!"),
@@ -437,17 +457,17 @@ class LevelCog(commands.Cog):
         uid = str(ctx.author.id)
         profile = await db_manager.get_user_profile(uid) or {}
         inv = await db_manager.get_user_inventory(uid)
-        owned_map = {r["item_id"]: int(r["quantity"] or 0) for r in inv}
-        primos = int(profile.get("primogems", 0))
-        active_theme = profile.get("rank_theme") or "ayaka"
-        active_pet = profile.get("equipped_pet") or ""
+        owned_map: dict[str, int] = {str(r["item_id"]): int(r.get("quantity") or 0) for r in inv}
+        primos = int(profile.get("primogems") or 0)
+        active_theme = str(profile.get("rank_theme") or "ayaka")
+        active_pet = str(profile.get("equipped_pet") or "")
 
-        view = ShopView(self, ctx.author, promos=primos, owned_map=owned_map, active_theme=active_theme, active_pet=active_pet)
+        view = ShopView(self, ctx.author, primos=primos, owned_map=owned_map, active_theme=active_theme, active_pet=active_pet)
         embed = self._build_shop_embed("themes", primos, owned_map, active_theme, active_pet)
         await ctx.reply(embed=embed, view=view)
 
     @commands.command(name="buy", aliases=["mua"])
-    async def buy_item(self, ctx, item_id: str = None):
+    async def buy_item(self, ctx, item_id: Optional[str] = None):
         """Mua vật phẩm trong cửa hàng theo mã (`!shop` để xem mã)."""
         if not item_id:
             await ctx.reply("🛒 Cậu muốn mua món nào? Gõ `!shop` để xem mã vật phẩm rồi dùng `!buy <mã>` nhé!")
@@ -469,9 +489,9 @@ class LevelCog(commands.Cog):
         uid = str(ctx.author.id)
         profile = await db_manager.get_user_profile(uid) or {}
         inv = await db_manager.get_user_inventory(uid)
-        owned_map = {r["item_id"]: int(r["quantity"] or 0) for r in inv}
-        active_theme = profile.get("rank_theme") or "ayaka"
-        active_pet = profile.get("equipped_pet") or ""
+        owned_map: dict[str, int] = {str(r["item_id"]): int(r.get("quantity") or 0) for r in inv}
+        active_theme = str(profile.get("rank_theme") or "ayaka")
+        active_pet = str(profile.get("equipped_pet") or "")
 
         themes_owned = ["ayaka"] + [k for k in RANK_THEMES if k != "ayaka" and owned_map.get(k, 0) > 0]
         pets_owned = [k for k in SHOP_PETS if owned_map.get(k, 0) > 0]
@@ -491,7 +511,7 @@ class LevelCog(commands.Cog):
 
         embed = discord.Embed(
             title=f"🎒 Túi Đồ Của {ctx.author.display_name}",
-            description=f"💎 Nguyên Thạch hiện có: **{int(profile.get('primogems', 0)):,} 💎**",
+            description=f"💎 Nguyên Thạch hiện có: **{int(profile.get('primogems') or 0):,} 💎**",
             color=0x8ACBEB,
         )
         embed.add_field(name="🎨 Nền Thẻ !rank", value="\n".join(theme_lines), inline=False)
@@ -501,7 +521,7 @@ class LevelCog(commands.Cog):
         await ctx.reply(embed=embed)
 
     @commands.command(name="equip", aliases=["trangbi", "dung"])
-    async def equip_shop_item(self, ctx, item_id: str = None):
+    async def equip_shop_item(self, ctx, item_id: Optional[str] = None):
         """Trang bị nền thẻ !rank hoặc thú cưng đã sở hữu."""
         if not item_id:
             await ctx.reply("✨ Cách dùng: `!equip <mã>` (xem mã bằng `!bag`), hoặc `!equip none` để cất thú cưng.")
@@ -512,11 +532,19 @@ class LevelCog(commands.Cog):
 
 
 class ShopView(discord.ui.View):
-    def __init__(self, cog: LevelCog, owner: discord.Member, promos: int, owned_map: dict, active_theme: str, active_pet: str):
+    def __init__(
+        self,
+        cog: LevelCog,
+        owner: Union[discord.Member, discord.User],
+        primos: int,
+        owned_map: dict[str, int],
+        active_theme: str,
+        active_pet: str,
+    ):
         super().__init__(timeout=120)
         self.cog = cog
         self.owner = owner
-        self.primos = promos
+        self.primos = primos
         self.owned_map = owned_map
         self.active_theme = active_theme
         self.active_pet = active_pet
@@ -539,10 +567,10 @@ class ShopView(discord.ui.View):
         uid = str(self.owner.id)
         profile = await db_manager.get_user_profile(uid) or {}
         inv = await db_manager.get_user_inventory(uid)
-        self.primos = int(profile.get("primogems", 0))
-        self.active_theme = profile.get("rank_theme") or "ayaka"
-        self.active_pet = profile.get("equipped_pet") or ""
-        self.owned_map = {r["item_id"]: int(r["quantity"] or 0) for r in inv}
+        self.primos = int(profile.get("primogems") or 0)
+        self.active_theme = str(profile.get("rank_theme") or "ayaka")
+        self.active_pet = str(profile.get("equipped_pet") or "")
+        self.owned_map = {str(r["item_id"]): int(r.get("quantity") or 0) for r in inv}
 
         embed = self.cog._build_shop_embed(select.values[0], self.primos, self.owned_map, self.active_theme, self.active_pet)
         await interaction.response.edit_message(embed=embed, view=self)

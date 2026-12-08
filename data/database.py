@@ -4,6 +4,7 @@ import logging
 import math
 import os
 from datetime import datetime, timedelta
+from typing import Any, Optional
 import pytz
 
 from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_CATALOG, SHOP_PETS, WEB_CHARACTER_THEMES
@@ -229,7 +230,7 @@ class AyakaDatabase:
                 return {"exp": row['exp'], "level": row['level']}
             return {"exp": 0, "level": 1}
 
-    async def get_user_profile(self, user_id: str) -> dict:
+    async def get_user_profile(self, user_id: str) -> Optional[dict[str, Any]]:
         """Lấy toàn bộ profile user cho Web Dashboard."""
         user_id = str(user_id)
         if not self.pool: return None
@@ -239,7 +240,7 @@ class AyakaDatabase:
                 return dict(row)
             return None
 
-    async def claim_daily(self, user_id: str) -> dict:
+    async def claim_daily(self, user_id: str) -> dict[str, Any]:
         """Thực hiện điểm danh hàng ngày tăng Hảo cảm."""
         user_id = str(user_id)
         if not self.pool: return {"success": False, "msg": "Không thể kết nối DB."}
@@ -305,7 +306,7 @@ class AyakaDatabase:
                 "pet_name": pet_name,
             }
 
-    async def claim_monthly(self, user_id: str) -> dict:
+    async def claim_monthly(self, user_id: str) -> dict[str, Any]:
         user_id = str(user_id)
         if not self.pool: return {"success": False, "msg": "Không thể kết nối DB."}
         
@@ -354,7 +355,7 @@ class AyakaDatabase:
             return [dict(row) for row in rows]
 
     # --- Các hàm cho Lịch Trình (Scheduled Tasks) ---
-    async def add_schedule(self, guild_id: str, channel_id: str, time_str: str, prompt: str, weather_location: str = None) -> tuple[bool, str]:
+    async def add_schedule(self, guild_id: str, channel_id: str, time_str: str, prompt: str, weather_location: Optional[str] = None) -> tuple[bool, str]:
         """Thêm một lịch trình mới vào DB."""
         if not self.pool: return False, "Database không được khởi tạo (pool is None)."
         try:
@@ -368,7 +369,7 @@ class AyakaDatabase:
             logger.error(f"Lỗi khi thêm lịch trình: {e}")
             return False, str(e)
 
-    async def get_schedules(self, guild_id: str = None) -> list:
+    async def get_schedules(self, guild_id: Optional[str] = None) -> list[dict[str, Any]]:
         """Lấy danh sách lịch trình. Nếu truyền guild_id thì lấy theo server."""
         if not self.pool: return []
         async with self.pool.acquire() as db:
@@ -469,7 +470,7 @@ class AyakaDatabase:
         return summary
 
     # --- Các hàm Kinh Tế (!give), Cửa Hàng (!shop / !buy / !equip / !bag) & Hồ Sơ Web ---
-    async def get_user_inventory(self, user_id: str) -> list:
+    async def get_user_inventory(self, user_id: str) -> list[dict[str, Any]]:
         """Lấy toàn bộ vật phẩm, theme, thú cưng mà user đang sở hữu."""
         if not self.pool:
             return []
@@ -526,7 +527,7 @@ class AyakaDatabase:
             logger.error(f"Lỗi consume_buff: {e}")
             return False
 
-    async def buy_shop_item(self, user_id: str, item_id: str) -> dict:
+    async def buy_shop_item(self, user_id: str, item_id: str) -> dict[str, Any]:
         """Mua theme !rank, thú cưng hoặc buff từ Cửa Hàng."""
         item_key = (item_id or "").strip().lower()
         item = SHOP_CATALOG.get(item_key)
@@ -586,7 +587,7 @@ class AyakaDatabase:
             logger.error(f"Lỗi buy_shop_item: {e}")
             return {"success": False, "msg": "Có lỗi xảy ra khi giao dịch trong Cửa Hàng."}
 
-    async def equip_item(self, user_id: str, item_id: str) -> dict:
+    async def equip_item(self, user_id: str, item_id: str) -> dict[str, Any]:
         """Trang bị theme !rank hoặc thú cưng đã sở hữu (hoặc tháo thú cưng với mã 'none')."""
         item_key = (item_id or "").strip().lower()
         if not self.pool:
@@ -626,7 +627,7 @@ class AyakaDatabase:
             logger.error(f"Lỗi equip_item: {e}")
             return {"success": False, "msg": "Không thể trang bị vật phẩm lúc này."}
 
-    async def transfer_primogems(self, sender_id: str, receiver_id: str, amount: int, monthly_limit_per_pair: int = 500) -> dict:
+    async def transfer_primogems(self, sender_id: str, receiver_id: str, amount: int, monthly_limit_per_pair: int = 500) -> dict[str, Any]:
         """Chuyển Nguyên Thạch giữa 2 người dùng, giới hạn tối đa 500/tháng cho mỗi người nhận khác nhau."""
         sender_id = str(sender_id)
         receiver_id = str(receiver_id)
@@ -705,7 +706,7 @@ class AyakaDatabase:
             logger.error(f"Lỗi transfer_primogems: {e}")
             return {"success": False, "msg": "Có lỗi xảy ra khi chuyển Nguyên Thạch."}
 
-    async def update_web_profile(self, user_id: str, custom_display_name: str = None, selected_character: str = None) -> dict:
+    async def update_web_profile(self, user_id: str, custom_display_name: Optional[str] = None, selected_character: Optional[str] = None) -> dict[str, Any]:
         """Cập nhật tên hiển thị tùy chỉnh và nhân vật chủ đề giao diện Web."""
         if not self.pool:
             return {"success": False, "msg": "Không thể kết nối cơ sở dữ liệu."}
