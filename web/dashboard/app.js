@@ -57,7 +57,6 @@ const COMMANDS_CATALOG = [
     { cmd: '!trivia', aliases: '!dovui', cat: 'minigame', catLabel: 'Minigame', desc: 'Đố vui kiến thức HoYoverse (30 giây), người trả lời đúng đầu tiên nhận 50 💎.' },
 
     { cmd: '!rank [@user]', aliases: '!level, !capdo', cat: 'level', catLabel: 'Cấp Độ', desc: 'Hiển thị thẻ cấp độ PIL kèm thứ hạng, EXP và số Nguyên Thạch.' },
-    { cmd: '!reset_exp_all', aliases: 'Admin', cat: 'level', catLabel: 'Cấp Độ', desc: 'Quản trị viên đặt lại toàn bộ điểm EXP trên máy chủ về 0.' },
 
     { cmd: '!gs <UID>', aliases: '!genshin', cat: 'hoyolab', catLabel: 'HoyoLab', desc: 'Tra cứu hồ sơ người chơi Genshin Impact từ HoYoLAB.' },
     { cmd: '!hsr <UID>', aliases: '!starrail', cat: 'hoyolab', catLabel: 'HoyoLab', desc: 'Tra cứu vé thông hành Honkai: Star Rail từ HoYoLAB.' },
@@ -67,7 +66,6 @@ const COMMANDS_CATALOG = [
     { cmd: '!ping', aliases: 'Độ trễ', cat: 'system', catLabel: 'Tiện Ích', desc: 'Kiểm tra độ trễ kết nối hiện tại của bot.' },
     { cmd: '!sysinfo', aliases: '!hardware, !status', cat: 'system', catLabel: 'Tiện Ích', desc: 'Xem thông số CPU, RAM, ổ cứng và hệ điều hành máy chủ.' },
     { cmd: '!help', aliases: '!trogiup, !h', cat: 'system', catLabel: 'Tiện Ích', desc: 'Mở bảng hướng dẫn tương tác trực tiếp ngay trên Discord.' },
-    { cmd: '!testwelcome', aliases: 'Admin', cat: 'system', catLabel: 'Tiện Ích', desc: 'Quản trị viên xem trước thiệp chào mừng thành viên mới.' },
 ];
 
 let cmdState = { category: 'all', query: '' };

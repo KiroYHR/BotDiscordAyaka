@@ -335,8 +335,7 @@ class HelpSelect(discord.ui.Select):
             embed.description = (
                 "• `!ping`: Xem độ trễ kết nối.\n"
                 "• `!sysinfo`, `!hardware`, `!status`: Trạng thái máy chủ Host.\n"
-                "• `!help` (`!trogiup`, `!h`): Hiển thị bảng hướng dẫn này.\n"
-                "• `!testwelcome` *(Quản trị viên)*: Xem trước thiệp chào mừng."
+                "• `!help` (`!trogiup`, `!h`): Hiển thị bảng hướng dẫn này."
             )
             
         await interaction.response.edit_message(embed=embed, view=self.view)

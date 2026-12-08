@@ -154,9 +154,9 @@ class WelcomeCog(commands.Cog):
             await channel.send(f"🍃 **{member.name}** đã rời khỏi máy chủ. Hẹn gặp lại nhé!")
 
     @commands.command(name="testwelcome")
-    @commands.has_permissions(manage_guild=True)
+    @commands.is_owner()
     async def testwelcome(self, ctx):
-        """(Admin) Xem trước thiệp chào mừng ngay tại kênh hiện tại."""
+        """(Owner) Xem trước thiệp chào mừng ngay tại kênh hiện tại."""
         await self.send_welcome(ctx.author, channel=ctx.channel)
 
 async def setup(bot):

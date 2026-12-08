@@ -263,22 +263,6 @@ class LevelCog(commands.Cog):
             logger.error(f"Lỗi kiểm tra rank: {e}")
             await ctx.reply("❌ Không thể tra cứu thông tin cấp độ lúc này cậu ạ.")
 
-    @commands.command(name="reset_exp_all")
-    @commands.has_permissions(administrator=True)
-    async def reset_exp_all(self, ctx):
-        """(Admin) Xóa toàn bộ điểm EXP của tất cả mọi người."""
-        if not db_manager.pool:
-            await ctx.reply("❌ Không thể kết nối đến cơ sở dữ liệu.")
-            return
-            
-        try:
-            async with db_manager.pool.acquire() as db:
-                await db.execute('DELETE FROM users')
-            await ctx.reply("✅ Đã reset toàn bộ điểm EXP của tất cả Nhà Lữ Hành về 0!")
-        except Exception as e:
-            logger.error(f"Lỗi khi reset EXP: {e}")
-            await ctx.reply("❌ Đã xảy ra lỗi khi reset EXP.")
-
     @commands.command(name="daily", aliases=["diemdanh"])
     async def check_daily(self, ctx):
         """Điểm danh mỗi ngày để nhận điểm Hảo Cảm với Ayaka."""

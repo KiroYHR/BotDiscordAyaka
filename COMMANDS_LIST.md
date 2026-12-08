@@ -34,7 +34,6 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!bag`** (hoặc `!inventory`, `!tuido`): Xem túi đồ và các buff hiện có.
 - **`!equip <mã>`** (hoặc `!trangbi`): Trang bị nền thẻ `!rank` hoặc thú cưng (`!equip none` để cất thú cưng).
 - **Tương tác**: Nhận 5 EXP mỗi phút khi nhắn tin trên server; xem Bảng Xếp Hạng & Hồ Sơ đầy đủ trên Web Dashboard.
-- **`!reset_exp_all`** *(Quản trị viên)*: Đặt lại toàn bộ điểm EXP trên server.
 
 ## 🎮 5. Tra Cứu Game (HoyoLab)
 - **`!gs <UID>`** (hoặc `!genshin`): Tra cứu thông tin người chơi Genshin Impact. (VD: `!gs 808480599`)
@@ -50,7 +49,7 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!ping`**: Kiểm tra độ trễ kết nối của Ayaka.
 - **`!sysinfo`** (hoặc `!hardware`, `!status`): Kiểm tra trạng thái phần cứng của máy chủ (CPU, RAM, ổ cứng).
 - **`!help`** (hoặc `!trogiup`, `!h`): Hiển thị menu hướng dẫn tương tác.
-- **`!testwelcome`** *(Quản trị viên)*: Xem trước thiệp chào mừng thành viên mới tại kênh hiện tại.
+- **`!testwelcome`** *(Chỉ chủ bot)*: Xem trước thiệp chào mừng thành viên mới tại kênh hiện tại.
 
 ---
 *Lưu ý: Để sử dụng lệnh nhạc, cậu cần tham gia một kênh thoại trước. Với lệnh `!filter` và `!askpdf`, hãy đính kèm hoặc Reply tin nhắn có file/ảnh tương ứng.*
