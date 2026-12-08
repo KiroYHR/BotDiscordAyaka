@@ -52,6 +52,7 @@ class WebDashboard:
         self.app.router.add_get("/game.js", self.serve_game_js)
         self.app.router.add_get("/gacha.js", self.serve_gacha_js)
         self.app.router.add_get("/data/characters.json", self.serve_characters_json)
+        self.app.router.add_get("/favicon.ico", self.serve_favicon)
 
         assets_path = os.path.join(DASHBOARD_DIR, "assets")
         self.app.router.add_static("/assets/", path=assets_path, name="assets")
@@ -486,6 +487,9 @@ class WebDashboard:
         path = os.path.join(ROOT_DIR, "data", "characters.json")
         with open(path, "r", encoding="utf-8") as f:
             return web.Response(text=f.read(), content_type="application/json")
+
+    async def serve_favicon(self, request):
+        return web.FileResponse(os.path.join(DASHBOARD_DIR, "assets", "emojis", "AyakaEmoji.jpg"))
 
 
 async def start_web_server(bot, port=928):

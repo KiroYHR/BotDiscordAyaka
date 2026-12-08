@@ -41,7 +41,7 @@ async function loadGachaCollection() {
     try {
         // 1. Tải danh sách nhân vật mẫu nếu chưa có
         if (!gachaState.charData.genshin || gachaState.charData.genshin.length === 0) {
-            const charRes = await fetch('/data/characters.json?v=3');
+            const charRes = await fetch('/data/characters.json?v=4');
             if (charRes.ok) {
                 gachaState.charData = await charRes.json();
             }
@@ -244,7 +244,7 @@ function renderCurrentGachaView() {
 
         card.innerHTML = `
             <div class="card-image-wrapper">
-                <img src="${char.image}" alt="${char.name}" loading="lazy" data-fallback="${fallbackImg}" onerror="if(this.src!==this.dataset.fallback){this.src=this.dataset.fallback;}else{this.src='https://cdn.discordapp.com/embed/avatars/0.png';}">
+                <img src="${char.image}" alt="${char.name}" width="150" height="180" loading="lazy" data-fallback="${fallbackImg}" onerror="if(this.src!==this.dataset.fallback){this.src=this.dataset.fallback;}else{this.src='https://cdn.discordapp.com/embed/avatars/0.png';}">
                 ${isOwned
                     ? `<div class="copies-badge">${copies >= 7 ? 'MAX C6' : `C${copies - 1}`}</div>`
                     : `<div class="lock-overlay"><i class="fa-solid fa-lock"></i> Chưa có</div>`
@@ -388,10 +388,5 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             btnMonthly.disabled = false;
         });
-    }
-
-    const gachaBtn = document.getElementById('btn-tab-gacha');
-    if (gachaBtn) {
-        gachaBtn.addEventListener('click', loadGachaCollection);
     }
 });
