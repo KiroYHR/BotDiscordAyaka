@@ -1,6 +1,6 @@
 # 🌸 Báo Cáo Tổng Kết Dự Án: Kamisato Ayaka Bot
 
-Đây là tài liệu tóm tắt chi tiết toàn bộ các tính năng và hệ thống mà chúng ta đã dày công xây dựng từ những viên gạch đầu tiên cho đến nay (Hoàn tất Giai đoạn 4).
+Đây là tài liệu tóm tắt chi tiết toàn bộ các tính năng và hệ thống mà chúng ta đã dày công xây dựng từ những viên gạch đầu tiên cho đến nay (Hoàn tất Giai đoạn 12).
 
 ---
 
@@ -149,6 +149,47 @@
 - **Khởi Khảo**: Ban đầu, chúng ta đã tiến hành thử nghiệm đưa các mô hình Live2D/3D (ThreeJS) và sau đó là tạo một Minigame RPG Pixel Art 2D (Sử dụng Tiled Map) lên giao diện Web Dashboard để người dùng có thể tương tác trực tiếp với Ayaka.
 - **Tạm Dừng**: Do những khó khăn khách quan về việc thiết kế đồ họa (không có sẵn Model bản quyền, khó khăn trong việc tạo Sprite Sheet di chuyển 4 hướng đồng nhất bằng AI/phần mềm), toàn bộ dự án "Đồng Hành" (Companion) tạm thời được đóng băng và cất vào kho. 
 - **Quyết Định**: Tab "Đồng Hành" trên Website đã được ẩn đi. Chúng ta sẽ quay trở lại với nó trong tương lai khi có đủ tài nguyên đồ họa. Hiện tại, Bot sẽ tập trung phát triển các tính năng tương tác thực tế và thú vị khác trên nền tảng Discord!
+
 ---
 
-> **🚀 Tổng Kết**: Chúng ta đã biến một bot Discord trắng trơn thành một hệ thống AI thông minh, có cơ sở dữ liệu lưu trữ trên mạng, có trí nhớ dài hạn, chống sập xuất sắc, sở hữu Web Dashboard giám sát và cuối cùng là tự mình sinh tồn độc lập trên đám mây 24/7! Cậu hoàn toàn có thể tự hào về khối lượng công việc khổng lồ này!
+## 🌟 Giai Đoạn 12: Hệ Sinh Thái HoYoverse, Kinh Tế, Minigame, Âm Thanh Hi-Fi & Web Dashboard Toàn Diện (Hoàn Thành)
+*Mở rộng toàn diện từ bot trò chuyện/nhạc thành một hệ sinh thái HoYoverse hoàn chỉnh trên cả Discord lẫn Web Dashboard.*
+
+- **Thiệp Chào Mừng & Tạm Biệt (`welcome_cog.py`)**:
+  - Tự động vẽ thiệp chào mừng `1100×400` bằng Pillow khi có thành viên mới (avatar tròn, vòng sáng, tên server, số thứ tự) và gửi thông báo khi có thành viên rời server; hỗ trợ `!testwelcome`.
+- **Gacha Thẻ Nhân Vật HoYoverse (`gacha_cog.py`, `data/characters.json`)**:
+  - Kho **275 nhân vật** đa vũ trụ (**Genshin Impact: 122**, **Honkai: Star Rail: 91**, **Zenless Zone Zero: 62**), hợp nhất Nhà Lữ Hành (`Aether`/`Lumine`) & Nhà Khai Phá (`Caelus`/`Stelle`), xếp bậc **L → SSR → SR → R**.
+  - Hỗ trợ roll `!gacha 1` / `!gacha 10` và roll trực tiếp trên Web, bảo hiểm Pity 4★ (`10`) / 5★ (`100`), quy đổi hoàn trả Nguyên Thạch khi vượt mốc C6 (7 bản), và `asyncio.Lock` chống double-roll.
+- **Kinh Tế Nguyên Thạch, Cửa Hàng & Thẻ `!rank` Đa Chủ Đề (`level_cog.py`, `data/shop_items.py`, `data/database.py`)**:
+  - Điểm danh `!daily` (+160 💎 + Hảo Cảm + chuỗi Streak) và quà tháng `!monthly` (+1.600 💎) trên Discord & Web.
+  - Lệnh **`!give @bạn <số_lượng>`** với giao dịch PostgreSQL nguyên tử và khoá hạn mức **tối đa 500 💎 / tháng / mỗi người nhận khác nhau** chống spam.
+  - Hệ thống Cửa Hàng **`!shop`**, **`!buy`**, **`!bag`**, **`!equip`**: **6 nền thẻ `!rank`** (*Đêm Tuyết Inazuma*, *Anh Đào Đền Narukami*, *Hải Đăng Tiết Liyue*, *Thủy Tinh Fontaine*, *Đoàn Tàu Astral HSR*, *New Eridu Neon ZZZ*), **4 thú cưng đồng hành** (*Taroumaru*, *Pom-Pom*, *Bangboo Eous*, *Tiên Linh Băng* — hiện huy hiệu trên thẻ `!rank` và cộng thưởng `!daily` / `!trivia`), cùng **2 vật phẩm buff** (*Bùa Hộ Mệnh* hoàn 50% cược khi thua, *Cỏ 4 Lá* +25% lời khi thắng).
+- **Minigame Tương Tác & GIF Động (`minigame_cog.py`)**:
+  - **`!trivia`**: Ngân hàng **100+ câu hỏi** chuẩn nguyên tác HoYoverse (Genshin, HSR, ZZZ, Honkai Impact 3rd) + thưởng thêm từ thú cưng.
+  - **`!wheel <cược>`**: Vòng quay may mắn **ảnh GIF động 22 khung hình** vẽ bằng Pillow với 8 ô hệ số tới **JACKPOT x5**, tự kích hoạt buff và nút Chơi lại.
+  - **`!caro [@bạn] [cược]`**: Bàn cờ **5×5 (25 Discord Buttons)** thắng 4 ô liên tiếp, hỗ trợ cả thách đấu bạn bè (có chấp nhận kèo cược) lẫn đấu solo với AI Ayaka.
+  - **`!coinflip`** & **`!rps`**: Cược Nguyên Thạch tích hợp buff *Bùa Hộ Mệnh* & *Cỏ 4 Lá*.
+- **Âm Thanh Hi-Fi & YouTube Music (`music_cog.py`)**:
+  - Hỗ trợ giao thức mã hoá đầu cuối Voice **DAVE** (`davey`), Opus + FFmpeg.
+  - Thêm lệnh **`!ytm <tên bài/link>`** dùng `ytmusicapi` ưu tiên bản audio chính thức trên YouTube Music; fallback tự động sang SoundCloud nếu bị chặn.
+  - Cơ chế **Hybrid Opus Passthrough** (`FFmpegOpusAudio codec='copy'` giữ nguyên gói Opus gốc ở 100% âm lượng) kết hợp encoder **192 kbps `signal_type='music'`** khi giảm âm lượng hoặc phát MP3/AAC; khoá trần âm lượng 100% chống vỡ tiếng.
+- **Web Dashboard Hoàn Chỉnh & Bảo Mật (`web/web_dashboard.py`, `web/dashboard/*`)**:
+  - Bật **Row-Level Security (RLS)** cho toàn bộ 9 bảng PostgreSQL trên Supabase (`users`, `web_sessions`, `gacha_pity`, `gacha_inventory`, `chat_history`, `guild_config`, `scheduled_tasks`, `user_inventory`, `give_transfers`).
+  - Vá rò rỉ thư mục `/data/` (chỉ mở `/data/characters.json`), bảo vệ toàn bộ endpoint ghi (`POST`/`DELETE`) bằng Discord OAuth2 session HTTP `401`, bổ sung `/logout`, `/favicon.ico`, Chế độ Sáng/Tối (`Dark Mode`), số liệu hệ thống live (`CPU/RAM`, `PostgreSQL`, `Opus`, `Uptime`).
+  - Bổ sung 2 tab mới: **Sổ Tay Lệnh** (tìm kiếm + lọc + copy nhanh) và **Hồ Sơ & Cửa Hàng** (Streak, tên hiển thị tuỳ chỉnh, **8 chủ đề nhân vật Web**, mua & trang bị nền thẻ `!rank`/thú cưng/buff trực tiếp).
+- **Clean Code & Kiến Trúc (`core/card_utils.py`, `core/ai_brain.py`)**:
+  - Gộp logic vẽ thẻ PIL dùng chung (`draw_horizontal_gradient`, `composite_ayaka_art`, `draw_avatar_with_ring`), dùng chung `normalize_character_id()`, đồng bộ giờ AI sang **UTC+7**, đồng bộ [COMMANDS_LIST.md](file:///e:/DuAnCaNhan/AIDiscordBuild/COMMANDS_LIST.md) & [ROADMAP.md](file:///e:/DuAnCaNhan/AIDiscordBuild/ROADMAP.md), dọn sạch unused imports và chuẩn hoá type hints across 19 module Python.
+
+---
+
+## 📁 Kiến Trúc Thư Mục Hiện Tại
+
+- `main.py`: Điểm khởi chạy Bot Discord.
+- `core/`: `bot.py` (khởi tạo Discord Bot & Cogs), `config.py` (cấu hình env), `ai_brain.py` (Gemini AI + trí nhớ DB + giờ UTC+7), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
+- `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức, thời tiết, `!help`, `!sysinfo`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `rag_cog.py` (`!askpdf`, `!summary`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
+- `data/`: `database.py` (Supabase PostgreSQL pool + RLS + transactions), `shop_items.py` (danh mục theme/pet/buff/web themes), `characters.json` (275 nhân vật HoYoverse), `prompts.py` (nhân cách Kamisato Ayaka).
+- `web/`: `web_dashboard.py` (aiohttp API & OAuth2) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`, `game.js`).
+
+---
+
+> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **12 Giai đoạn** thành một hệ sinh thái AI + Âm nhạc Hi-Fi + HoYoverse Gacha + Kinh tế & Minigame + Web Dashboard tuỳ biến chạy 24/7 trên Render và PostgreSQL Supabase! Cậu hoàn toàn có thể tự hào về sản phẩm hoàn chỉnh này! 🌸❄️
