@@ -43,9 +43,15 @@ const COMMANDS_CATALOG = [
     { cmd: '!lyrics', aliases: '!loibaihat', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tra cứu lời bài hát đang phát qua LRCLIB.' },
 
     { cmd: '!gacha [1|10]', aliases: '!quay, !roll', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Cầu nguyện nhân vật đa vũ trụ (Genshin, HSR, ZZZ) với tỉ lệ L/SSR/SR/R.' },
-    { cmd: '!daily', aliases: '!diemdanh', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Điểm danh hằng ngày nhận Hảo Cảm và 160 Nguyên Thạch (reset 03:00 sáng).' },
+    { cmd: '!daily', aliases: '!diemdanh', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Điểm danh hằng ngày nhận Hảo Cảm và 160 Nguyên Thạch (+thưởng thú cưng, reset 03:00).' },
     { cmd: '!monthly', aliases: '!thang', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Nhận quà ưu đãi hằng tháng (+1.600 Nguyên Thạch).' },
+    { cmd: '!give @bạn <số>', aliases: '!tang, !chuyentien', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Tặng Nguyên Thạch cho bạn bè (tối đa 500 💎/tháng/mỗi người nhận).' },
+    { cmd: '!shop', aliases: '!cuahang, !store', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Mở cửa hàng mua nền thẻ !rank, thú cưng đồng hành và buff minigame.' },
+    { cmd: '!buy <mã>', aliases: '!mua', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Mua vật phẩm, thú cưng hoặc nền thẻ !rank từ cửa hàng.' },
+    { cmd: '!bag / !equip <mã>', aliases: '!tuido, !trangbi', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Xem túi đồ hoặc trang bị nền thẻ !rank / thú cưng (`!equip none` để cất pet).' },
 
+    { cmd: '!wheel <cược>', aliases: '!vongquay, !spin', cat: 'minigame', catLabel: 'Minigame', desc: 'Quay vòng quay may mắn GIF động với hệ số thưởng lên tới x5!' },
+    { cmd: '!caro [@bạn] [cược]', aliases: '!xo, !tictactoe', cat: 'minigame', catLabel: 'Minigame', desc: 'Chơi Cờ Caro 5×5 (thắng 4 ô liên tiếp) bằng nút bấm với bạn bè hoặc AI Ayaka.' },
     { cmd: '!coinflip <cược> [sấp/ngửa]', aliases: '!cf, !tungdongxu', cat: 'minigame', catLabel: 'Minigame', desc: 'Tung đồng xu cược Nguyên Thạch để nhân đôi hoặc mất cược.' },
     { cmd: '!rps <cược>', aliases: '!oantuti', cat: 'minigame', catLabel: 'Minigame', desc: 'Chơi Kéo - Búa - Bao cược Nguyên Thạch cùng Ayaka.' },
     { cmd: '!trivia', aliases: '!dovui', cat: 'minigame', catLabel: 'Minigame', desc: 'Đố vui kiến thức HoYoverse (30 giây), người trả lời đúng đầu tiên nhận 50 💎.' },
@@ -132,6 +138,13 @@ window.renderCommands = function() {
 // --- Theme Sáng / Tối ---
 function applyTheme(isDark) {
     document.body.classList.toggle('dark-mode', isDark);
+    const root = document.documentElement;
+    if (isDark) {
+        root.style.removeProperty('--bg-dark');
+        root.style.removeProperty('--accent-text');
+    } else if (window.latestProfileData && typeof window.applyCharacterTheme === 'function') {
+        window.applyCharacterTheme(window.latestProfileData.character || 'ayaka');
+    }
     const icon = document.getElementById('theme-toggle-icon');
     const text = document.getElementById('theme-toggle-text');
     if (icon) icon.className = isDark ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
@@ -324,7 +337,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (window.location.hash) {
         const hash = window.location.hash.substring(1);
-        if (['dashboard', 'schedule', 'leaderboard', 'gacha', 'commands', 'system'].includes(hash)) {
+        if (['dashboard', 'schedule', 'leaderboard', 'gacha', 'commands', 'profile', 'system'].includes(hash)) {
             window.switchTab(hash);
         }
     }
@@ -547,6 +560,8 @@ window.switchTab = function(tabId) {
         loadGachaCollection();
     } else if (tabId === 'commands') {
         window.renderCommands();
+    } else if (tabId === 'profile') {
+        window.fetchUserProfile();
     }
 };
 
@@ -599,11 +614,223 @@ window.fetchLeaderboard = async function() {
     }
 };
 
-// --- Logic Đăng Nhập & Hồ Sơ ---
+// --- Logic Đăng Nhập, Hồ Sơ & Cửa Hàng ---
+window.latestProfileData = null;
+
+window.applyCharacterTheme = function(themeId) {
+    const data = window.latestProfileData;
+    const themes = (data && data.catalogs && data.catalogs.web_themes) || [];
+    const chosen = themes.find(t => t.id === themeId) || themes.find(t => t.id === 'ayaka');
+    if (!chosen) return;
+
+    const root = document.documentElement;
+    root.style.setProperty('--primary-color', chosen.primary);
+    root.style.setProperty('--secondary-color', chosen.secondary);
+    if (!document.body.classList.contains('dark-mode')) {
+        root.style.setProperty('--accent-text', chosen.accent_text);
+        root.style.setProperty('--bg-dark', chosen.bg_light);
+    }
+};
+
+window.renderProfileTab = function(data) {
+    if (!data) return;
+    const isAuth = Boolean(data.authenticated);
+    const banner = document.getElementById('profile-auth-banner');
+    if (banner) banner.style.display = isAuth ? 'none' : 'flex';
+
+    const levelEl = document.getElementById('prof-level');
+    const expEl = document.getElementById('prof-exp');
+    const streakEl = document.getElementById('prof-streak');
+    const affEl = document.getElementById('prof-affection');
+    const primoEl = document.getElementById('prof-primos');
+    const ownedEl = document.getElementById('prof-gacha-owned');
+    const nameInput = document.getElementById('profile-display-name');
+
+    if (levelEl) levelEl.textContent = `Lv. ${data.level || 1}`;
+    if (expEl) expEl.textContent = `${Number(data.exp || 0).toLocaleString()} EXP`;
+    if (streakEl) streakEl.textContent = `${Number(data.streak || 0)} ngày`;
+    if (affEl) affEl.textContent = Number(data.affection || 0).toLocaleString();
+    if (primoEl) primoEl.textContent = Number(data.primogems || 0).toLocaleString();
+    if (ownedEl) ownedEl.textContent = `Gacha: ${Number(data.owned_count || 0)} nhân vật`;
+    if (nameInput && isAuth && document.activeElement !== nameInput) {
+        nameInput.value = data.custom_display_name || '';
+    }
+
+    const catalogs = data.catalogs || {};
+    const inv = data.inventory || {};
+    const activeChar = data.character || 'ayaka';
+    const activeRankTheme = data.rank_theme || 'ayaka';
+    const activePet = data.equipped_pet || '';
+
+    const webGrid = document.getElementById('web-theme-grid');
+    if (webGrid) {
+        webGrid.innerHTML = (catalogs.web_themes || []).map(t => `
+            <button type="button" class="web-theme-btn ${t.id === activeChar ? 'active' : ''}" onclick="selectWebTheme('${escapeHtml(t.id)}')">
+                <span class="theme-swatch" style="background: linear-gradient(135deg, ${escapeHtml(t.primary)}, ${escapeHtml(t.secondary)});"></span>
+                <span class="theme-meta">
+                    <strong>${escapeHtml(t.name)}${t.id === activeChar ? ' ✓' : ''}</strong>
+                    <span>${escapeHtml(t.title)}</span>
+                </span>
+            </button>
+        `).join('');
+    }
+
+    const themesGrid = document.getElementById('shop-themes-grid');
+    if (themesGrid) {
+        themesGrid.innerHTML = (catalogs.rank_themes || []).map(item => {
+            const owned = item.id === 'ayaka' || (inv[item.id] || 0) > 0;
+            const equipped = item.id === activeRankTheme;
+            const btnHtml = equipped
+                ? `<button class="btn-secondary shop-item-btn" disabled>✅ Đang trang bị</button>`
+                : owned
+                    ? `<button class="btn-primary shop-item-btn" onclick="equipShopItemWeb('${escapeHtml(item.id)}')">🎨 Trang bị</button>`
+                    : `<button class="btn-primary shop-item-btn" onclick="buyShopItemWeb('${escapeHtml(item.id)}')">💎 Mua (${item.price} 💎)</button>`;
+            return `
+                <div class="shop-item-card">
+                    <div class="shop-theme-preview" style="background: ${escapeHtml(item.preview_gradient)};"></div>
+                    <div class="shop-item-head">
+                        <strong>${escapeHtml(item.name)}</strong>
+                        <span class="shop-price-tag">${item.price === 0 ? 'Miễn phí' : `${item.price} 💎`}</span>
+                    </div>
+                    <p class="shop-item-desc">${escapeHtml(item.desc)}</p>
+                    ${btnHtml}
+                </div>
+            `;
+        }).join('');
+    }
+
+    const petsGrid = document.getElementById('shop-pets-grid');
+    if (petsGrid) {
+        petsGrid.innerHTML = (catalogs.pets || []).map(item => {
+            const owned = (inv[item.id] || 0) > 0;
+            const equipped = item.id === activePet;
+            const btnHtml = equipped
+                ? `<button class="btn-secondary shop-item-btn" onclick="equipShopItemWeb('none')">📦 Cất thú cưng</button>`
+                : owned
+                    ? `<button class="btn-primary shop-item-btn" onclick="equipShopItemWeb('${escapeHtml(item.id)}')">🐾 Chọn đồng hành</button>`
+                    : `<button class="btn-primary shop-item-btn" onclick="buyShopItemWeb('${escapeHtml(item.id)}')">💎 Nhận nuôi (${item.price} 💎)</button>`;
+            return `
+                <div class="shop-item-card">
+                    <div class="shop-item-head">
+                        <strong>${escapeHtml(item.icon)} ${escapeHtml(item.name)}</strong>
+                        <span class="shop-price-tag">${item.price} 💎</span>
+                    </div>
+                    <p class="shop-item-desc">${escapeHtml(item.desc)}</p>
+                    ${btnHtml}
+                </div>
+            `;
+        }).join('');
+    }
+
+    const buffsGrid = document.getElementById('shop-buffs-grid');
+    if (buffsGrid) {
+        buffsGrid.innerHTML = (catalogs.buffs || []).map(item => {
+            const qty = inv[item.id] || 0;
+            return `
+                <div class="shop-item-card">
+                    <div class="shop-item-head">
+                        <strong>${escapeHtml(item.icon)} ${escapeHtml(item.name)}</strong>
+                        <span class="shop-price-tag">Đang có: x${qty}</span>
+                    </div>
+                    <p class="shop-item-desc">${escapeHtml(item.desc)}</p>
+                    <button class="btn-primary shop-item-btn" onclick="buyShopItemWeb('${escapeHtml(item.id)}')">💎 Mua thêm (${item.price} 💎)</button>
+                </div>
+            `;
+        }).join('');
+    }
+};
+
+window.saveWebProfile = async function() {
+    const input = document.getElementById('profile-display-name');
+    const customName = input ? input.value : '';
+    try {
+        const res = await fetch('/api/profile/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ custom_display_name: customName }),
+        });
+        const data = await res.json();
+        window.showModal(data.success ? 'Thành Công 🌸' : 'Thông Báo', data.msg || 'Đã cập nhật.');
+        if (data.success) window.fetchUserProfile();
+    } catch (e) {
+        window.showModal('Lỗi', 'Không thể kết nối máy chủ.');
+    }
+};
+
+window.selectWebTheme = async function(themeId) {
+    window.applyCharacterTheme(themeId);
+    try {
+        const res = await fetch('/api/profile/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ selected_character: themeId }),
+        });
+        const data = await res.json();
+        if (!data.success) {
+            window.showModal('Thông Báo', data.msg || 'Cần đăng nhập Discord để lưu chủ đề lâu dài.');
+            return;
+        }
+        window.fetchUserProfile();
+    } catch (e) {
+        window.showModal('Lỗi', 'Không thể kết nối máy chủ.');
+    }
+};
+
+window.buyShopItemWeb = async function(itemId) {
+    try {
+        const res = await fetch('/api/shop/buy', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ item_id: itemId }),
+        });
+        const data = await res.json();
+        window.showModal(data.success ? 'Mua Thành Công 🌸' : 'Thông Báo', data.msg || 'Hoàn tất giao dịch.');
+        if (data.success) window.fetchUserProfile();
+    } catch (e) {
+        window.showModal('Lỗi', 'Không thể kết nối máy chủ.');
+    }
+};
+
+window.equipShopItemWeb = async function(itemId) {
+    try {
+        const res = await fetch('/api/shop/equip', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ item_id: itemId }),
+        });
+        const data = await res.json();
+        window.showModal(data.success ? 'Đã Trang Bị ✨' : 'Thông Báo', data.msg || 'Hoàn tất.');
+        if (data.success) window.fetchUserProfile();
+    } catch (e) {
+        window.showModal('Lỗi', 'Không thể kết nối máy chủ.');
+    }
+};
+
+window.claimDailyFromProfile = async function() {
+    try {
+        const res = await fetch('/api/daily', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+            const petTxt = data.pet_bonus > 0 ? `\n(+${data.pet_bonus} 💎 thưởng từ ${data.pet_name})` : '';
+            window.showModal(
+                'Điểm Danh Thành Công 🌸',
+                `Cậu nhận được ${data.primos_gained} 💎 Nguyên Thạch và ${data.affection_gained} 💖 Hảo Cảm.${petTxt}\nChuỗi hiện tại: ${data.streak} ngày 🔥`
+            );
+            window.fetchUserProfile();
+        } else {
+            window.showModal('Thông Báo', data.msg);
+        }
+    } catch (e) {
+        window.showModal('Lỗi', 'Không thể kết nối máy chủ.');
+    }
+};
+
 window.fetchUserProfile = async function() {
     try {
         const response = await fetch('/api/me');
         const data = await response.json();
+        window.latestProfileData = data;
+
         if (data.authenticated) {
             const nameEl = document.getElementById('user-name');
             const avatarEl = document.getElementById('user-avatar');
@@ -616,7 +843,7 @@ window.fetchUserProfile = async function() {
             const logoutBtn = document.getElementById('btn-logout');
             const scheduleHint = document.getElementById('schedule-auth-hint');
 
-            if (nameEl) nameEl.textContent = data.global_name || data.username;
+            if (nameEl) nameEl.textContent = data.custom_display_name || data.global_name || data.username;
             if (avatarEl) avatarEl.src = data.avatar;
             if (subtitleEl) subtitleEl.innerHTML = `<span class="level-badge">Lv. ${data.level}</span> - ${Number(data.exp).toLocaleString()} EXP`;
             if (affEl) affEl.textContent = data.affection;
@@ -626,7 +853,10 @@ window.fetchUserProfile = async function() {
             if (loginBadge) loginBadge.style.display = 'none';
             if (logoutBtn) logoutBtn.style.display = 'inline-flex';
             if (scheduleHint) scheduleHint.style.display = 'none';
+
+            window.applyCharacterTheme(data.character || 'ayaka');
         }
+        window.renderProfileTab(data);
     } catch (e) {
         console.error('Lỗi lấy thông tin user:', e);
     }

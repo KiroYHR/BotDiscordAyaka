@@ -6,6 +6,8 @@ import os
 from datetime import datetime, timedelta
 import pytz
 
+from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_CATALOG, SHOP_PETS, WEB_CHARACTER_THEMES
+
 logger = logging.getLogger("AyakaDatabase")
 
 class AyakaDatabase:
@@ -53,6 +55,9 @@ class AyakaDatabase:
                     await db.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_monthly_claim REAL DEFAULT 0')
                     await db.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS primogems INTEGER DEFAULT 0')
                     await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS selected_character TEXT DEFAULT 'ayaka'")
+                    await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS rank_theme TEXT DEFAULT 'ayaka'")
+                    await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS equipped_pet TEXT DEFAULT ''")
+                    await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_display_name TEXT DEFAULT ''")
                 except Exception as e:
                     logger.warning(f"Lỗi khi Alter Table users (có thể đã tồn tại): {e}")
                 
@@ -107,6 +112,31 @@ class AyakaDatabase:
                     )
                 ''')
 
+                # Bảng Túi Đồ & Vật Phẩm Cửa Hàng (Theme !rank, Thú cưng, Buff)
+                await db.execute('''
+                    CREATE TABLE IF NOT EXISTS user_inventory (
+                        id SERIAL PRIMARY KEY,
+                        user_id TEXT NOT NULL,
+                        item_id TEXT NOT NULL,
+                        item_type TEXT NOT NULL,
+                        quantity INTEGER DEFAULT 1,
+                        acquired_at REAL DEFAULT 0,
+                        UNIQUE(user_id, item_id)
+                    )
+                ''')
+
+                # Bảng Lịch Sử Chuyển Nguyên Thạch (!give - giới hạn 500/tháng/người nhận)
+                await db.execute('''
+                    CREATE TABLE IF NOT EXISTS give_transfers (
+                        id SERIAL PRIMARY KEY,
+                        sender_id TEXT NOT NULL,
+                        receiver_id TEXT NOT NULL,
+                        month_key TEXT NOT NULL,
+                        amount INTEGER NOT NULL,
+                        created_at REAL DEFAULT 0
+                    )
+                ''')
+
                 # Bật Row-Level Security (RLS) để khóa truy cập công khai qua Supabase API
                 for table in (
                     "users",
@@ -116,6 +146,8 @@ class AyakaDatabase:
                     "chat_history",
                     "guild_config",
                     "scheduled_tasks",
+                    "user_inventory",
+                    "give_transfers",
                 ):
                     try:
                         await db.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
@@ -228,14 +260,18 @@ class AyakaDatabase:
         previous_reset_ts = (last_reset - timedelta(days=1)).timestamp()
         
         async with self.pool.acquire() as db:
-            row = await db.fetchrow('SELECT affection, streak, last_daily_claim, primogems FROM users WHERE user_id = $1', user_id)
+            row = await db.fetchrow('SELECT affection, streak, last_daily_claim, primogems, equipped_pet FROM users WHERE user_id = $1', user_id)
             if not row:
                 await db.execute('INSERT INTO users (user_id, affection, streak, last_daily_claim, primogems) VALUES ($1, $2, $3, $4, $5)', user_id, 10, 1, now_ts, 160)
-                return {"success": True, "streak": 1, "affection": 10, "affection_gained": 10, "primos_gained": 160}
+                return {"success": True, "streak": 1, "affection": 10, "affection_gained": 10, "primos_gained": 160, "pet_bonus": 0, "pet_name": ""}
             
             last_claim = row['last_daily_claim'] or 0
             streak = row['streak'] or 0
             affection = row['affection'] or 0
+            equipped_pet = row['equipped_pet'] or ''
+            pet_info = SHOP_PETS.get(equipped_pet, {})
+            pet_bonus = pet_info.get('daily_bonus', 0)
+            pet_name = pet_info.get('name', '')
             
             # Thời gian chờ: Đã điểm danh trong chu kỳ hiện tại (từ 3h sáng gần nhất tới nay)
             if last_claim >= last_reset_ts:
@@ -251,7 +287,7 @@ class AyakaDatabase:
                 
             affection_gained = min(10 + (streak * 2), 50)
             affection += affection_gained
-            primos_gained = 160
+            primos_gained = 160 + pet_bonus
             
             await db.execute('''
                 UPDATE users 
@@ -259,7 +295,15 @@ class AyakaDatabase:
                 WHERE user_id = $5
             ''', affection, streak, now_ts, primos_gained, user_id)
             
-            return {"success": True, "streak": streak, "affection": affection, "affection_gained": affection_gained, "primos_gained": primos_gained}
+            return {
+                "success": True,
+                "streak": streak,
+                "affection": affection,
+                "affection_gained": affection_gained,
+                "primos_gained": primos_gained,
+                "pet_bonus": pet_bonus,
+                "pet_name": pet_name,
+            }
 
     async def claim_monthly(self, user_id: str) -> dict:
         user_id = str(user_id)
@@ -423,6 +467,280 @@ class AyakaDatabase:
         except Exception as e:
             logger.error(f"Lỗi get_gacha_summary: {e}")
         return summary
+
+    # --- Các hàm Kinh Tế (!give), Cửa Hàng (!shop / !buy / !equip / !bag) & Hồ Sơ Web ---
+    async def get_user_inventory(self, user_id: str) -> list:
+        """Lấy toàn bộ vật phẩm, theme, thú cưng mà user đang sở hữu."""
+        if not self.pool:
+            return []
+        try:
+            async with self.pool.acquire() as db:
+                rows = await db.fetch(
+                    'SELECT item_id, item_type, quantity, acquired_at FROM user_inventory WHERE user_id = $1 AND quantity > 0 ORDER BY id ASC',
+                    str(user_id),
+                )
+                return [dict(r) for r in rows]
+        except Exception as e:
+            logger.error(f"Lỗi get_user_inventory: {e}")
+            return []
+
+    async def get_item_quantity(self, user_id: str, item_id: str) -> int:
+        if not self.pool:
+            return 0
+        try:
+            async with self.pool.acquire() as db:
+                qty = await db.fetchval(
+                    'SELECT quantity FROM user_inventory WHERE user_id = $1 AND item_id = $2',
+                    str(user_id), item_id,
+                )
+                return int(qty or 0)
+        except Exception as e:
+            logger.error(f"Lỗi get_item_quantity: {e}")
+            return 0
+
+    async def consume_buff(self, user_id: str, item_id: str) -> bool:
+        """Tiêu hao 1 vật phẩm buff một cách nguyên tử, trả về True nếu dùng thành công."""
+        if not self.pool:
+            return False
+        uid = str(user_id)
+        try:
+            async with self.pool.acquire() as db:
+                new_qty = await db.fetchval(
+                    '''
+                    UPDATE user_inventory
+                    SET quantity = quantity - 1
+                    WHERE user_id = $1 AND item_id = $2 AND quantity > 0
+                    RETURNING quantity
+                    ''',
+                    uid, item_id,
+                )
+                if new_qty is None:
+                    return False
+                if new_qty <= 0:
+                    await db.execute(
+                        'DELETE FROM user_inventory WHERE user_id = $1 AND item_id = $2 AND quantity <= 0',
+                        uid, item_id,
+                    )
+                return True
+        except Exception as e:
+            logger.error(f"Lỗi consume_buff: {e}")
+            return False
+
+    async def buy_shop_item(self, user_id: str, item_id: str) -> dict:
+        """Mua theme !rank, thú cưng hoặc buff từ Cửa Hàng."""
+        item_key = (item_id or "").strip().lower()
+        item = SHOP_CATALOG.get(item_key)
+        if not item:
+            return {"success": False, "msg": f"Không tìm thấy vật phẩm mã `{item_id}`. Gõ `!shop` để xem danh sách."}
+        if item.get("price", 0) <= 0:
+            return {"success": False, "msg": f"Mục **{item['name']}** vốn đã mở khóa miễn phí sẵn rồi!"}
+        if not self.pool:
+            return {"success": False, "msg": "Không thể kết nối cơ sở dữ liệu."}
+
+        uid = str(user_id)
+        price = int(item["price"])
+        item_type = item["type"]
+        now_ts = datetime.now(pytz.timezone("Asia/Ho_Chi_Minh")).timestamp()
+
+        try:
+            async with self.pool.acquire() as db:
+                async with db.transaction():
+                    await db.execute('INSERT INTO users (user_id, primogems) VALUES ($1, 0) ON CONFLICT (user_id) DO NOTHING', uid)
+                    row = await db.fetchrow('SELECT primogems FROM users WHERE user_id = $1 FOR UPDATE', uid)
+                    primos = int(row["primogems"] or 0)
+
+                    if item_type in ("theme", "pet"):
+                        owned_qty = await db.fetchval(
+                            'SELECT quantity FROM user_inventory WHERE user_id = $1 AND item_id = $2',
+                            uid, item_key,
+                        )
+                        if owned_qty and owned_qty > 0:
+                            return {"success": False, "msg": f"Cậu đã sở hữu **{item['name']}** rồi! Dùng `!equip {item_key}` để trang bị nhé."}
+
+                    if primos < price:
+                        return {
+                            "success": False,
+                            "msg": f"Cậu cần **{price:,} 💎** để mua **{item['name']}**, nhưng hiện chỉ có **{primos:,} 💎**.",
+                        }
+
+                    new_balance = await db.fetchval(
+                        'UPDATE users SET primogems = primogems - $1 WHERE user_id = $2 RETURNING primogems',
+                        price, uid,
+                    )
+                    await db.execute(
+                        '''
+                        INSERT INTO user_inventory (user_id, item_id, item_type, quantity, acquired_at)
+                        VALUES ($1, $2, $3, 1, $4)
+                        ON CONFLICT (user_id, item_id)
+                        DO UPDATE SET quantity = user_inventory.quantity + 1, acquired_at = EXCLUDED.acquired_at
+                        ''',
+                        uid, item_key, item_type, now_ts,
+                    )
+                    if item_type == "theme":
+                        await db.execute('UPDATE users SET rank_theme = $1 WHERE user_id = $2', item_key, uid)
+                    elif item_type == "pet":
+                        await db.execute('UPDATE users SET equipped_pet = $1 WHERE user_id = $2', item_key, uid)
+
+            return {"success": True, "item": item, "balance": int(new_balance)}
+        except Exception as e:
+            logger.error(f"Lỗi buy_shop_item: {e}")
+            return {"success": False, "msg": "Có lỗi xảy ra khi giao dịch trong Cửa Hàng."}
+
+    async def equip_item(self, user_id: str, item_id: str) -> dict:
+        """Trang bị theme !rank hoặc thú cưng đã sở hữu (hoặc tháo thú cưng với mã 'none')."""
+        item_key = (item_id or "").strip().lower()
+        if not self.pool:
+            return {"success": False, "msg": "Không thể kết nối cơ sở dữ liệu."}
+        uid = str(user_id)
+
+        try:
+            async with self.pool.acquire() as db:
+                await db.execute('INSERT INTO users (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', uid)
+
+                if item_key in ("none", "unequip", "off"):
+                    await db.execute("UPDATE users SET equipped_pet = '' WHERE user_id = $1", uid)
+                    return {"success": True, "msg": "Đã cất thú cưng đồng hành vào túi đồ.", "type": "pet", "item_id": ""}
+
+                if item_key == "ayaka":
+                    await db.execute("UPDATE users SET rank_theme = 'ayaka' WHERE user_id = $1", uid)
+                    return {"success": True, "msg": "Đã trang bị nền thẻ **Đêm Tuyết Inazuma**!", "type": "theme", "item_id": "ayaka"}
+
+                item = SHOP_CATALOG.get(item_key)
+                if not item or item["type"] not in ("theme", "pet"):
+                    return {"success": False, "msg": f"Không tìm thấy theme hoặc thú cưng mã `{item_id}`."}
+
+                qty = await db.fetchval(
+                    'SELECT quantity FROM user_inventory WHERE user_id = $1 AND item_id = $2',
+                    uid, item_key,
+                )
+                if not qty or qty <= 0:
+                    return {"success": False, "msg": f"Cậu chưa sở hữu **{item['name']}**. Hãy mua bằng `!buy {item_key}` ({item['price']} 💎)."}
+
+                if item["type"] == "theme":
+                    await db.execute('UPDATE users SET rank_theme = $1 WHERE user_id = $2', item_key, uid)
+                    return {"success": True, "msg": f"Đã trang bị nền thẻ !rank: **{item['name']}** 🎨", "type": "theme", "item_id": item_key}
+                else:
+                    await db.execute('UPDATE users SET equipped_pet = $1 WHERE user_id = $2', item_key, uid)
+                    return {"success": True, "msg": f"Đã chọn đồng hành cùng **{item['name']}** {item.get('icon', '')}!", "type": "pet", "item_id": item_key}
+        except Exception as e:
+            logger.error(f"Lỗi equip_item: {e}")
+            return {"success": False, "msg": "Không thể trang bị vật phẩm lúc này."}
+
+    async def transfer_primogems(self, sender_id: str, receiver_id: str, amount: int, monthly_limit_per_pair: int = 500) -> dict:
+        """Chuyển Nguyên Thạch giữa 2 người dùng, giới hạn tối đa 500/tháng cho mỗi người nhận khác nhau."""
+        sender_id = str(sender_id)
+        receiver_id = str(receiver_id)
+        if sender_id == receiver_id:
+            return {"success": False, "msg": "Cậu không thể tự tặng Nguyên Thạch cho chính mình được đâu~ 🌸"}
+        if amount <= 0:
+            return {"success": False, "msg": "Số Nguyên Thạch tặng phải lớn hơn **0**."}
+        if amount > monthly_limit_per_pair:
+            return {"success": False, "msg": f"Mỗi tháng cậu chỉ được tặng tối đa **{monthly_limit_per_pair} 💎** cho từng người khác nhau để tránh spam."}
+        if not self.pool:
+            return {"success": False, "msg": "Không thể kết nối cơ sở dữ liệu."}
+
+        now_vn = datetime.now(pytz.timezone("Asia/Ho_Chi_Minh"))
+        month_key = now_vn.strftime("%Y-%m")
+        now_ts = now_vn.timestamp()
+
+        try:
+            async with self.pool.acquire() as db:
+                async with db.transaction():
+                    await db.execute('INSERT INTO users (user_id, primogems) VALUES ($1, 0) ON CONFLICT (user_id) DO NOTHING', sender_id)
+                    await db.execute('INSERT INTO users (user_id, primogems) VALUES ($1, 0) ON CONFLICT (user_id) DO NOTHING', receiver_id)
+
+                    u1, u2 = sorted([sender_id, receiver_id])
+                    locked_rows = await db.fetch(
+                        'SELECT user_id, primogems FROM users WHERE user_id IN ($1, $2) ORDER BY user_id FOR UPDATE',
+                        u1, u2,
+                    )
+                    balances = {r["user_id"]: int(r["primogems"] or 0) for r in locked_rows}
+                    sender_primos = balances.get(sender_id, 0)
+
+                    already_sent = await db.fetchval(
+                        'SELECT COALESCE(SUM(amount), 0) FROM give_transfers WHERE sender_id = $1 AND receiver_id = $2 AND month_key = $3',
+                        sender_id, receiver_id, month_key,
+                    )
+                    already_sent = int(already_sent or 0)
+                    remaining = max(0, monthly_limit_per_pair - already_sent)
+
+                    if already_sent + amount > monthly_limit_per_pair:
+                        return {
+                            "success": False,
+                            "msg": (
+                                f"Tháng này (`{month_key}`) cậu đã tặng người này **{already_sent}/{monthly_limit_per_pair} 💎** rồi.\n"
+                                f"Hạn mức còn lại cho người này trong tháng: **{remaining} 💎**."
+                            ),
+                        }
+
+                    if sender_primos < amount:
+                        return {
+                            "success": False,
+                            "msg": f"Túi của cậu chỉ còn **{sender_primos:,} 💎**, chưa đủ để tặng **{amount:,} 💎**.",
+                        }
+
+                    new_sender_bal = await db.fetchval(
+                        'UPDATE users SET primogems = primogems - $1 WHERE user_id = $2 RETURNING primogems',
+                        amount, sender_id,
+                    )
+                    new_receiver_bal = await db.fetchval(
+                        'UPDATE users SET primogems = primogems + $1 WHERE user_id = $2 RETURNING primogems',
+                        amount, receiver_id,
+                    )
+                    await db.execute(
+                        'INSERT INTO give_transfers (sender_id, receiver_id, month_key, amount, created_at) VALUES ($1, $2, $3, $4, $5)',
+                        sender_id, receiver_id, month_key, amount, now_ts,
+                    )
+
+            sent_now = already_sent + amount
+            return {
+                "success": True,
+                "sender_balance": int(new_sender_bal),
+                "receiver_balance": int(new_receiver_bal),
+                "sent_this_month": sent_now,
+                "remaining": max(0, monthly_limit_per_pair - sent_now),
+                "month_key": month_key,
+            }
+        except Exception as e:
+            logger.error(f"Lỗi transfer_primogems: {e}")
+            return {"success": False, "msg": "Có lỗi xảy ra khi chuyển Nguyên Thạch."}
+
+    async def update_web_profile(self, user_id: str, custom_display_name: str = None, selected_character: str = None) -> dict:
+        """Cập nhật tên hiển thị tùy chỉnh và nhân vật chủ đề giao diện Web."""
+        if not self.pool:
+            return {"success": False, "msg": "Không thể kết nối cơ sở dữ liệu."}
+        uid = str(user_id)
+
+        updates = []
+        params = []
+        idx = 1
+
+        if custom_display_name is not None:
+            clean_name = " ".join(custom_display_name.strip().split())[:32]
+            updates.append(f"custom_display_name = ${idx}")
+            params.append(clean_name)
+            idx += 1
+
+        if selected_character is not None:
+            char_key = selected_character.strip().lower()
+            if char_key not in WEB_CHARACTER_THEMES:
+                return {"success": False, "msg": f"Nhân vật chủ đề `{selected_character}` không hợp lệ."}
+            updates.append(f"selected_character = ${idx}")
+            params.append(char_key)
+            idx += 1
+
+        if not updates:
+            return {"success": False, "msg": "Không có thay đổi nào để lưu."}
+
+        params.append(uid)
+        try:
+            async with self.pool.acquire() as db:
+                await db.execute('INSERT INTO users (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', uid)
+                await db.execute(f"UPDATE users SET {', '.join(updates)} WHERE user_id = ${idx}", *params)
+            return {"success": True, "msg": "Đã lưu tùy chỉnh hồ sơ thành công! 🌸"}
+        except Exception as e:
+            logger.error(f"Lỗi update_web_profile: {e}")
+            return {"success": False, "msg": "Không thể lưu hồ sơ lúc này."}
 
 # Tạo một instance duy nhất (Singleton pattern) để dùng chung
 db_manager = AyakaDatabase()

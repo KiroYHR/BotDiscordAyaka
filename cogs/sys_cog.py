@@ -303,18 +303,22 @@ class HelpSelect(discord.ui.Select):
             embed.title = "🌠 Gacha & Minigame"
             embed.description = (
                 "• `!gacha [1|10]` (`!quay`, `!roll`): Cầu nguyện nhân vật đa vũ trụ (Genshin, HSR, ZZZ).\n"
-                "• `!coinflip <cược> [sấp/ngửa]` (`!cf`, `!tungdongxu`): Tung đồng xu cược Nguyên Thạch.\n"
+                "• `!wheel <cược>` (`!vongquay`, `!spin`): Vòng quay may mắn kèm GIF động (tối đa x5).\n"
+                "• `!caro [@bạn] [cược]` (`!xo`): Cờ Caro 5×5 đấu với bạn bè hoặc AI Ayaka.\n"
+                "• `!coinflip <cược> [sấp/ngửa]` (`!cf`): Tung đồng xu cược Nguyên Thạch.\n"
                 "• `!rps <cược>` (`!oantuti`): Oẳn tù tì cùng Ayaka.\n"
                 "• `!trivia` (`!dovui`): Đố vui kiến thức HoYoverse nhận 50 💎.\n"
                 f"• **Bộ sưu tập trên Web:** [{config.WEB_BASE_URL.split('://')[-1]}]({config.WEB_BASE_URL})"
             )
         elif self.values[0] == "level":
-            embed.title = "🏆 Hệ Thống Cấp Độ & Quà"
+            embed.title = "🏆 Cấp Độ, Kinh Tế & Cửa Hàng"
             embed.description = (
                 "• Tương tác (nhắn tin) trong server sẽ giúp cậu nhận được EXP.\n"
-                "• `!rank`, `!level` hoặc `!capdo`: Xem Thẻ Cấp Độ của cậu hoặc người khác.\n"
+                "• `!rank [@user]` (`!level`, `!capdo`): Xem Thẻ Cấp Độ kèm nền & thú cưng.\n"
                 "• `!daily` (`!diemdanh`): Điểm danh hằng ngày nhận Hảo Cảm + 160 💎.\n"
                 "• `!monthly` (`!thang`): Nhận quà hằng tháng + 1600 💎.\n"
+                "• `!give @bạn <số_lượng>` (`!tang`): Tặng Nguyên Thạch (tối đa 500 💎/tháng/người).\n"
+                "• `!shop` (`!cuahang`), `!buy <mã>`, `!bag`, `!equip <mã>`: Mua & đổi nền thẻ, thú cưng, buff.\n"
                 f"• **Bảng Xếp Hạng:** [{config.WEB_BASE_URL.split('://')[-1]}/#leaderboard]({config.WEB_BASE_URL}/#leaderboard)"
             )
         elif self.values[0] == "tools":

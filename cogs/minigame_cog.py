@@ -1,8 +1,14 @@
 import discord
 from discord.ext import commands
+import math
 import random
 import asyncio
 import logging
+from io import BytesIO
+from PIL import Image, ImageDraw
+
+from core.card_utils import load_font
+from data.shop_items import SHOP_PETS
 
 logger = logging.getLogger("AyakaMinigame")
 
@@ -34,6 +40,15 @@ class MinigameCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.db = bot.db
+        self._user_locks = {}
+
+    def _get_user_lock(self, user_id: str) -> asyncio.Lock:
+        uid = str(user_id)
+        lock = self._user_locks.get(uid)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._user_locks[uid] = lock
+        return lock
 
     async def get_primos(self, user_id: str) -> int:
         if not self.db.pool: return 0
@@ -51,6 +66,26 @@ class MinigameCog(commands.Cog):
                 RETURNING primogems
             ''', amount, str(user_id))
             return row['primogems'] if row else 0
+
+    async def apply_bet_outcome(self, user_id: str, bet: int, raw_delta: int) -> dict:
+        """Áp dụng buff Bùa Hộ Mệnh (hoàn 50% khi thua) / Cỏ 4 Lá (+25% khi thắng) và cập nhật số dư."""
+        uid = str(user_id)
+        final_delta = raw_delta
+        buff_note = ""
+
+        if raw_delta < 0 and hasattr(self.db, "consume_buff"):
+            if await self.db.consume_buff(uid, "buff_shield"):
+                refund = abs(raw_delta) // 2
+                final_delta = raw_delta + refund
+                buff_note = f"🛡️ **Bùa Hộ Mệnh** đã kích hoạt, hoàn lại **{refund:,}** {PRIMO}!"
+        elif raw_delta > 0 and hasattr(self.db, "consume_buff"):
+            if await self.db.consume_buff(uid, "buff_clover"):
+                bonus = max(1, int(round(raw_delta * 0.25)))
+                final_delta = raw_delta + bonus
+                buff_note = f"🍀 **Cỏ 4 Lá** đã kích hoạt, thưởng thêm **+{bonus:,}** {PRIMO}!"
+
+        balance = await self.update_primos(uid, final_delta) if final_delta != 0 else await self.get_primos(uid)
+        return {"balance": balance, "final_delta": final_delta, "buff_note": buff_note}
 
     async def validate_bet(self, ctx, bet: int, usage: str) -> bool:
         if bet <= 0:
@@ -95,6 +130,116 @@ class MinigameCog(commands.Cog):
             return
         view = RPSView(self, ctx.author, bet)
         view.message = await ctx.reply(embed=RPSView.intro_embed(bet), view=view)
+
+    # ------------------------------------------------------------------ WHEEL
+    @commands.command(name="wheel", aliases=["vongquay", "quayso", "spin"])
+    async def wheel(self, ctx, bet: int = 0):
+        """!wheel <cược> - Vòng quay may mắn đa hệ số kèm ảnh GIF động."""
+        if not await self.validate_bet(ctx, bet, "!wheel 50"):
+            return
+        await self.run_wheel_spin(ctx.author, bet, reply_target=ctx)
+
+    async def run_wheel_spin(self, user: discord.Member, bet: int, reply_target=None, followup_target=None):
+        async with self._get_user_lock(str(user.id)):
+            primos = await self.get_primos(str(user.id))
+            if primos < bet:
+                msg = f"💧 Túi của cậu chỉ còn **{primos:,}** {PRIMO}, không đủ cược **{bet:,}** {PRIMO} đâu."
+                if followup_target:
+                    await followup_target.send(msg, ephemeral=True)
+                else:
+                    await reply_target.reply(msg)
+                return
+
+            weights = [s["weight"] for s in WHEEL_SEGMENTS]
+            target_idx = random.choices(range(len(WHEEL_SEGMENTS)), weights=weights, k=1)[0]
+            seg = WHEEL_SEGMENTS[target_idx]
+
+            gif_bytes = await asyncio.get_running_loop().run_in_executor(None, render_wheel_gif, target_idx)
+            payout = int(round(bet * seg["mult"]))
+            raw_delta = payout - bet
+            outcome = await self.apply_bet_outcome(str(user.id), bet, raw_delta)
+            final_delta = outcome["final_delta"]
+
+            if final_delta > 0:
+                title, color = f"🎡 Vòng Quay May Mắn — Trúng {seg['label']}!", COLOR_WIN
+                change_str = f"+{final_delta:,} {PRIMO}"
+            elif final_delta == 0:
+                title, color = f"🎡 Vòng Quay May Mắn — Vào ô {seg['label']}", COLOR_DRAW
+                change_str = f"0 {PRIMO} (Hòa vốn)"
+            else:
+                title, color = f"🎡 Vòng Quay May Mắn — Rơi vào {seg['label']}", COLOR_LOSE
+                change_str = f"-{abs(final_delta):,} {PRIMO}"
+
+            desc = f"Kết quả: **{seg['label']}** ({seg['desc']})"
+            if outcome["buff_note"]:
+                desc += f"\n{outcome['buff_note']}"
+
+            embed = discord.Embed(title=title, description=desc, color=color)
+            embed.add_field(name="Tiền cược", value=f"**{bet:,}** {PRIMO}", inline=True)
+            embed.add_field(name="Biến động", value=f"**{change_str}**", inline=True)
+            embed.set_image(url="attachment://wheel.gif")
+            embed.set_footer(text=f"Số dư hiện tại: {outcome['balance']:,} Nguyên Thạch")
+
+            wheel_file = discord.File(BytesIO(gif_bytes), filename="wheel.gif")
+            again_view = PlayAgainView(self, user, bet, "wheel")
+            if followup_target:
+                await followup_target.send(embed=embed, file=wheel_file, view=again_view)
+            else:
+                await reply_target.reply(embed=embed, file=wheel_file, view=again_view)
+
+    # ------------------------------------------------------------------ CARO 5x5
+    @commands.command(name="caro", aliases=["tictactoe", "xo", "co"])
+    async def caro(self, ctx, target: str = None, bet: int = 0):
+        """!caro [@đối_thủ] [cược] - Cờ Caro 5x5 thắng 4 ô bằng nút bấm."""
+        opponent = None
+        parsed_bet = bet
+
+        if target is not None:
+            if target.isdigit():
+                parsed_bet = int(target)
+            else:
+                try:
+                    opponent = await commands.MemberConverter().convert(ctx, target)
+                except commands.BadArgument:
+                    await ctx.reply("🎮 Cách dùng: `!caro [cược]` (chơi với Ayaka) hoặc `!caro @bạn [cược]` (thách đấu bạn bè).")
+                    return
+
+        if parsed_bet < 0:
+            await ctx.reply("❌ Tiền cược không được âm cậu nhé!")
+            return
+
+        if opponent is not None:
+            if opponent.bot:
+                await ctx.reply("🌸 Muốn đấu với tớ thì cậu chỉ cần gõ `!caro` hoặc `!caro <cược>` thôi là được nha~")
+                return
+            if opponent.id == ctx.author.id:
+                await ctx.reply("💧 Cậu không thể tự thách đấu chính mình được đâu! Gõ `!caro` để đấu với Ayaka nhé.")
+                return
+
+        if parsed_bet > 0:
+            p1_primos = await self.get_primos(str(ctx.author.id))
+            if p1_primos < parsed_bet:
+                await ctx.reply(f"💧 Túi của cậu chỉ còn **{p1_primos:,}** {PRIMO}, chưa đủ để cược **{parsed_bet:,}** {PRIMO}.")
+                return
+            if opponent is not None:
+                p2_primos = await self.get_primos(str(opponent.id))
+                if p2_primos < parsed_bet:
+                    await ctx.reply(f"💧 {opponent.mention} chỉ còn **{p2_primos:,}** {PRIMO}, chưa đủ để nhận kèo **{parsed_bet:,}** {PRIMO}.")
+                    return
+
+        if opponent is None:
+            view = CaroBoardView(self, ctx.author, None, parsed_bet)
+            view.message = await ctx.reply(embed=view.build_embed(), view=view)
+        else:
+            challenge = CaroChallengeView(self, ctx.author, opponent, parsed_bet)
+            bet_txt = f" với mức cược **{parsed_bet:,}** {PRIMO}" if parsed_bet > 0 else " (giao hữu không cược)"
+            embed = discord.Embed(
+                title="⚔️ Lời Thách Đấu Cờ Caro 5×5",
+                description=f"{ctx.author.mention} thách đấu {opponent.mention}{bet_txt}!\nAi xếp được **4 quân thẳng hàng** (ngang, dọc, chéo) trước sẽ thắng.",
+                color=COLOR_INFO,
+            )
+            embed.set_footer(text=f"{opponent.display_name} có 60 giây để chấp nhận")
+            challenge.message = await ctx.reply(embed=embed, view=challenge)
 
     # ------------------------------------------------------------------ TRIVIA
     @commands.command(name="trivia", aliases=["dovui"])
@@ -160,6 +305,8 @@ class PlayAgainView(discord.ui.View):
         if self.game == "rps":
             view = RPSView(self.cog, self.user, self.bet)
             view.message = await interaction.followup.send(embed=RPSView.intro_embed(self.bet), view=view, wait=True)
+        elif self.game == "wheel":
+            await self.cog.run_wheel_spin(self.user, self.bet, followup_target=interaction.followup)
         else:
             view = CoinflipView(self.cog, self.user, self.bet)
             embed = discord.Embed(title="🪙 Tung Đồng Xu",
@@ -208,16 +355,21 @@ class CoinflipView(BaseGameView):
 
         result = random.choice(list(self.SIDES))
         win = result == chosen
-        balance = await self.cog.update_primos(str(self.user.id), self.bet if win else -self.bet)
+        outcome = await self.cog.apply_bet_outcome(str(self.user.id), self.bet, self.bet if win else -self.bet)
+        final_delta = outcome["final_delta"]
+
+        desc = random.choice(WIN_LINES if win else LOSE_LINES)
+        if outcome["buff_note"]:
+            desc += f"\n{outcome['buff_note']}"
 
         embed = discord.Embed(
             title="🎉 Đoán trúng rồi!" if win else "💧 Tiếc quá, trật mất rồi...",
-            description=random.choice(WIN_LINES if win else LOSE_LINES),
+            description=desc,
             color=COLOR_WIN if win else COLOR_LOSE)
         embed.add_field(name="Cậu chọn", value=f"{self.SIDES[chosen]} **{chosen}**")
         embed.add_field(name="Kết quả", value=f"{self.SIDES[result]} **{result}**")
-        embed.add_field(name="Nguyên Thạch", value=f"**{'+' if win else '-'}{self.bet:,}** {PRIMO}")
-        embed.set_footer(text=f"Số dư hiện tại: {balance:,} Nguyên Thạch")
+        embed.add_field(name="Nguyên Thạch", value=f"**{'+' if final_delta >= 0 else ''}{final_delta:,}** {PRIMO}")
+        embed.set_footer(text=f"Số dư hiện tại: {outcome['balance']:,} Nguyên Thạch")
         await edit(embed=embed, view=PlayAgainView(self.cog, self.user, self.bet, "coinflip"))
 
     @discord.ui.button(label="Sấp", emoji="🌑", style=discord.ButtonStyle.primary)
@@ -262,15 +414,18 @@ class RPSView(BaseGameView):
         else:
             title, line, color, delta = "💧 Ayaka thắng mất rồi~", random.choice(LOSE_LINES), COLOR_LOSE, -self.bet
 
-        balance = await self.cog.update_primos(str(self.user.id), delta) if delta else await self.cog.get_primos(str(self.user.id))
+        outcome = await self.cog.apply_bet_outcome(str(self.user.id), self.bet, delta)
+        final_delta = outcome["final_delta"]
+        if outcome["buff_note"]:
+            line += f"\n{outcome['buff_note']}"
 
         embed = discord.Embed(title=title, description=line, color=color)
         embed.add_field(name="Cậu", value=f"{self.EMOJI[user_choice]} **{user_choice}**")
         embed.add_field(name="⚔️", value="\u200b")
         embed.add_field(name="Ayaka", value=f"{self.EMOJI[ayaka_choice]} **{ayaka_choice}**")
-        change = "không đổi" if delta == 0 else f"{'+' if delta > 0 else '-'}{self.bet:,} {PRIMO}"
+        change = "không đổi" if final_delta == 0 else f"{'+' if final_delta > 0 else ''}{final_delta:,} {PRIMO}"
         embed.add_field(name="Nguyên Thạch", value=f"**{change}**", inline=False)
-        embed.set_footer(text=f"Số dư hiện tại: {balance:,} Nguyên Thạch")
+        embed.set_footer(text=f"Số dư hiện tại: {outcome['balance']:,} Nguyên Thạch")
         await interaction.edit_original_response(embed=embed, view=PlayAgainView(self.cog, self.user, self.bet, "rps"))
 
     @discord.ui.button(label="Kéo", style=discord.ButtonStyle.primary, emoji="✌️")
@@ -347,7 +502,19 @@ class TriviaView(discord.ui.View):
                             value=f"{interaction.user.mention} trả lời chính xác và nhận **{self.reward}** {PRIMO}!")
             await interaction.response.edit_message(embed=embed, view=self)
             try:
-                await self.cog.update_primos(str(interaction.user.id), self.reward)
+                pet_bonus = 0
+                pet_name = ""
+                if hasattr(self.cog.db, "get_user_profile"):
+                    prof = await self.cog.db.get_user_profile(str(interaction.user.id)) or {}
+                    pet_info = SHOP_PETS.get(prof.get("equipped_pet") or "", {})
+                    pet_bonus = int(pet_info.get("trivia_bonus", 0) or 0)
+                    pet_name = pet_info.get("name", "")
+                await self.cog.update_primos(str(interaction.user.id), self.reward + pet_bonus)
+                if pet_bonus > 0 and pet_name:
+                    await interaction.followup.send(
+                        f"🐾 Thú cưng **{pet_name}** vừa thưởng thêm **+{pet_bonus} {PRIMO}** cho {interaction.user.mention}!",
+                        ephemeral=True,
+                    )
             except Exception as e:
                 logger.error(f"Lỗi cộng thưởng trivia: {e}")
         return callback
@@ -362,6 +529,339 @@ class TriviaView(discord.ui.View):
             embed.add_field(name="Đã thử sức", value=", ".join(self.wrong_users[:10]))
         try:
             await self.message.edit(embed=embed, view=self)
+        except Exception:
+            pass
+
+
+WHEEL_SEGMENTS = [
+    {"label": "x0", "mult": 0.0, "weight": 26, "color": (72, 82, 112), "desc": "Mất cược"},
+    {"label": "x1.5", "mult": 1.5, "weight": 20, "color": (92, 178, 224), "desc": "Lời 1.5x"},
+    {"label": "x0.5", "mult": 0.5, "weight": 18, "color": (235, 168, 92), "desc": "Hoàn nửa x0.5"},
+    {"label": "x2", "mult": 2.0, "weight": 13, "color": (106, 204, 152), "desc": "Nhân đôi x2"},
+    {"label": "x0", "mult": 0.0, "weight": 12, "color": (90, 98, 130), "desc": "Trượt nhẹ"},
+    {"label": "x1", "mult": 1.0, "weight": 10, "color": (162, 148, 232), "desc": "Hoàn vốn x1"},
+    {"label": "x3", "mult": 3.0, "weight": 5, "color": (240, 115, 158), "desc": "Trúng lớn x3"},
+    {"label": "x5", "mult": 5.0, "weight": 2, "color": (245, 198, 62), "desc": "JACKPOT x5"},
+]
+
+
+def render_wheel_gif(target_index: int) -> bytes:
+    """Vẽ vòng quay may mắn 8 ô bằng Pillow và xuất ảnh GIF động quay chậm dần tới ô target_index."""
+    size = 340
+    top_pad = 26
+    canvas_h = size + top_pad
+    disc_hi = Image.new("RGBA", (size * 2, size * 2), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(disc_hi)
+
+    n = len(WHEEL_SEGMENTS)
+    seg_deg = 360.0 / n
+    pad = 14
+    cx = cy = size
+    r_label = size * 0.64
+    font = load_font("Bold", 36)
+
+    for i, seg in enumerate(WHEEL_SEGMENTS):
+        start = i * seg_deg
+        end = (i + 1) * seg_deg
+        draw.pieslice((pad, pad, size * 2 - pad, size * 2 - pad), start=start, end=end, fill=seg["color"] + (255,), outline=(255, 255, 255, 240), width=5)
+
+        mid_rad = math.radians(start + seg_deg / 2.0)
+        tx = cx + r_label * math.cos(mid_rad)
+        ty = cy + r_label * math.sin(mid_rad)
+        draw.text((tx + 2, ty + 2), seg["label"], font=font, fill=(20, 24, 48, 180), anchor="mm")
+        draw.text((tx, ty), seg["label"], font=font, fill=(255, 255, 255, 255), anchor="mm")
+
+    draw.ellipse((pad, pad, size * 2 - pad, size * 2 - pad), outline=(255, 226, 130, 255), width=10)
+    draw.ellipse((cx - 44, cy - 44, cx + 44, cy + 44), fill=(42, 50, 96, 255), outline=(255, 255, 255, 255), width=6)
+    draw.ellipse((cx - 14, cy - 14, cx + 14, cy + 14), fill=(255, 183, 197, 255))
+    disc = disc_hi.resize((size, size), Image.LANCZOS)
+
+    mid_deg = (target_index + 0.5) * seg_deg
+    final_angle = (mid_deg - 270.0) % 360.0
+    total_spin = 720.0 + final_angle + random.uniform(-10.0, 10.0)
+
+    frames = []
+    durations = []
+    num_frames = 22
+    bg_color = (22, 27, 54)
+    ptr_x = size // 2
+
+    for f in range(num_frames):
+        p = f / (num_frames - 1)
+        eased = 1.0 - (1.0 - p) ** 3
+        angle = total_spin * eased
+
+        rotated = disc.rotate(angle, resample=Image.BICUBIC)
+        frame = Image.new("RGBA", (size, canvas_h), bg_color + (255,))
+        frame.alpha_composite(rotated, (0, top_pad))
+
+        fd = ImageDraw.Draw(frame)
+        fd.polygon(
+            [(ptr_x - 14, 4), (ptr_x + 14, 4), (ptr_x, 32)],
+            fill=(255, 88, 120, 255),
+            outline=(255, 255, 255, 255),
+        )
+        frames.append(frame.convert("P", palette=Image.ADAPTIVE, colors=128))
+        durations.append(2200 if f == num_frames - 1 else int(45 + 170 * (p ** 2)))
+
+    out = BytesIO()
+    frames[0].save(
+        out,
+        format="GIF",
+        save_all=True,
+        append_images=frames[1:],
+        duration=durations,
+        loop=1,
+        optimize=True,
+    )
+    return out.getvalue()
+
+
+def check_caro_winner(board: list, size: int = 5, win_len: int = 4):
+    """Kiểm tra thắng 4 ô liên tiếp trên bàn cờ Caro 5x5."""
+    directions = ((0, 1), (1, 0), (1, 1), (1, -1))
+    for r in range(size):
+        for c in range(size):
+            val = board[r * size + c]
+            if val == 0:
+                continue
+            for dr, dc in directions:
+                cells = [(r + dr * k, c + dc * k) for k in range(win_len)]
+                if all(0 <= nr < size and 0 <= nc < size and board[nr * size + nc] == val for nr, nc in cells):
+                    return val, {nr * size + nc for nr, nc in cells}
+    return None, set()
+
+
+def pick_caro_ai_move(board: list, ai_val: int = 2, human_val: int = 1, size: int = 5) -> int:
+    """Chọn nước đi thông minh cho Ayaka trên bàn cờ 5x5 (ưu tiên thắng ngay -> chặn 3 -> tấn công trung tâm)."""
+    empty_cells = [idx for idx, v in enumerate(board) if v == 0]
+    if not empty_cells:
+        return -1
+
+    for idx in empty_cells:
+        board[idx] = ai_val
+        win, _ = check_caro_winner(board, size=size, win_len=4)
+        board[idx] = 0
+        if win == ai_val:
+            return idx
+
+    for idx in empty_cells:
+        board[idx] = human_val
+        win, _ = check_caro_winner(board, size=size, win_len=4)
+        board[idx] = 0
+        if win == human_val:
+            return idx
+
+    best_score = -10**9
+    best_idx = empty_cells[0]
+    for idx in empty_cells:
+        r, c = divmod(idx, size)
+        score = 10 - (abs(r - 2) + abs(c - 2)) * 2
+        for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
+            for sign in (1, -1):
+                nr, nc = r + dr * sign, c + dc * sign
+                if 0 <= nr < size and 0 <= nc < size:
+                    v = board[nr * size + nc]
+                    if v == ai_val:
+                        score += 6
+                    elif v == human_val:
+                        score += 5
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+    return best_idx
+
+
+class CaroChallengeView(discord.ui.View):
+    def __init__(self, cog: MinigameCog, p1: discord.Member, p2: discord.Member, bet: int):
+        super().__init__(timeout=60)
+        self.cog = cog
+        self.p1 = p1
+        self.p2 = p2
+        self.bet = bet
+        self.message = None
+        self.handled = False
+
+    @discord.ui.button(label="Chấp nhận thách đấu", emoji="✅", style=discord.ButtonStyle.success)
+    async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.p2.id:
+            return await interaction.response.send_message("🌸 Chỉ người được thách đấu mới có thể bấm đồng ý!", ephemeral=True)
+        self.handled = True
+        self.stop()
+
+        if self.bet > 0:
+            b1 = await self.cog.get_primos(str(self.p1.id))
+            b2 = await self.cog.get_primos(str(self.p2.id))
+            if b1 < self.bet or b2 < self.bet:
+                return await interaction.response.edit_message(
+                    embed=discord.Embed(description="💧 Một trong hai người không còn đủ Nguyên Thạch để vào kèo!", color=COLOR_LOSE),
+                    view=None,
+                )
+
+        board_view = CaroBoardView(self.cog, self.p1, self.p2, self.bet)
+        await interaction.response.edit_message(embed=board_view.build_embed(), view=board_view)
+        board_view.message = interaction.message
+
+    @discord.ui.button(label="Từ chối", emoji="❌", style=discord.ButtonStyle.danger)
+    async def decline(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id not in (self.p1.id, self.p2.id):
+            return await interaction.response.send_message("🌸 Đây là lời thách đấu của người khác nha!", ephemeral=True)
+        self.handled = True
+        self.stop()
+        await interaction.response.edit_message(
+            embed=discord.Embed(description=f"💨 {interaction.user.mention} đã từ chối/hủy ván Cờ Caro.", color=COLOR_DRAW),
+            view=None,
+        )
+
+    async def on_timeout(self):
+        if not self.handled and self.message:
+            try:
+                await self.message.edit(
+                    embed=discord.Embed(description="⌛ Lời mời Cờ Caro đã hết hạn (60 giây).", color=COLOR_DRAW),
+                    view=None,
+                )
+            except Exception:
+                pass
+
+
+class CaroBoardView(discord.ui.View):
+    SIZE = 5
+
+    def __init__(self, cog: MinigameCog, p1: discord.Member, p2: discord.Member = None, bet: int = 0):
+        super().__init__(timeout=120)
+        self.cog = cog
+        self.p1 = p1
+        self.p2 = p2  # None => đấu với AI Ayaka
+        self.bet = bet
+        self.board = [0] * (self.SIZE * self.SIZE)
+        self.turn = 1  # 1 = X (p1), 2 = O (p2 hoặc Ayaka)
+        self.finished = False
+        self.message = None
+        self.status_note = ""
+
+        for idx in range(self.SIZE * self.SIZE):
+            r, c = divmod(idx, self.SIZE)
+            btn = discord.ui.Button(label="·", style=discord.ButtonStyle.secondary, row=r)
+            btn.callback = self._make_cell_callback(idx)
+            self.add_item(btn)
+
+    def build_embed(self, color=COLOR_INFO, winner_val: int = None, draw: bool = False) -> discord.Embed:
+        p2_label = self.p2.mention if self.p2 else "**Kamisato Ayaka (AI)**"
+        bet_info = f" • Cược: **{self.bet:,}** {PRIMO}" if self.bet > 0 else " • Giao hữu"
+        desc = f"❌ {self.p1.mention}  vs  ⭕ {p2_label}{bet_info}\n\n"
+        if winner_val == 1:
+            desc += f"🏆 **{self.p1.display_name} (❌) đã giành chiến thắng!**"
+        elif winner_val == 2:
+            name = self.p2.display_name if self.p2 else "Kamisato Ayaka"
+            desc += f"🏆 **{name} (⭕) đã giành chiến thắng!**"
+        elif draw:
+            desc += "🤝 **Bàn cờ đã kín — Hai bên hòa nhau!**"
+        else:
+            cur = self.p1.mention if self.turn == 1 else p2_label
+            mark = "❌" if self.turn == 1 else "⭕"
+            desc += f"Lượt hiện tại: {mark} {cur}"
+
+        if self.status_note:
+            desc += f"\n{self.status_note}"
+
+        embed = discord.Embed(title="⚔️ Cờ Caro 5×5 (Thắng 4 ô liên tiếp)", description=desc, color=color)
+        embed.set_footer(text="Bấm trực tiếp vào ô trên bàn cờ • Hết giờ sau 120s không thao tác")
+        return embed
+
+    def _sync_buttons(self, winning_cells: set = None):
+        win_set = winning_cells or set()
+        for idx, item in enumerate(self.children):
+            val = self.board[idx]
+            if val == 1:
+                item.label = "X"
+                item.style = discord.ButtonStyle.success if idx in win_set else discord.ButtonStyle.primary
+                item.disabled = True
+            elif val == 2:
+                item.label = "O"
+                item.style = discord.ButtonStyle.success if idx in win_set else discord.ButtonStyle.danger
+                item.disabled = True
+            else:
+                item.label = "·"
+                item.style = discord.ButtonStyle.secondary
+                item.disabled = self.finished
+
+    def _make_cell_callback(self, idx: int):
+        async def callback(interaction: discord.Interaction):
+            if self.finished:
+                return await interaction.response.send_message("Ván cờ đã kết thúc rồi cậu nhé!", ephemeral=True)
+
+            expected_user_id = self.p1.id if self.turn == 1 else (self.p2.id if self.p2 else None)
+            if interaction.user.id != expected_user_id:
+                return await interaction.response.send_message("🌸 Chưa tới lượt của cậu hoặc đây là bàn cờ của người khác!", ephemeral=True)
+
+            if self.board[idx] != 0:
+                return await interaction.response.send_message("Ô này đã được đánh rồi!", ephemeral=True)
+
+            self.board[idx] = self.turn
+            winner, win_cells = check_caro_winner(self.board, size=self.SIZE, win_len=4)
+
+            if winner:
+                await self._finish_game(interaction, winner_val=winner, win_cells=win_cells)
+                return
+            if all(v != 0 for v in self.board):
+                await self._finish_game(interaction, draw=True)
+                return
+
+            if self.p2 is None:
+                # Lượt AI Ayaka đánh ngay lập tức
+                ai_idx = pick_caro_ai_move(self.board, ai_val=2, human_val=1, size=self.SIZE)
+                if ai_idx >= 0:
+                    self.board[ai_idx] = 2
+                    winner, win_cells = check_caro_winner(self.board, size=self.SIZE, win_len=4)
+                    if winner:
+                        await self._finish_game(interaction, winner_val=winner, win_cells=win_cells)
+                        return
+                    if all(v != 0 for v in self.board):
+                        await self._finish_game(interaction, draw=True)
+                        return
+                self.turn = 1
+            else:
+                self.turn = 2 if self.turn == 1 else 1
+
+            self._sync_buttons()
+            await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        return callback
+
+    async def _finish_game(self, interaction: discord.Interaction, winner_val: int = None, draw: bool = False, win_cells: set = None):
+        self.finished = True
+        self.stop()
+        self._sync_buttons(win_cells)
+
+        if self.bet > 0 and not draw and winner_val in (1, 2):
+            if self.p2 is None:
+                raw_delta = self.bet if winner_val == 1 else -self.bet
+                outcome = await self.cog.apply_bet_outcome(str(self.p1.id), self.bet, raw_delta)
+                sign = "+" if outcome["final_delta"] >= 0 else ""
+                self.status_note = f"💎 {self.p1.display_name}: **{sign}{outcome['final_delta']:,}** {PRIMO} (Số dư: {outcome['balance']:,})"
+                if outcome["buff_note"]:
+                    self.status_note += f"\n{outcome['buff_note']}"
+            else:
+                winner_member = self.p1 if winner_val == 1 else self.p2
+                loser_member = self.p2 if winner_val == 1 else self.p1
+                b_loser = await self.cog.get_primos(str(loser_member.id))
+                if b_loser < self.bet:
+                    self.status_note = f"⚠️ {loser_member.display_name} không còn đủ Nguyên Thạch, ván cược tự hủy chuyển tiền."
+                else:
+                    w_bal = await self.cog.update_primos(str(winner_member.id), self.bet)
+                    await self.cog.update_primos(str(loser_member.id), -self.bet)
+                    self.status_note = f"💎 {winner_member.mention} nhận **+{self.bet:,}** {PRIMO} từ {loser_member.mention} (Số dư: {w_bal:,})"
+
+        color = COLOR_DRAW if draw else (COLOR_WIN if (winner_val == 1 or self.p2 is not None) else COLOR_LOSE)
+        await interaction.response.edit_message(embed=self.build_embed(color=color, winner_val=winner_val, draw=draw), view=self)
+
+    async def on_timeout(self):
+        if self.finished or not self.message:
+            return
+        self.finished = True
+        self._sync_buttons()
+        self.status_note = "⌛ Ván cờ đã kết thúc do hết thời gian chờ (không trừ Nguyên Thạch)."
+        try:
+            await self.message.edit(embed=self.build_embed(color=COLOR_DRAW), view=self)
         except Exception:
             pass
 

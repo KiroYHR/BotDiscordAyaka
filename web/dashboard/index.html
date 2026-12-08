@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kamisato Ayaka - Bảng Điều Khiển</title>
     <link rel="icon" type="image/jpeg" href="/assets/emojis/AyakaEmoji.jpg">
-    <link rel="stylesheet" href="style.css?v=4">
+    <link rel="stylesheet" href="style.css?v=5">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -53,6 +53,9 @@
                 </button>
                 <button class="nav-btn" onclick="switchTab('commands')" id="btn-tab-commands">
                     <i class="fa-solid fa-book-open"></i> Sổ Tay Lệnh
+                </button>
+                <button class="nav-btn" onclick="switchTab('profile')" id="btn-tab-profile">
+                    <i class="fa-solid fa-user-astronaut"></i> Hồ Sơ &amp; Cửa Hàng
                 </button>
                 <button class="nav-btn" onclick="switchTab('system')" id="btn-tab-system">
                     <i class="fa-solid fa-microchip"></i> Hệ Thống
@@ -338,7 +341,72 @@
                 <div id="commands-grid" class="commands-grid"></div>
             </div>
 
-            <!-- Tab 6: Hệ Thống (System) -->
+            <!-- Tab 6: Hồ Sơ & Cửa Hàng -->
+            <div id="tab-profile" class="tab-pane">
+                <header class="tab-header">
+                    <h2><i class="fa-solid fa-user-astronaut"></i> Hồ Sơ Cá Nhân &amp; Cửa Hàng</h2>
+                </header>
+
+                <div id="profile-auth-banner" class="auth-hint-banner">
+                    <i class="fa-brands fa-discord"></i>
+                    <span>Hãy <a href="/login">đăng nhập Discord</a> để xem chuỗi điểm danh, tuỳ biến giao diện Web và mua sắm vật phẩm!</span>
+                </div>
+
+                <section class="profile-stats-grid">
+                    <div class="profile-stat-card glass">
+                        <span class="stat-label">🏆 Cấp Độ</span>
+                        <strong id="prof-level" class="stat-val">Lv. 1</strong>
+                        <span id="prof-exp" class="stat-sub">0 EXP</span>
+                    </div>
+                    <div class="profile-stat-card glass">
+                        <span class="stat-label">🔥 Chuỗi Điểm Danh</span>
+                        <strong id="prof-streak" class="stat-val">0 ngày</strong>
+                        <button id="btn-profile-daily" class="btn-mini-accent" type="button" onclick="claimDailyFromProfile()">
+                            <i class="fa-solid fa-calendar-check"></i> Điểm danh (+160 💎)
+                        </button>
+                    </div>
+                    <div class="profile-stat-card glass">
+                        <span class="stat-label">💖 Độ Hảo Cảm</span>
+                        <strong id="prof-affection" class="stat-val">0</strong>
+                        <span class="stat-sub">Cùng Kamisato Ayaka</span>
+                    </div>
+                    <div class="profile-stat-card glass">
+                        <span class="stat-label">💎 Nguyên Thạch</span>
+                        <strong id="prof-primos" class="stat-val primo-highlight">0</strong>
+                        <span id="prof-gacha-owned" class="stat-sub">Gacha: 0 nhân vật</span>
+                    </div>
+                </section>
+
+                <div class="card full-width glass profile-section-card">
+                    <h2><i class="fa-solid fa-paintbrush"></i> Tuỳ Biến Hồ Sơ &amp; Chủ Đề Web</h2>
+                    <div class="profile-form-row">
+                        <label for="profile-display-name" class="profile-input-label">Tên hiển thị trên Web:</label>
+                        <input type="text" id="profile-display-name" maxlength="32" placeholder="Nhập biệt danh tối đa 32 ký tự (để trống dùng tên Discord)...">
+                        <button id="btn-save-profile" class="btn-primary profile-save-btn" type="button" onclick="saveWebProfile()">
+                            <i class="fa-solid fa-floppy-disk"></i> Lưu Tên
+                        </button>
+                    </div>
+                    <p class="profile-subhead">Chọn nhân vật chủ đề giao diện Web Dashboard (miễn phí):</p>
+                    <div id="web-theme-grid" class="web-theme-grid"></div>
+                </div>
+
+                <div class="card full-width glass profile-section-card">
+                    <h2><i class="fa-solid fa-id-card"></i> Nền Thẻ Cấp Độ (!rank)</h2>
+                    <div id="shop-themes-grid" class="shop-grid"></div>
+                </div>
+
+                <div class="card full-width glass profile-section-card">
+                    <h2><i class="fa-solid fa-paw"></i> Thú Cưng Đồng Hành (!daily / !trivia / !rank)</h2>
+                    <div id="shop-pets-grid" class="shop-grid"></div>
+                </div>
+
+                <div class="card full-width glass profile-section-card">
+                    <h2><i class="fa-solid fa-wand-sparkles"></i> Vật Phẩm Buff Minigame</h2>
+                    <div id="shop-buffs-grid" class="shop-grid"></div>
+                </div>
+            </div>
+
+            <!-- Tab 7: Hệ Thống (System) -->
             <div id="tab-system" class="tab-pane">
                 <header class="tab-header">
                     <h2><i class="fa-solid fa-microchip"></i> Thông Tin Hệ Thống Bot</h2>
@@ -409,6 +477,6 @@
     <!-- Thư viện Mini-Game & Gacha -->
     <script src="game.js?v=4"></script>
     <script src="gacha.js?v=4"></script>
-    <script src="app.js?v=11"></script>
+    <script src="app.js?v=12"></script>
 </body>
 </html>

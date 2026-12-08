@@ -1,4 +1,10 @@
-# 🛣️ Lộ Trình Phát Triển (Roadmap) - Giai Đoạn 12
+# 🛣️ Lộ Trình Phát Triển (Roadmap) - Giai Đoạn 12 (**ĐÃ HOÀN THÀNH 100%**)
+
+> **Tổng kết hoàn thành Giai đoạn 12:**
+> - [x] **1. Chào mừng & Tạm biệt (`welcome_cog.py`):** Thiệp chào mừng & lời tạm biệt tự động.
+> - [x] **2. Kinh Tế Nguyên Thạch & Cửa Hàng (`level_cog.py`, `shop_items.py`):** `!daily`, `!monthly`, `!give` (giới hạn 500 💎/tháng/mỗi người nhận), `!shop`, `!buy`, `!bag`, `!equip` với 6 theme thẻ `!rank`, 4 thú cưng đồng hành và 2 buff minigame.
+> - [x] **3. Minigame (`minigame_cog.py`):** `!trivia` (100+ câu HoYoverse), `!coinflip`, `!rps`, `!wheel` (Vòng quay GIF động Pillow), `!caro` (5×5 Discord Buttons đấu bạn bè / AI Ayaka), tích hợp buff & thưởng thú cưng.
+> - [x] **4. Thẻ Gacha HoYoverse (`gacha_cog.py`):** Roll x1/x10 đa vũ trụ (Genshin, HSR, ZZZ), Pity 4★/5★, đồng bộ Web Dashboard + tab **Hồ Sơ & Cửa Hàng** tuỳ biến tên & chủ đề nhân vật.
 
 Dự án Web Đồng Hành (Companion) tạm thời được đóng băng do những giới hạn về tài nguyên đồ họa (Thiếu Model 3D/Sprite 2D chuẩn). Trong Giai đoạn 12, chúng ta sẽ quay trở lại tập trung phát triển các tính năng cốt lõi cho Bot Discord để mang lại những trải nghiệm thú vị và thiết thực nhất!
 

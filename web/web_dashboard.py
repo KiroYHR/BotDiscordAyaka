@@ -11,6 +11,7 @@ import psutil
 
 from core import config
 from data.database import db_manager
+from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_PETS, WEB_CHARACTER_THEMES
 
 logger = logging.getLogger("AyakaWeb")
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -43,6 +44,9 @@ class WebDashboard:
         self.app.router.add_get("/callback", self.callback)
         self.app.router.add_get("/logout", self.logout)
         self.app.router.add_get("/api/me", self.api_me)
+        self.app.router.add_post("/api/profile/update", self.api_profile_update)
+        self.app.router.add_post("/api/shop/buy", self.api_shop_buy)
+        self.app.router.add_post("/api/shop/equip", self.api_shop_equip)
 
         # Static file routes
         self.app.router.add_get("/", self.serve_index)
@@ -132,11 +136,50 @@ class WebDashboard:
         response.del_cookie("session_token", path="/")
         return response
 
+    @staticmethod
+    def _build_public_catalogs() -> dict:
+        return {
+            "rank_themes": [
+                {
+                    "id": v["id"],
+                    "name": v["name"],
+                    "price": v["price"],
+                    "desc": v["desc"],
+                    "preview_gradient": v["preview_gradient"],
+                }
+                for v in RANK_THEMES.values()
+            ],
+            "pets": [
+                {
+                    "id": v["id"],
+                    "name": v["name"],
+                    "price": v["price"],
+                    "icon": v["icon"],
+                    "desc": v["desc"],
+                    "daily_bonus": v["daily_bonus"],
+                    "trivia_bonus": v["trivia_bonus"],
+                }
+                for v in SHOP_PETS.values()
+            ],
+            "buffs": [
+                {
+                    "id": v["id"],
+                    "name": v["name"],
+                    "price": v["price"],
+                    "icon": v["icon"],
+                    "desc": v["desc"],
+                }
+                for v in SHOP_BUFFS.values()
+            ],
+            "web_themes": list(WEB_CHARACTER_THEMES.values()),
+        }
+
     async def api_me(self, request):
-        """Trả về thông tin user đã đăng nhập kèm DB profile và chỉ số Gacha."""
+        """Trả về thông tin user đã đăng nhập kèm DB profile, túi đồ và danh mục cửa hàng."""
+        catalogs = self._build_public_catalogs()
         session_data = await self._get_session(request)
         if not session_data:
-            return web.json_response({"authenticated": False})
+            return web.json_response({"authenticated": False, "catalogs": catalogs})
 
         discord_data = session_data["discord_data"]
         user_id = session_data["user_id"]
@@ -150,9 +193,14 @@ class WebDashboard:
                 "streak": 0,
                 "primogems": 0,
                 "selected_character": "ayaka",
+                "rank_theme": "ayaka",
+                "equipped_pet": "",
+                "custom_display_name": "",
             }
 
         gacha_summary = await db_manager.get_gacha_summary(user_id)
+        inv_rows = await db_manager.get_user_inventory(user_id)
+        inventory = {r["item_id"]: int(r["quantity"] or 0) for r in inv_rows}
 
         avatar_hash = discord_data.get("avatar")
         avatar_url = (
@@ -166,6 +214,7 @@ class WebDashboard:
             "id": user_id,
             "username": discord_data.get("username"),
             "global_name": discord_data.get("global_name"),
+            "custom_display_name": db_profile.get("custom_display_name") or "",
             "avatar": avatar_url,
             "exp": db_profile.get("exp", 0),
             "level": db_profile.get("level", 1),
@@ -173,11 +222,67 @@ class WebDashboard:
             "streak": db_profile.get("streak", 0),
             "primogems": db_profile.get("primogems", 0),
             "character": db_profile.get("selected_character") or "ayaka",
+            "rank_theme": db_profile.get("rank_theme") or "ayaka",
+            "equipped_pet": db_profile.get("equipped_pet") or "",
+            "inventory": inventory,
             "pity_4star": gacha_summary["pity_4star"],
             "pity_5star": gacha_summary["pity_5star"],
             "total_pulls": gacha_summary["total_pulls"],
             "owned_count": gacha_summary["owned_count"],
+            "catalogs": catalogs,
         })
+
+    async def api_profile_update(self, request):
+        """Cập nhật tên hiển thị tùy chỉnh và nhân vật chủ đề giao diện Web."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response({"success": False, "msg": "Vui lòng đăng nhập Discord trước!"}, status=401)
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"success": False, "msg": "Dữ liệu không hợp lệ."}, status=400)
+
+        res = await db_manager.update_web_profile(
+            session_data["user_id"],
+            custom_display_name=data.get("custom_display_name"),
+            selected_character=data.get("selected_character"),
+        )
+        return web.json_response(res)
+
+    async def api_shop_buy(self, request):
+        """Mua vật phẩm cửa hàng (theme !rank, thú cưng, buff) từ Web Dashboard."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response({"success": False, "msg": "Vui lòng đăng nhập Discord trước!"}, status=401)
+        try:
+            data = await request.json()
+            item_id = str(data.get("item_id") or "")
+        except Exception:
+            return web.json_response({"success": False, "msg": "Thiếu mã vật phẩm."}, status=400)
+
+        res = await db_manager.buy_shop_item(session_data["user_id"], item_id)
+        if res.get("success") and "item" in res:
+            item = res["item"]
+            res = {
+                "success": True,
+                "balance": res["balance"],
+                "msg": f"Đã mua {item['name']} thành công!",
+            }
+        return web.json_response(res)
+
+    async def api_shop_equip(self, request):
+        """Trang bị nền thẻ !rank hoặc thú cưng từ Web Dashboard."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response({"success": False, "msg": "Vui lòng đăng nhập Discord trước!"}, status=401)
+        try:
+            data = await request.json()
+            item_id = str(data.get("item_id") or "")
+        except Exception:
+            return web.json_response({"success": False, "msg": "Thiếu mã vật phẩm."}, status=400)
+
+        res = await db_manager.equip_item(session_data["user_id"], item_id)
+        return web.json_response(res)
 
     async def api_daily(self, request):
         """Endpoint điểm danh qua web."""
