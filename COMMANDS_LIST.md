@@ -8,7 +8,8 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 
 ## 🎵 2. Trình Phát Nhạc (Music)
 - **`!join`** (hoặc `!j`): Gọi Ayaka tham gia vào kênh thoại (Voice Channel) mà cậu đang có mặt.
-- **`!play <từ khóa/link>`** (hoặc `!p`): Tìm kiếm và phát nhạc từ YouTube / SoundCloud. (VD: `!play nhạc lofi`)
+- **`!play <từ khóa/link>`** (hoặc `!p`): Tìm kiếm và phát nhạc từ YouTube / link YouTube Music / SoundCloud. (VD: `!play nhạc lofi`)
+- **`!ytm <từ khóa/link>`** (hoặc `!ytmusic`, `!ym`): Tìm và phát bản audio chính thức trên YouTube Music (Opus Passthrough / 192 kbps).
 - **`!pause`**: Tạm dừng bài hát đang phát.
 - **`!resume`**: Tiếp tục phát nhạc sau khi tạm dừng.
 - **`!skip`** (hoặc `!s`): Bỏ qua bài hát hiện tại và chuyển sang bài tiếp theo trong hàng đợi.
@@ -17,15 +18,22 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 
 ## 🌠 3. Gacha & Minigame
 - **`!gacha [1|10]`** (hoặc `!quay`, `!roll`): Cầu nguyện nhân vật đa vũ trụ (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero).
-- **`!daily`** (hoặc `!diemdanh`): Điểm danh hằng ngày nhận điểm Hảo Cảm và 160 Nguyên Thạch.
+- **`!daily`** (hoặc `!diemdanh`): Điểm danh hằng ngày nhận điểm Hảo Cảm và 160 Nguyên Thạch (+thưởng thú cưng).
 - **`!monthly`** (hoặc `!thang`): Nhận quà ưu đãi hằng tháng (1.600 Nguyên Thạch).
+- **`!give @bạn <số_lượng>`** (hoặc `!tang`, `!chuyentien`): Tặng Nguyên Thạch cho bạn bè (tối đa **500 💎/tháng** cho mỗi người nhận khác nhau).
+- **`!wheel <cược>`** (hoặc `!vongquay`, `!spin`): Vòng quay may mắn kèm GIF động (hệ số tới x5).
+- **`!caro [@bạn] [cược]`** (hoặc `!xo`, `!tictactoe`): Chơi Cờ Caro 5×5 (thắng 4 ô liên tiếp) bằng nút bấm với bạn bè hoặc AI Ayaka.
 - **`!coinflip <cược> [sấp/ngửa]`** (hoặc `!cf`, `!tungdongxu`): Tung đồng xu cược Nguyên Thạch.
 - **`!rps <cược>`** (hoặc `!oantuti`): Chơi oẳn tù tì cược Nguyên Thạch cùng Ayaka.
 - **`!trivia`** (hoặc `!dovui`): Trả lời câu hỏi HoYoverse nhận 50 Nguyên Thạch (mọi người trong kênh đều có thể tham gia).
 
-## 🏆 4. Cấp Độ & Bảng Xếp Hạng (Rank)
-- **`!rank [@user]`** (hoặc `!level`, `!capdo`): Tra cứu thẻ cấp độ (Rank Card) và thứ hạng của cậu hoặc người khác.
-- **Tương tác**: Nhận 5 EXP mỗi phút khi nhắn tin trên server; xem Bảng Xếp Hạng đầy đủ trên Web Dashboard.
+## 🏆 4. Cấp Độ, Cửa Hàng & Bảng Xếp Hạng
+- **`!rank [@user]`** (hoặc `!level`, `!capdo`): Tra cứu thẻ cấp độ (Rank Card) kèm nền theme & thú cưng đang trang bị.
+- **`!shop`** (hoặc `!cuahang`, `!store`): Mở cửa hàng đổi nền thẻ `!rank`, thú cưng đồng hành và vật phẩm buff minigame.
+- **`!buy <mã>`** (hoặc `!mua`): Mua vật phẩm trong cửa hàng.
+- **`!bag`** (hoặc `!inventory`, `!tuido`): Xem túi đồ và các buff hiện có.
+- **`!equip <mã>`** (hoặc `!trangbi`): Trang bị nền thẻ `!rank` hoặc thú cưng (`!equip none` để cất thú cưng).
+- **Tương tác**: Nhận 5 EXP mỗi phút khi nhắn tin trên server; xem Bảng Xếp Hạng & Hồ Sơ đầy đủ trên Web Dashboard.
 - **`!reset_exp_all`** *(Quản trị viên)*: Đặt lại toàn bộ điểm EXP trên server.
 
 ## 🎮 5. Tra Cứu Game (HoyoLab)

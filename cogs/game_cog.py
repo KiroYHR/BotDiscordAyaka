@@ -1,8 +1,10 @@
+import logging
+import os
+from typing import Optional
+
 import discord
 from discord.ext import commands
 import genshin
-import os
-import logging
 
 logger = logging.getLogger("GameTracker")
 
@@ -25,15 +27,22 @@ class GameCog(commands.Cog):
             self.client = None
             logger.warning("Chưa thiết lập HOYOLAB_LTUID và HOYOLAB_LTOKEN trong .env!")
 
-    @commands.command(name="gs", aliases=["genshin"])
-    async def profile_genshin(self, ctx, uid: int = None):
-        """Tra cứu thẻ thông tin Genshin Impact bằng UID"""
+    async def _validate_lookup(self, ctx, uid: Optional[int], example: str) -> bool:
+        """Kiểm tra cấu hình HoYoLAB và UID đầu vào cho lệnh tra cứu game."""
         if not self.client:
             await ctx.reply("❌ Cậu cần thiết lập `HOYOLAB_LTUID` và `HOYOLAB_LTOKEN` trong file `.env` trước nhé!")
-            return
+            return False
         if not uid:
-            await ctx.reply("🌸 Cậu quên nhập UID rồi! Ví dụ: `!gs 808480599`")
+            await ctx.reply(f"🌸 Cậu quên nhập UID rồi! Ví dụ: `{example}`")
+            return False
+        return True
+
+    @commands.command(name="gs", aliases=["genshin"])
+    async def profile_genshin(self, ctx, uid: Optional[int] = None):
+        """Tra cứu thẻ thông tin Genshin Impact bằng UID"""
+        if not await self._validate_lookup(ctx, uid, "!gs 808480599"):
             return
+        assert self.client is not None and uid is not None
             
         async with ctx.typing():
             try:
@@ -82,14 +91,11 @@ class GameCog(commands.Cog):
                 await ctx.reply("❌ Không tìm thấy thông tin! (Hoặc tài khoản này đang ẩn lịch sử công khai trên HoyoLab)")
 
     @commands.command(name="hsr", aliases=["starrail"])
-    async def profile_hsr(self, ctx, uid: int = None):
+    async def profile_hsr(self, ctx, uid: Optional[int] = None):
         """Tra cứu thẻ thông tin Honkai: Star Rail bằng UID"""
-        if not self.client:
-            await ctx.reply("❌ Cậu cần thiết lập `HOYOLAB_LTUID` và `HOYOLAB_LTOKEN` trong file `.env` trước nhé!")
+        if not await self._validate_lookup(ctx, uid, "!hsr 800000000"):
             return
-        if not uid:
-            await ctx.reply("🌸 Cậu quên nhập UID rồi! Ví dụ: `!hsr 800000000`")
-            return
+        assert self.client is not None and uid is not None
             
         async with ctx.typing():
             try:
@@ -130,14 +136,11 @@ class GameCog(commands.Cog):
                 await ctx.reply("❌ Không tìm thấy thông tin HSR! (Hoặc tài khoản này đang ẩn lịch sử trên HoyoLab)")
 
     @commands.command(name="zzz", aliases=["zenless"])
-    async def profile_zzz(self, ctx, uid: int = None):
+    async def profile_zzz(self, ctx, uid: Optional[int] = None):
         """Tra cứu thẻ thông tin Zenless Zone Zero bằng UID"""
-        if not self.client:
-            await ctx.reply("❌ Cậu cần thiết lập `HOYOLAB_LTUID` và `HOYOLAB_LTOKEN` trong file `.env` trước nhé!")
+        if not await self._validate_lookup(ctx, uid, "!zzz 130000000"):
             return
-        if not uid:
-            await ctx.reply("🌸 Cậu quên nhập UID rồi! Ví dụ: `!zzz 130000000`")
-            return
+        assert self.client is not None and uid is not None
             
         async with ctx.typing():
             try:

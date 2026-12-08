@@ -102,8 +102,9 @@ async def ask_ayaka(channel_id: int, user_name: str, message_text: str) -> str:
     if not chat:
         return "Không thể khởi tạo phiên trò chuyện. 🌸"
     
-    # Ép thời gian thực vào câu hỏi để bot không bị ngáo ngày giờ
-    current_time = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+    # Ép thời gian thực (UTC+7 Việt Nam) vào câu hỏi
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    current_time = datetime.datetime.now(vn_tz).strftime("%d/%m/%Y %H:%M:%S")
     user_prompt = f"[Hệ thống: Thời gian thực tế hiện tại là {current_time}]\n[{user_name}]: {message_text}"
 
     def send_sync():

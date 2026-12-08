@@ -1,4 +1,3 @@
-import os
 import time
 import random
 import asyncio
@@ -11,7 +10,13 @@ from discord.ext import commands
 from PIL import Image, ImageDraw, ImageFilter
 
 from core import config
-from core.card_utils import ART_PATH, fit_text, load_font
+from core.card_utils import (
+    composite_ayaka_art,
+    draw_avatar_with_ring,
+    draw_horizontal_gradient,
+    fit_text,
+    load_font,
+)
 from data.database import db_manager
 from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_PETS
 
@@ -36,42 +41,9 @@ def render_rank_card(
     rnd = random.Random(username)
     theme = RANK_THEMES.get(theme_id or "ayaka", RANK_THEMES["ayaka"])
 
-    # 1) Nền gradient theo theme
-    grad = Image.new("RGB", (W, 1))
-    stops = theme["stops"]
-    for x in range(W):
-        t = x / (W - 1)
-        for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
-            if t0 <= t <= t1:
-                k = (t - t0) / (t1 - t0)
-                grad.putpixel(
-                    (x, 0),
-                    (
-                        int(c0[0] + (c1[0] - c0[0]) * k),
-                        int(c0[1] + (c1[1] - c0[1]) * k),
-                        int(c0[2] + (c1[2] - c0[2]) * k),
-                    ),
-                )
-                break
-    card = grad.resize((W, H)).convert("RGBA")
+    card = draw_horizontal_gradient(W, H, theme["stops"])
+    composite_ayaka_art(card, scale_factor=1.5, fade_ratio=0.6, max_alpha=220)
 
-    # 2) Ảnh Ayaka bên phải, mờ dần sang trái
-    try:
-        if os.path.exists(ART_PATH):
-            art = Image.open(ART_PATH).convert("RGBA")
-            scale = (H * 1.5) / art.height
-            art = art.resize((int(art.width * scale), int(art.height * scale)), Image.Resampling.LANCZOS)
-            art = art.crop((0, int(art.height * 0.08), art.width, int(art.height * 0.08) + H))
-            fade = Image.new("L", art.size, 0)
-            fd = ImageDraw.Draw(fade)
-            for x in range(art.width):
-                fd.line([(x, 0), (x, H)], fill=int(220 * min(1, (x / (art.width * 0.6)) ** 1.6)))
-            art.putalpha(Image.composite(art.getchannel("A"), Image.new("L", art.size, 0), fade))
-            card.alpha_composite(art, (W - art.width + 30, 0))
-    except Exception as e:
-        logger.warning(f"Lỗi load art cho rank: {e}")
-
-    # 3) Hạt tuyết / cánh hoa / ánh sao lấp lánh theo theme
     snow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     sd = ImageDraw.Draw(snow)
     pr, pg, pb = theme["particle_color"]
@@ -80,42 +52,23 @@ def render_rank_card(
         sd.ellipse((x - r, y - r, x + r, y + r), fill=(pr, pg, pb, rnd.randint(80, 190)))
     card.alpha_composite(snow.filter(ImageFilter.GaussianBlur(0.8)))
 
-    # 4) Tấm kính mờ (glass panel)
-    panel_box = (25, 25, 760, H - 25)
     panel = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     pd = ImageDraw.Draw(panel)
-    pd.rounded_rectangle(panel_box, radius=24, fill=(255, 255, 255, 24), outline=(255, 255, 255, 65), width=2)
+    pd.rounded_rectangle((25, 25, 760, H - 25), radius=24, fill=(255, 255, 255, 24), outline=(255, 255, 255, 65), width=2)
     card.alpha_composite(panel)
 
-    # 5) Avatar tròn + vòng phát sáng
     AV, cx, cy = 170, 55 + 85, H // 2 - 15
-    ring = AV + 14
-    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse((cx - ring//2 - 12, cy - ring//2 - 12, cx + ring//2 + 12, cy + ring//2 + 12), fill=theme["glow_rgba"])
-    card.alpha_composite(glow.filter(ImageFilter.GaussianBlur(16)))
-
-    ring_img = Image.new("RGBA", (ring, ring), (0, 0, 0, 0))
-    rg = Image.linear_gradient("L").rotate(45).resize((ring, ring))
-    rc1, rc2 = theme["ring_colors"]
-    ring_color = Image.composite(Image.new("RGBA", (ring, ring), rc1),
-                                 Image.new("RGBA", (ring, ring), rc2), rg)
-    ring_mask = Image.new("L", (ring, ring), 0)
-    ImageDraw.Draw(ring_mask).ellipse((0, 0, ring - 1, ring - 1), fill=255)
-    ring_img.paste(ring_color, (0, 0), ring_mask)
-    card.alpha_composite(ring_img, (cx - ring // 2, cy - ring // 2))
-
-    try:
-        avatar = Image.open(BytesIO(avatar_bytes)).convert("RGBA") if avatar_bytes else None
-    except Exception:
-        avatar = None
-    if avatar is None:
-        avatar = Image.new("RGBA", (AV, AV), (88, 101, 242, 255))
-    avatar = avatar.resize((AV * 2, AV * 2), Image.Resampling.LANCZOS)
-    m = Image.new("L", (AV * 2, AV * 2), 0)
-    ImageDraw.Draw(m).ellipse((0, 0, AV * 2 - 1, AV * 2 - 1), fill=255)
-    avatar.putalpha(m)
-    avatar = avatar.resize((AV, AV), Image.Resampling.LANCZOS)
-    card.alpha_composite(avatar, (cx - AV // 2, cy - AV // 2))
+    draw_avatar_with_ring(
+        card,
+        avatar_bytes,
+        cx=cx,
+        cy=cy,
+        size=AV,
+        ring_pad=14,
+        glow_rgba=theme["glow_rgba"],
+        ring_colors=theme["ring_colors"],
+        blur_radius=16.0,
+    )
 
     # Badge Level dưới Avatar
     lvl_badge = f"Lv. {level}"

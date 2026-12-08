@@ -7,9 +7,19 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 import pytz
 
-from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_CATALOG, SHOP_PETS, WEB_CHARACTER_THEMES
+from data.shop_items import SHOP_CATALOG, SHOP_PETS, WEB_CHARACTER_THEMES
 
 logger = logging.getLogger("AyakaDatabase")
+
+UNIFIED_MC_IDS = ("gs_aether", "gs_lumine", "hsr_caelus", "hsr_stelle")
+
+
+def normalize_character_id(char_id: str) -> str:
+    """Gộp các biến thể nguyên tố cũ của Nhà Lữ Hành / Nhà Khai Phá về ID chung."""
+    for base_id in UNIFIED_MC_IDS:
+        if char_id == base_id or char_id.startswith(f"{base_id}_"):
+            return base_id
+    return char_id
 
 class AyakaDatabase:
     def __init__(self):
@@ -454,16 +464,7 @@ class AyakaDatabase:
                 )
                 unique_ids = set()
                 for r in rows:
-                    cid = r["character_id"]
-                    if cid.startswith("gs_aether_"):
-                        cid = "gs_aether"
-                    elif cid.startswith("gs_lumine_"):
-                        cid = "gs_lumine"
-                    elif cid.startswith("hsr_caelus_"):
-                        cid = "hsr_caelus"
-                    elif cid.startswith("hsr_stelle_"):
-                        cid = "hsr_stelle"
-                    unique_ids.add(cid)
+                    unique_ids.add(normalize_character_id(r["character_id"]))
                 summary["owned_count"] = len(unique_ids)
         except Exception as e:
             logger.error(f"Lỗi get_gacha_summary: {e}")

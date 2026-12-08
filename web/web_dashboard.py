@@ -10,7 +10,7 @@ import discord
 import psutil
 
 from core import config
-from data.database import db_manager
+from data.database import db_manager, normalize_character_id
 from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_PETS, WEB_CHARACTER_THEMES
 
 logger = logging.getLogger("AyakaWeb")
@@ -511,15 +511,7 @@ class WebDashboard:
                 )
                 merged = {}
                 for r in rows:
-                    cid = r["character_id"]
-                    if cid.startswith("gs_aether_"):
-                        cid = "gs_aether"
-                    elif cid.startswith("gs_lumine_"):
-                        cid = "gs_lumine"
-                    elif cid.startswith("hsr_caelus_"):
-                        cid = "hsr_caelus"
-                    elif cid.startswith("hsr_stelle_"):
-                        cid = "hsr_stelle"
+                    cid = normalize_character_id(r["character_id"])
                     if cid in merged:
                         merged[cid]["copies"] = min(7, merged[cid]["copies"] + r["copies"])
                     else:

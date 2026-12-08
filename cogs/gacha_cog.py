@@ -1,10 +1,14 @@
 import asyncio
+import json
+import logging
+import os
+import random
+from typing import Any
+
 import discord
 from discord.ext import commands
-import json
-import random
-import os
-import logging
+
+from data.database import UNIFIED_MC_IDS
 
 logger = logging.getLogger("AyakaGacha")
 
@@ -55,12 +59,13 @@ class GachaCog(commands.Cog):
             ''', str(user_id))
 
     async def get_user_primogems(self, user_id: str) -> int:
-        if not self.db.pool: return 0
+        if not self.db.pool:
+            return 0
         async with self.db.pool.acquire() as db:
             row = await db.fetchrow("SELECT primogems FROM users WHERE user_id = $1", str(user_id))
-            return row['primogems'] if row else 0
+            return int(row['primogems'] or 0) if row else 0
 
-    async def perform_pulls(self, user_id: str, amount: int) -> dict:
+    async def perform_pulls(self, user_id: str, amount: int) -> dict[str, Any]:
         """Hàm dùng chung để thực hiện gacha cho cả Discord command và Web API."""
         if not self.db.pool:
             return {"success": False, "msg": "Cơ sở dữ liệu chưa sẵn sàng, vui lòng thử lại sau!"}
@@ -69,7 +74,7 @@ class GachaCog(commands.Cog):
         async with self._get_user_lock(user_id):
             return await self._execute_pulls(user_id, amount)
 
-    async def _execute_pulls(self, user_id: str, amount: int) -> dict:
+    async def _execute_pulls(self, user_id: str, amount: int) -> dict[str, Any]:
         cost = amount * 160
         primos = await self.get_user_primogems(user_id)
         if primos < cost:
@@ -119,7 +124,7 @@ class GachaCog(commands.Cog):
                     char_id = char['id']
                     game = char['game']
 
-                    if char_id in ('gs_aether', 'gs_lumine', 'hsr_caelus', 'hsr_stelle'):
+                    if char_id in UNIFIED_MC_IDS:
                         inv_row = await db.fetchrow(
                             "SELECT COALESCE(SUM(copies), 0) AS copies FROM gacha_inventory WHERE user_id=$1 AND (character_id=$2 OR character_id LIKE $3)",
                             user_id, char_id, f"{char_id}_%"
@@ -190,7 +195,7 @@ class GachaCog(commands.Cog):
 
             await db.execute('UPDATE users SET primogems = primogems - $1 WHERE user_id = $2', net_cost, user_id)
             user_row = await db.fetchrow("SELECT primogems FROM users WHERE user_id = $1", user_id)
-            remaining_primos = user_row['primogems'] if user_row else 0
+            remaining_primos = int(user_row['primogems'] or 0) if user_row else 0
 
         return {
             "success": True,

@@ -1,6 +1,6 @@
 """Danh mục dùng chung cho Cửa hàng, Theme thẻ !rank, Thú cưng, Buff và Theme Web."""
 
-from typing import NotRequired, TypedDict, cast
+from typing import NotRequired, TypedDict
 
 
 RGBColor = tuple[int, int, int]
@@ -330,5 +330,3 @@ WEB_CHARACTER_THEMES: dict[str, WebCharacterTheme] = {
         "bg_light": "#E9F2FD",
     },
 }
-
-_ = cast(dict[str, ShopCatalogItem], SHOP_CATALOG)

@@ -5,6 +5,7 @@ import platform
 import datetime
 import logging
 import asyncio
+from typing import Any, Optional
 import aiohttp
 from core import config
 from data.database import db_manager
@@ -108,7 +109,7 @@ class SysCog(commands.Cog):
                 except Exception:
                     pass
 
-    async def _get_json(self, session: aiohttp.ClientSession, url: str, params: dict = None, retries: int = 2):
+    async def _get_json(self, session: aiohttp.ClientSession, url: str, params: Optional[dict[str, Any]] = None, retries: int = 2):
         """GET JSON có timeout + thử lại, trả về None nếu thất bại."""
         for attempt in range(retries):
             try:
@@ -121,7 +122,7 @@ class SysCog(commands.Cog):
             await asyncio.sleep(1)
         return None
 
-    async def fetch_weather(self, location: str, lat: float = None, lon: float = None) -> str:
+    async def fetch_weather(self, location: str, lat: Optional[float] = None, lon: Optional[float] = None) -> str:
         """Lấy thời tiết hiện tại. Ưu tiên OpenWeatherMap, dự phòng Open-Meteo (không cần key). Trả "" nếu thất bại."""
         if not location and (lat is None or lon is None):
             return ""

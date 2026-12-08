@@ -18,6 +18,15 @@ class RAGCog(commands.Cog):
             logger.error(f"Lỗi khởi tạo Gemini Client trong RAGCog: {e}")
             self.client = None
 
+    @staticmethod
+    def _format_ai_error(error: Exception, fallback_prefix: str) -> str:
+        error_msg = str(error)
+        if "503" in error_msg and "UNAVAILABLE" in error_msg:
+            return "❌ Băng thông kết nối tới máy chủ Google hiện đang quá tải (Lỗi 503). Cậu đợi một chút rồi thử lại nhé! 🌸"
+        if len(error_msg) > 1000:
+            error_msg = error_msg[:1000] + "... (Lỗi quá dài)"
+        return f"{fallback_prefix}: {error_msg}"
+
     async def download_file(self, message_id: int, attachment: discord.Attachment) -> str:
         """Tải file đính kèm xuống local tạm thời với tên duy nhất."""
         os.makedirs("temp_docs", exist_ok=True)
@@ -65,27 +74,25 @@ class RAGCog(commands.Cog):
             loop = asyncio.get_running_loop()
             
             def process_document():
-                # 1. Upload file to Gemini
                 uploaded_file = self.client.files.upload(file=local_path)
-                
-                # 2. Tạo config (bắt buộc trả lời chuyên nghiệp, chuẩn xác)
-                sys_prompt = "Bạn là Kamisato Ayaka. Nhiệm vụ của bạn là đọc kỹ tài liệu người dùng cung cấp và trả lời câu hỏi một cách chuẩn xác, chuyên nghiệp. Không bịa đặt thông tin ngoài tài liệu."
-                config_options = types.GenerateContentConfig(
-                    system_instruction=sys_prompt,
-                    temperature=0.2, # Độ sáng tạo thấp để bám sát tài liệu
-                )
-                
-                # 3. Phân tích tài liệu
-                response = self.client.models.generate_content(
-                    model=config.GEMINI_MODEL_NAME,
-                    contents=[uploaded_file, question],
-                    config=config_options
-                )
-                
-                # 4. Xóa file trên Cloud để bảo mật
-                self.client.files.delete(name=uploaded_file.name)
-                
-                return response.text
+                try:
+                    sys_prompt = "Bạn là Kamisato Ayaka. Nhiệm vụ của bạn là đọc kỹ tài liệu người dùng cung cấp và trả lời câu hỏi một cách chuẩn xác, chuyên nghiệp. Không bịa đặt thông tin ngoài tài liệu."
+                    config_options = types.GenerateContentConfig(
+                        system_instruction=sys_prompt,
+                        temperature=0.2,
+                    )
+                    response = self.client.models.generate_content(
+                        model=config.GEMINI_MODEL_NAME,
+                        contents=[uploaded_file, question],
+                        config=config_options
+                    )
+                    return (response.text or "").strip() or "Tớ đã đọc xong tài liệu nhưng không nhận được nội dung phản hồi."
+                finally:
+                    if uploaded_file.name:
+                        try:
+                            self.client.files.delete(name=uploaded_file.name)
+                        except Exception:
+                            pass
                 
             # Chạy trong Thread để tránh block bot
             answer = await loop.run_in_executor(None, process_document)
@@ -98,13 +105,7 @@ class RAGCog(commands.Cog):
             
         except Exception as e:
             logger.error(f"Lỗi RAG askpdf: {e}", exc_info=True)
-            error_msg = str(e)
-            if "503" in error_msg and "UNAVAILABLE" in error_msg:
-                await msg.edit(content="❌ Băng thông kết nối tới máy chủ Google hiện đang quá tải (Lỗi 503). Cậu đợi một chút rồi thử lại nhé! 🌸")
-            else:
-                if len(error_msg) > 1000:
-                    error_msg = error_msg[:1000] + "... (Lỗi quá dài)"
-                await msg.edit(content=f"❌ Rất tiếc, tớ không thể đọc được tài liệu này. Chi tiết lỗi: {error_msg}")
+            await msg.edit(content=self._format_ai_error(e, "❌ Rất tiếc, tớ không thể đọc được tài liệu này. Chi tiết lỗi"))
         finally:
             if local_path and os.path.exists(local_path):
                 try:
@@ -162,7 +163,7 @@ class RAGCog(commands.Cog):
                     contents=prompt,
                     config=config_options
                 )
-                return response.text
+                return (response.text or "").strip() or "Chưa thể tổng hợp nội dung bản tin lúc này."
                 
             answer = await loop.run_in_executor(None, process_summary)
             
@@ -173,13 +174,7 @@ class RAGCog(commands.Cog):
             
         except Exception as e:
             logger.error(f"Lỗi RAG summary: {e}", exc_info=True)
-            error_msg = str(e)
-            if "503" in error_msg and "UNAVAILABLE" in error_msg:
-                await msg.edit(content="❌ Băng thông kết nối tới máy chủ Google hiện đang quá tải (Lỗi 503). Cậu đợi một chút rồi thử lại nhé! 🌸")
-            else:
-                if len(error_msg) > 1000:
-                    error_msg = error_msg[:1000] + "... (Lỗi quá dài)"
-                await msg.edit(content=f"❌ Tớ gặp lỗi khi cố tóm tắt tin nhắn rồi: {error_msg}")
+            await msg.edit(content=self._format_ai_error(e, "❌ Tớ gặp lỗi khi cố tóm tắt tin nhắn rồi"))
 
 async def setup(bot):
     await bot.add_cog(RAGCog(bot))

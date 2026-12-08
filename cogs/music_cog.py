@@ -8,6 +8,7 @@ import shutil
 import sys
 import time
 import urllib.parse
+from typing import Any, Optional
 
 import aiohttp
 import discord
@@ -407,7 +408,7 @@ class MusicCog(commands.Cog):
         requester: str,
         fallback_tried: bool = False,
         is_ytmusic: bool = False,
-        ytm_meta: dict = None,
+        ytm_meta: Optional[dict[str, Any]] = None,
     ) -> dict:
         if not data:
             raise ValueError("Không nhận được dữ liệu từ nguồn nhạc.")
@@ -862,7 +863,7 @@ class MusicCog(commands.Cog):
             logger.error(f"Lỗi kết nối kênh thoại: {e}", exc_info=True)
             await ctx.reply(f"❌ Không thể tham gia kênh thoại lúc này: `{str(e)[:120]}`")
 
-    async def _handle_play_command(self, ctx, search: str = None, prefer_ytmusic: bool = False):
+    async def _handle_play_command(self, ctx, search: Optional[str] = None, prefer_ytmusic: bool = False):
         if not ctx.guild:
             await ctx.reply("Tớ chỉ có thể phát nhạc ở trong Máy Chủ (Server) thôi. 🌸")
             return
@@ -915,11 +916,11 @@ class MusicCog(commands.Cog):
             await status_msg.edit(content=f"Tớ xin lỗi... Không tìm hoặc phát được bài này: `{str(e)[:100]}` ❄️")
 
     @commands.command(name="play", aliases=["p"])
-    async def play(self, ctx, *, search: str = None):
+    async def play(self, ctx, *, search: Optional[str] = None):
         await self._handle_play_command(ctx, search, prefer_ytmusic=False)
 
     @commands.command(name="ytm", aliases=["ytmusic", "ym"])
-    async def ytm(self, ctx, *, search: str = None):
+    async def ytm(self, ctx, *, search: Optional[str] = None):
         await self._handle_play_command(ctx, search, prefer_ytmusic=True)
 
     @commands.command(name="pause")
