@@ -107,7 +107,25 @@ class AyakaDatabase:
                     CREATE TABLE IF NOT EXISTS guild_config (
                         guild_id TEXT PRIMARY KEY,
                         prefix TEXT DEFAULT '!',
-                        ai_channel_id TEXT
+                        ai_channel_id TEXT,
+                        temp_voice_hub_id TEXT DEFAULT ''
+                    )
+                ''')
+                try:
+                    await db.execute("ALTER TABLE guild_config ADD COLUMN IF NOT EXISTS temp_voice_hub_id TEXT DEFAULT ''")
+                except Exception as e:
+                    logger.warning(f"Lỗi Alter Table guild_config: {e}")
+
+                # Bảng Nhắc Hẹn Cá Nhân (!remind)
+                await db.execute('''
+                    CREATE TABLE IF NOT EXISTS reminders (
+                        id SERIAL PRIMARY KEY,
+                        user_id TEXT NOT NULL,
+                        guild_id TEXT,
+                        channel_id TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        remind_at REAL NOT NULL,
+                        created_at REAL NOT NULL
                     )
                 ''')
                 
@@ -159,6 +177,7 @@ class AyakaDatabase:
                     "scheduled_tasks",
                     "user_inventory",
                     "give_transfers",
+                    "reminders",
                 ):
                     try:
                         await db.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
@@ -168,35 +187,136 @@ class AyakaDatabase:
         except Exception as e:
             logger.error(f"Lỗi khởi tạo Database PostgreSQL: {e}")
 
-    # --- Các hàm cho Chat History (AI Brain) ---
-    async def save_chat_history(self, channel_id: str, history_list: list):
-        """Lưu trữ lịch sử chat của một kênh vào DB (JSON)."""
-        if not self.pool: return
-        history_json = json.dumps(history_list, ensure_ascii=False)
-        async with self.pool.acquire() as db:
-            await db.execute('''
-                INSERT INTO chat_history (channel_id, history_json)
-                VALUES ($1, $2)
-                ON CONFLICT(channel_id) DO UPDATE SET history_json=EXCLUDED.history_json
-            ''', str(channel_id), history_json)
+    # --- Các hàm Nhắc Hẹn (!remind) & Temp Voice Hub (!tempvoice) ---
+    async def add_reminder(
+        self,
+        user_id: str,
+        guild_id: Optional[str],
+        channel_id: str,
+        message: str,
+        remind_at: float,
+    ) -> Optional[int]:
+        """Tạo lời nhắc cá nhân mới trong PostgreSQL."""
+        if not self.pool:
+            return None
+        now_ts = datetime.now(pytz.timezone("Asia/Ho_Chi_Minh")).timestamp()
+        try:
+            async with self.pool.acquire() as db:
+                rem_id = await db.fetchval(
+                    '''
+                    INSERT INTO reminders (user_id, guild_id, channel_id, message, remind_at, created_at)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    RETURNING id
+                    ''',
+                    str(user_id),
+                    str(guild_id) if guild_id else "",
+                    str(channel_id),
+                    message,
+                    float(remind_at),
+                    float(now_ts),
+                )
+                return int(rem_id) if rem_id is not None else None
+        except Exception as e:
+            logger.error(f"Lỗi add_reminder: {e}")
+            return None
 
-    async def get_chat_history(self, channel_id: str) -> list:
-        """Lấy lịch sử chat của kênh từ DB."""
-        if not self.pool: return []
-        async with self.pool.acquire() as db:
-            row = await db.fetchrow('SELECT history_json FROM chat_history WHERE channel_id = $1', str(channel_id))
-            if row:
-                try:
-                    return json.loads(row['history_json'])
-                except Exception:
-                    return []
+    async def get_due_reminders(self, now_ts: float) -> list[dict[str, Any]]:
+        """Lấy danh sách các lời nhắc đã tới hạn."""
+        if not self.pool:
+            return []
+        try:
+            async with self.pool.acquire() as db:
+                rows = await db.fetch(
+                    'SELECT id, user_id, guild_id, channel_id, message, remind_at, created_at FROM reminders WHERE remind_at <= $1 ORDER BY remind_at ASC',
+                    float(now_ts),
+                )
+                return [dict(r) for r in rows]
+        except Exception as e:
+            logger.error(f"Lỗi get_due_reminders: {e}")
             return []
 
-    async def clear_chat_history(self, channel_id: str):
-        """Xóa trí nhớ của bot trong kênh."""
-        if not self.pool: return
-        async with self.pool.acquire() as db:
-            await db.execute('DELETE FROM chat_history WHERE channel_id = $1', str(channel_id))
+    async def get_user_reminders(self, user_id: str) -> list[dict[str, Any]]:
+        """Lấy các lời nhắc chưa kích hoạt của một người dùng."""
+        if not self.pool:
+            return []
+        try:
+            async with self.pool.acquire() as db:
+                rows = await db.fetch(
+                    'SELECT id, user_id, guild_id, channel_id, message, remind_at, created_at FROM reminders WHERE user_id = $1 ORDER BY remind_at ASC',
+                    str(user_id),
+                )
+                return [dict(r) for r in rows]
+        except Exception as e:
+            logger.error(f"Lỗi get_user_reminders: {e}")
+            return []
+
+    async def delete_reminder(self, reminder_id: int, user_id: Optional[str] = None) -> bool:
+        """Xóa lời nhắc theo ID (nếu truyền user_id thì kiểm tra đúng chủ sở hữu)."""
+        if not self.pool:
+            return False
+        try:
+            async with self.pool.acquire() as db:
+                if user_id is not None:
+                    res = await db.execute(
+                        'DELETE FROM reminders WHERE id = $1 AND user_id = $2',
+                        int(reminder_id),
+                        str(user_id),
+                    )
+                else:
+                    res = await db.execute('DELETE FROM reminders WHERE id = $1', int(reminder_id))
+                return res != "DELETE 0"
+        except Exception as e:
+            logger.error(f"Lỗi delete_reminder: {e}")
+            return False
+
+    async def set_temp_voice_hub(self, guild_id: str, channel_id: str) -> bool:
+        """Lưu ID kênh Voice Hub tự tạo phòng cho máy chủ."""
+        if not self.pool:
+            return False
+        try:
+            async with self.pool.acquire() as db:
+                await db.execute(
+                    '''
+                    INSERT INTO guild_config (guild_id, temp_voice_hub_id)
+                    VALUES ($1, $2)
+                    ON CONFLICT (guild_id) DO UPDATE SET temp_voice_hub_id = EXCLUDED.temp_voice_hub_id
+                    ''',
+                    str(guild_id),
+                    str(channel_id),
+                )
+            return True
+        except Exception as e:
+            logger.error(f"Lỗi set_temp_voice_hub: {e}")
+            return False
+
+    async def get_temp_voice_hub(self, guild_id: str) -> str:
+        """Lấy ID kênh Voice Hub hiện tại của máy chủ."""
+        if not self.pool:
+            return ""
+        try:
+            async with self.pool.acquire() as db:
+                val = await db.fetchval(
+                    'SELECT temp_voice_hub_id FROM guild_config WHERE guild_id = $1',
+                    str(guild_id),
+                )
+                return str(val or "")
+        except Exception as e:
+            logger.error(f"Lỗi get_temp_voice_hub: {e}")
+            return ""
+
+    async def get_all_temp_voice_hubs(self) -> dict[str, str]:
+        """Nạp toàn bộ danh sách Voice Hub đã cấu hình để lắng nghe sự kiện voice."""
+        if not self.pool:
+            return {}
+        try:
+            async with self.pool.acquire() as db:
+                rows = await db.fetch(
+                    "SELECT guild_id, temp_voice_hub_id FROM guild_config WHERE temp_voice_hub_id IS NOT NULL AND temp_voice_hub_id <> ''"
+                )
+                return {str(r["guild_id"]): str(r["temp_voice_hub_id"]) for r in rows}
+        except Exception as e:
+            logger.error(f"Lỗi get_all_temp_voice_hubs: {e}")
+            return {}
 
     # --- Các hàm cho Hệ thống Level (EXP) ---
     async def add_exp(self, user_id: str, amount: int) -> dict:

@@ -29,10 +29,12 @@ function formatUptime(seconds) {
 
 // --- Danh mục Sổ Tay Lệnh ---
 const COMMANDS_CATALOG = [
-    { cmd: '@Kamisato Ayaka <nội dung>', aliases: 'Reply / DM', cat: 'ai', catLabel: 'AI Chat', desc: 'Trò chuyện tự nhiên với Kamisato Ayaka có lưu trí nhớ hội thoại theo kênh.' },
-    { cmd: '!reset', aliases: '!clear', cat: 'ai', catLabel: 'AI Chat', desc: 'Xóa lịch sử trò chuyện AI của kênh hiện tại để bắt đầu chủ đề mới.' },
-    { cmd: '!askpdf [câu hỏi]', aliases: '!doc, !hoitailieu', cat: 'ai', catLabel: 'AI Chat', desc: 'Đọc và phân tích tài liệu đính kèm (PDF, TXT, DOCX, CSV...).' },
-    { cmd: '!summary [số tin]', aliases: '!tomtat, !hongbien', cat: 'ai', catLabel: 'AI Chat', desc: 'Tóm tắt 5–200 tin nhắn gần nhất trong kênh thành bản tin vui nhộn.' },
+    { cmd: '!poll <câu hỏi> | A | B', aliases: '!binhchon, !vote', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tạo bảng bình chọn tương tác bằng nút bấm (tối đa 5 lựa chọn).' },
+    { cmd: '!remind <tg> <nội dung>', aliases: '!nhac, !hengio', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Đặt nhắc hẹn cá nhân bền vững qua DB (vd: !remind 30m Ăn cơm).' },
+    { cmd: '!reminders / !delremind <id>', aliases: '!dsnhac, !xoanhac', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Xem danh sách hoặc hủy lời nhắc cá nhân đang chờ.' },
+    { cmd: '!tempvoice [setup|off|status]', aliases: '!voicehub, !kenhthoai', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Quản lý kênh Hub tự động mở phòng thoại riêng khi bấm vào.' },
+    { cmd: '!vname / !vlimit / !vlock', aliases: '!vunlock, Phòng thoại', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Chủ phòng thoại tạm tự đổi tên, giới hạn người hoặc khóa/mở phòng.' },
+    { cmd: '@Kamisato Ayaka <từ khóa>', aliases: 'Reply / DM', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Trợ lý tra nhanh lệnh theo từ khóa (nhạc, gacha, shop, game, nhắc hẹn...).' },
 
     { cmd: '!join', aliases: '!j', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Mời Ayaka tham gia kênh thoại bạn đang đứng.' },
     { cmd: '!play <tên bài/link>', aliases: '!p', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tìm kiếm và phát nhạc từ YouTube / link YouTube Music / SoundCloud kèm bảng điều khiển.' },
@@ -61,6 +63,8 @@ const COMMANDS_CATALOG = [
     { cmd: '!gs <UID>', aliases: '!genshin', cat: 'hoyolab', catLabel: 'HoyoLab', desc: 'Tra cứu hồ sơ người chơi Genshin Impact từ HoYoLAB.' },
     { cmd: '!hsr <UID>', aliases: '!starrail', cat: 'hoyolab', catLabel: 'HoyoLab', desc: 'Tra cứu vé thông hành Honkai: Star Rail từ HoYoLAB.' },
     { cmd: '!zzz <UID>', aliases: '!zenless', cat: 'hoyolab', catLabel: 'HoyoLab', desc: 'Tra cứu hồ sơ Proxy Zenless Zone Zero từ HoYoLAB.' },
+    { cmd: '!giftcode [gs|hsr|zzz]', aliases: '!code, !redeem', cat: 'hoyolab', catLabel: 'HoyoLab', desc: 'Xem danh sách Giftcode HoYoverse còn hạn kèm link đổi nhanh.' },
+    { cmd: '!hoyoreset', aliases: '!resetgame, !lichgame', cat: 'hoyolab', catLabel: 'HoyoLab', desc: 'Đồng hồ đếm ngược Reset Ngày / Tuần / Tháng server Asia (03:00 UTC+7).' },
 
     { cmd: '!filter <blur|contour|emboss|bw>', aliases: '!boloc', cat: 'system', catLabel: 'Tiện Ích', desc: 'Áp dụng bộ lọc hình ảnh cho ảnh đính kèm hoặc ảnh được reply.' },
     { cmd: '!ping', aliases: 'Độ trễ', cat: 'system', catLabel: 'Tiện Ích', desc: 'Kiểm tra độ trễ kết nối hiện tại của bot.' },

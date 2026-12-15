@@ -322,7 +322,7 @@ class WebDashboard:
             "latency": latency,
             "guilds": guild_count,
             "users": user_count,
-            "model_name": config.GEMINI_MODEL_NAME,
+            "model_name": "Dịch Vụ Server ⚡ (No-AI)",
             "db_connected": bool(db_manager.pool),
             "cogs_count": len(getattr(self.bot, "cogs", {})),
             "uptime_seconds": max(0, int(time.time() - self.started_at)),

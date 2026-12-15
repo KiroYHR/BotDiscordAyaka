@@ -1,3 +1,7 @@
+> **🚀 Giai Đoạn 13 (Hoàn Thành): Chuyển Sang Bot Dịch Vụ Server (100% Không Dùng Gemini API)**
+> - [x] **Gỡ bỏ hoàn toàn Gemini AI (`google-genai`, `ai_brain.py`, `prompts.py`, `rag_cog.py`):** Loại bỏ tình trạng Timeout/503/quota, thay bằng bộ hướng dẫn từ khóa siêu tốc khi tag `@Kamisato Ayaka` và báo thức thời tiết trực tiếp.
+> - [x] **Bộ Tiện Ích Server không cần Role (`server_cog.py`):** `!poll` (bình chọn nút bấm), `!remind`/`!reminders`/`!delremind` (nhắc hẹn bền vững DB), `!tempvoice` + `!vname`/`!vlimit`/`!vlock`/`!vunlock` (phòng thoại tạm tự động), `!giftcode [gs|hsr|zzz]` & `!hoyoreset` (code & lịch reset HoYoverse).
+
 # 🛣️ Lộ Trình Phát Triển (Roadmap) - Giai Đoạn 12 (**ĐÃ HOÀN THÀNH 100%**)
 
 > **Tổng kết hoàn thành Giai đoạn 12:**

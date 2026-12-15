@@ -1,6 +1,6 @@
 # 🌸 Báo Cáo Tổng Kết Dự Án: Kamisato Ayaka Bot
 
-Đây là tài liệu tóm tắt chi tiết toàn bộ các tính năng và hệ thống mà chúng ta đã dày công xây dựng từ những viên gạch đầu tiên cho đến nay (Hoàn tất Giai đoạn 12).
+Đây là tài liệu tóm tắt chi tiết toàn bộ các tính năng và hệ thống mà chúng ta đã dày công xây dựng từ những viên gạch đầu tiên cho đến nay (Hoàn tất Giai đoạn 13).
 
 ---
 
@@ -182,14 +182,28 @@
 
 ---
 
+## ⚡ Giai Đoạn 13: Gỡ Bỏ Gemini AI & Nâng Cấp Bot Dịch Vụ Server (Hoàn Thành)
+*Chuyển trọng tâm từ AI chat tổng quát sang dịch vụ vận hành Server ổn định 100%, phản hồi tức thì, không phụ thuộc API AI hay hệ thống Role.*
+
+- **Gỡ Hoàn Toàn Gemini API (`google-genai`)**:
+  - Loại bỏ `ai_brain.py`, `prompts.py`, `rag_cog.py` và `GEMINI_API_KEY` khỏi cấu hình khởi động (`core/config.py`, `requirements.txt`), tiết kiệm RAM trên Render và triệt tiêu lỗi Timeout/503/hết quota.
+  - Thay `@Kamisato Ayaka` bằng **Trợ Lý Hướng Dẫn Từ Khoá (`build_concierge_embed`)** phản hồi ngay lập tức kèm nút mở Web Dashboard; báo thức 06:00 & lịch trình Web xuất trực tiếp Embed kèm thời tiết thực.
+- **Bộ Tiện Ích Server Tự Động (`cogs/server_cog.py`)**:
+  - **Bình chọn tương tác (`!poll`)**: Tạo bình chọn tới 5 lựa chọn với nút bấm và thanh phần trăm thời gian thực.
+  - **Nhắc hẹn cá nhân (`!remind`, `!reminders`, `!delremind`)**: Lưu bền vững trong bảng `reminders` (PostgreSQL + RLS), chạy vòng lặp kiểm tra mỗi 15 giây và ping đúng giờ.
+  - **Phòng thoại tự động (`!tempvoice setup`, `!vname`, `!vlimit`, `!vlock`, `!vunlock`)**: Tự tạo phòng riêng khi thành viên vào kênh Hub, trao quyền cho chủ phòng và tự xoá khi phòng trống — hoàn toàn không cần chia Role.
+  - **Tiện ích HoYoverse (`!giftcode [gs|hsr|zzz]`, `!hoyoreset`)**: Lấy Giftcode đang hoạt động kèm link đổi chính thức và đồng hồ đếm ngược Reset Ngày / Tuần / Tháng (Asia 03:00 UTC+7).
+
+---
+
 ## 📁 Kiến Trúc Thư Mục Hiện Tại
 
 - `main.py`: Điểm khởi chạy Bot Discord.
-- `core/`: `bot.py` (khởi tạo Discord Bot & Cogs), `config.py` (cấu hình env), `ai_brain.py` (Gemini AI + trí nhớ DB + giờ UTC+7), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
-- `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức, thời tiết, `!help`, `!sysinfo`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `rag_cog.py` (`!askpdf`, `!summary`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
-- `data/`: `database.py` (Supabase PostgreSQL pool + RLS + transactions), `shop_items.py` (danh mục theme/pet/buff/web themes), `characters.json` (275 nhân vật HoYoverse), `prompts.py` (nhân cách Kamisato Ayaka).
+- `core/`: `bot.py` (khởi tạo Bot, Cogs & concierge từ khoá), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
+- `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức thời tiết, `!help`, `!sysinfo`), `server_cog.py` (`!poll`, `!remind`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
+- `data/`: `database.py` (Supabase PostgreSQL pool + RLS + transactions + reminders), `shop_items.py` (danh mục theme/pet/buff/web themes), `characters.json` (275 nhân vật HoYoverse).
 - `web/`: `web_dashboard.py` (aiohttp API & OAuth2) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`, `game.js`).
 
 ---
 
-> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **12 Giai đoạn** thành một hệ sinh thái AI + Âm nhạc Hi-Fi + HoYoverse Gacha + Kinh tế & Minigame + Web Dashboard tuỳ biến chạy 24/7 trên Render và PostgreSQL Supabase! Cậu hoàn toàn có thể tự hào về sản phẩm hoàn chỉnh này! 🌸❄️
+> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **13 Giai đoạn** thành một hệ thống **Dịch Vụ Server + Âm nhạc Hi-Fi + HoYoverse Gacha/Giftcode/Reset + Kinh tế & Minigame + Web Dashboard** chạy 24/7 trên Render và PostgreSQL Supabase, không còn phụ thuộc vào bất kỳ API AI trả phí hay giới hạn quota nào! 🌸❄️

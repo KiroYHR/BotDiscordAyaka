@@ -189,8 +189,8 @@
                                     <input type="text" id="weather-input" placeholder="Vd: Hanoi,VN">
                                 </div>
                                 <div class="form-group">
-                                    <label for="prompt-input">Chỉ Đạo Nhắc Nhở (Prompt AI):</label>
-                                    <textarea id="prompt-input" rows="3" placeholder="Vd: Viết lời chúc buổi sáng thật dễ thương..."></textarea>
+                                    <label for="prompt-input">Nội Dung Nhắc Nhở:</label>
+                                    <textarea id="prompt-input" rows="3" placeholder="Vd: Chúc buổi sáng các Nhà Lữ Hành thật nhiều năng lượng! 🌸"></textarea>
                                 </div>
                                 <button id="btn-save-schedule" class="btn-primary" onclick="saveSchedule()">Lưu Lịch Trình</button>
                             </div>
@@ -325,7 +325,7 @@
                 <div class="commands-toolbar glass">
                     <div class="filter-buttons" id="commands-category-filters">
                         <button class="filter-btn active" data-cat="all" onclick="setCommandCategory('all')">Tất cả</button>
-                        <button class="filter-btn" data-cat="ai" onclick="setCommandCategory('ai')">🗣️ AI Chat</button>
+                        <button class="filter-btn" data-cat="server" onclick="setCommandCategory('server')">🛠️ Dịch Vụ Server</button>
                         <button class="filter-btn" data-cat="music" onclick="setCommandCategory('music')">🎵 Âm Nhạc</button>
                         <button class="filter-btn" data-cat="gacha" onclick="setCommandCategory('gacha')">🌠 Gacha &amp; Quà</button>
                         <button class="filter-btn" data-cat="minigame" onclick="setCommandCategory('minigame')">🎲 Minigame</button>
@@ -420,7 +420,7 @@
                                 <strong id="bot-name">Đang tải...</strong>
                             </div>
                             <div class="sys-row">
-                                <span>Mô Hình AI:</span>
+                                <span>Chế Độ Vận Hành:</span>
                                 <strong id="sys-model">Đang tải...</strong>
                             </div>
                             <div class="sys-row">
@@ -477,6 +477,6 @@
     <!-- Thư viện Mini-Game & Gacha -->
     <script src="game.js?v=4"></script>
     <script src="gacha.js?v=4"></script>
-    <script src="app.js?v=13"></script>
+    <script src="app.js?v=14"></script>
 </body>
 </html>

@@ -2,9 +2,13 @@
 
 Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hiện đang hỗ trợ, được phân loại theo từng tính năng cụ thể. Cậu nhớ sử dụng dấu chấm than `!` ở trước mỗi lệnh nhé.
 
-## 🗣️ 1. Giao Tiếp & Trò Chuyện (AI Chat)
-- **Tag tên bot (`@Kamisato Ayaka <nội dung>`)**, **Reply** tin nhắn của Ayaka, hoặc **nhắn tin riêng (DM)**: Trò chuyện tự do với Ayaka kèm trí nhớ theo từng kênh.
-- **`!reset`** (hoặc `!clear`): Xóa trí nhớ AI ở cuộc trò chuyện hiện tại để bắt đầu chủ đề mới.
+## 🛠️ 1. Dịch Vụ Server & Hướng Dẫn Nhanh
+- **`!poll <câu hỏi> | <lựa chọn 1> | <lựa chọn 2> [| ... tối đa 5]`** (hoặc `!binhchon`, `!vote`): Tạo bình chọn tương tác bằng nút bấm (nếu chỉ nhập câu hỏi sẽ mặc định Đồng ý / Không đồng ý).
+- **`!remind <thời_gian> <nội_dung>`** (hoặc `!nhac`, `!hengio`): Đặt nhắc hẹn cá nhân bền vững (hỗ trợ `s`, `m`/`p`, `h`/`g`, `d`).
+- **`!reminders`** (hoặc `!dsnhac`) & **`!delremind <id>`** (hoặc `!xoanhac`): Xem danh sách hoặc hủy nhắc hẹn cá nhân.
+- **`!tempvoice [setup|off|status]`** (hoặc `!voicehub`): Quản lý kênh Hub tự tạo phòng thoại riêng (tự xóa khi trống).
+- **`!vname <tên>`**, **`!vlimit <số>`**, **`!vlock`**, **`!vunlock`**: Chủ phòng thoại tạm tự đổi tên, giới hạn người hoặc khóa/mở phòng.
+- **Tag `@Kamisato Ayaka <từ khóa>`** / DM: Mở hướng dẫn nhanh đúng chủ đề mà không cần dùng API AI bên ngoài.
 
 ## 🎵 2. Trình Phát Nhạc (Music)
 - **`!join`** (hoặc `!j`): Gọi Ayaka tham gia vào kênh thoại (Voice Channel) mà cậu đang có mặt.
@@ -35,21 +39,19 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!equip <mã>`** (hoặc `!trangbi`): Trang bị nền thẻ `!rank` hoặc thú cưng (`!equip none` để cất thú cưng).
 - **Tương tác**: Nhận 5 EXP mỗi phút khi nhắn tin trên server; xem Bảng Xếp Hạng & Hồ Sơ đầy đủ trên Web Dashboard.
 
-## 🎮 5. Tra Cứu Game (HoyoLab)
+## 🎮 5. Tiện Ích HoYoverse & Xử Lý Ảnh
 - **`!gs <UID>`** (hoặc `!genshin`): Tra cứu thông tin người chơi Genshin Impact. (VD: `!gs 808480599`)
 - **`!hsr <UID>`** (hoặc `!starrail`): Tra cứu vé thông hành Honkai: Star Rail.
 - **`!zzz <UID>`** (hoặc `!zenless`): Tra cứu hồ sơ Zenless Zone Zero.
-
-## 📚 6. AI Đọc Tài Liệu & Xử Lý Ảnh
-- **`!askpdf [câu hỏi]`** (hoặc `!doc`, `!hoitailieu`): Đọc và phân tích tài liệu đính kèm (PDF, TXT, DOCX, CSV...).
-- **`!summary [số tin]`** (hoặc `!tomtat`, `!hongbien`): Tóm tắt 5–200 tin nhắn gần nhất trong kênh (mặc định 50).
+- **`!giftcode [gs|hsr|zzz]`** (hoặc `!code`, `!redeem`): Xem Giftcode còn hạn kèm link đổi nhanh.
+- **`!hoyoreset`** (hoặc `!resetgame`, `!lichgame`): Đồng hồ đếm ngược Reset Ngày / Tuần / Tháng (server Asia).
 - **`!filter <blur|contour|emboss|bw>`** (hoặc `!boloc`): Áp dụng bộ lọc cho ảnh đính kèm.
 
-## ⚙️ 7. Hệ Thống & Chào Mừng
+## ⚙️ 6. Hệ Thống & Chào Mừng
 - **`!ping`**: Kiểm tra độ trễ kết nối của Ayaka.
 - **`!sysinfo`** (hoặc `!hardware`, `!status`): Kiểm tra trạng thái phần cứng của máy chủ (CPU, RAM, ổ cứng).
 - **`!help`** (hoặc `!trogiup`, `!h`): Hiển thị menu hướng dẫn tương tác.
 - **`!testwelcome`** *(Chỉ chủ bot)*: Xem trước thiệp chào mừng thành viên mới tại kênh hiện tại.
 
 ---
-*Lưu ý: Để sử dụng lệnh nhạc, cậu cần tham gia một kênh thoại trước. Với lệnh `!filter` và `!askpdf`, hãy đính kèm hoặc Reply tin nhắn có file/ảnh tương ứng.*
+*Lưu ý: Để sử dụng lệnh nhạc, cậu cần tham gia một kênh thoại trước. Với lệnh `!filter`, hãy đính kèm hoặc Reply tin nhắn có ảnh tương ứng.*

@@ -68,44 +68,31 @@ class SysCog(commands.Cog):
             logger.error(f"Lỗi trong vòng lặp daily_greeting: {e}")
                 
     async def _run_6am_greeting(self, date_str: str):
-        from core.ai_brain import client
-        
         # Lấy thời tiết TP.HCM và các khu vực lân cận (dùng toạ độ cho chính xác, không phụ thuộc tên)
         results = await asyncio.gather(*[
             self.fetch_weather(name, lat=lat, lon=lon) for name, lat, lon in HCM_LOCATIONS
         ])
         weather_info = "\n".join(
-            f"{name}: {res or NO_WEATHER_TEXT}" for (name, _, _), res in zip(HCM_LOCATIONS, results)
+            f"• **{name}:** {res or NO_WEATHER_TEXT}" for (name, _, _), res in zip(HCM_LOCATIONS, results)
         )
-        
-        full_prompt = (
-            f"Hôm nay là ngày {date_str}, bây giờ là 06:00 sáng.\n"
-            f"Dưới góc độ nhân vật Kamisato Ayaka (Genshin Impact), hãy viết một lời chào buổi sáng thật dễ thương, "
-            f"kèm theo thông tin ngày tháng hiện tại để gửi đến các 'Nhà Lữ Hành' trong hiệp hội Yashiro.\n"
-            f"Thông tin thời tiết thực tế cho ĐÚNG NGÀY {date_str} tại khu vực TP.HCM như sau:\n{weather_info}\n"
-            f"(Hãy khéo léo lồng ghép dự báo thời tiết của TP.HCM và một vài quận tiêu biểu vào lời chào. Bắt buộc phải thông báo đúng ngày {date_str}. Giữ tin nhắn ngắn gọn tầm 4-5 câu)."
+
+        embed = discord.Embed(
+            title=f"🌸 Chào Buổi Sáng Hiệp Hội Yashiro — {date_str}",
+            description=(
+                "Chúc các Nhà Lữ Hành một ngày mới an lành, tràn đầy năng lượng nhé! "
+                "Đừng quên `!daily` điểm danh nhận Nguyên Thạch hôm nay nha~ 🍵\n\n"
+                f"**Dự báo thời tiết sáng nay:**\n{weather_info}"
+            ),
+            color=0xFFB7C5,
         )
-        
-        message_text = None
-        if client:
-            try:
-                loop = asyncio.get_running_loop()
-                response = await loop.run_in_executor(
-                    None, 
-                    lambda: client.models.generate_content(model=config.GEMINI_MODEL_NAME, contents=full_prompt)
-                )
-                message_text = (response.text or "").strip() or None
-            except Exception as e:
-                logger.error(f"Lỗi AI 6am greeting: {e}")
-        if not message_text:
-            message_text = f"🌸 Chào buổi sáng mọi người! Hôm nay là ngày {date_str}, chúc các Nhà Lữ Hành một ngày mới an lành và tràn đầy năng lượng nhé!\n\n**Dự báo thời tiết nhanh:**\n{weather_info}"
-            
+        embed.set_footer(text="Bản tin tự động lúc 06:00 • Kamisato Ayaka")
+
         # Tìm kênh bản-tin-hiệp-hội-yashiro ở tất cả các server
         for guild in self.bot.guilds:
             target_channel = discord.utils.get(guild.text_channels, name="bản-tin-hiệp-hội-yashiro")
             if target_channel:
                 try:
-                    await target_channel.send(message_text)
+                    await target_channel.send(embed=embed)
                 except Exception:
                     pass
 
@@ -164,58 +151,38 @@ class SysCog(commands.Cog):
         return ""
 
     async def _process_single_schedule(self, schedule: dict):
-        from core.ai_brain import client
-        if not client:
-            return
-            
         guild_id = schedule['guild_id']
         channel_id = schedule['channel_id']
         user_prompt = schedule['prompt']
         location = schedule.get('weather_location', '')
         time_str = schedule['time_str']
-        
+
         guild = self.bot.get_guild(int(guild_id))
-        if not guild: return
+        if not guild:
+            return
         channel = guild.get_channel(int(channel_id))
-        if not channel: return
-        
+        if not channel:
+            return
+
         weather_info = ""
         if location:
             weather = await self.fetch_weather(location)
-            weather_info = f"(Thời tiết hiện tại ở {location}: {weather or NO_WEATHER_TEXT})"
-        
-        # Xây dựng prompt dành riêng cho nhắc nhở
-        full_prompt = (
-            f"Dưới góc độ nhân vật Kamisato Ayaka (Genshin Impact), hãy nhắc nhở Nhà Lữ Hành một cách dễ thương và tự nhiên nhất về việc sau:\n"
-            f"Lời nhắc: {user_prompt}\n"
-            f"{weather_info}\n"
-            f"(Nếu có thông tin thời tiết, hãy khéo léo lồng ghép vào. Giữ tin nhắn nhắc nhở ngắn gọn tầm 3-4 câu)."
+            weather_info = f"\n\n🌤️ **Thời tiết tại {location}:** {weather or NO_WEATHER_TEXT}"
+
+        embed = discord.Embed(
+            title=f"⏰ Thông Báo Lịch Trình ({time_str})",
+            description=f"{user_prompt}{weather_info}",
+            color=0x8ACBEB,
         )
-        
+        embed.set_footer(text="Quản lý lịch trình tại Web Dashboard • Kamisato Ayaka")
         try:
-            loop = asyncio.get_running_loop()
-            response = await loop.run_in_executor(
-                None, 
-                lambda: client.models.generate_content(model=config.GEMINI_MODEL_NAME, contents=full_prompt)
-            )
-            message_text = response.text
-            await channel.send(message_text)
-        except Exception as e:
-            logger.error(f"Lỗi AI schedule: {e}")
-            fallback_msg = f"⏰ **Ayaka xin thông báo:** Đã đến giờ hẹn `{time_str}` của cậu rồi nhé!\n*(Lời nhắc: {user_prompt})*\n\n*(Xin lỗi cậu, kết nối tâm thức với máy chủ AI đang bị gián đoạn nên tớ chỉ có thể nhắc nhở đơn giản thế này thôi 🌸)*"
-            try:
-                await channel.send(fallback_msg)
-            except Exception as inner_e:
-                logger.error(f"Lỗi gửi tin nhắn fallback: {inner_e}")
+            await channel.send(embed=embed)
+        except Exception as inner_e:
+            logger.error(f"Lỗi gửi tin nhắn schedule: {inner_e}")
 
     @daily_greeting.before_loop
     async def before_daily_greeting(self):
         await self.bot.wait_until_ready()
-
-    @commands.command(name="testgreeting")
-    async def testgreeting(self, ctx):
-        """Lệnh ẩn để test thử tính năng báo thức"""
-        await ctx.send("⏳ Tính năng test thủ công đã được vô hiệu hóa. Báo thức giờ chạy bằng hệ thống Lập lịch qua Web Dashboard!")
 
     @commands.command(name="sysinfo", aliases=["hardware", "status"])
     async def sysinfo(self, ctx):
@@ -269,11 +236,11 @@ class HelpSelect(discord.ui.Select):
     def __init__(self, bot):
         self.bot = bot
         options = [
-            discord.SelectOption(label="Trợ Giúp Cơ Bản", description="Cách giao tiếp với Ayaka", emoji="🌸", value="basic"),
+            discord.SelectOption(label="Dịch Vụ Server", description="Bình chọn, nhắc hẹn, phòng thoại tự động", emoji="🛠️", value="server"),
             discord.SelectOption(label="Âm Nhạc", description="Lệnh liên quan đến trình phát nhạc", emoji="🎵", value="music"),
             discord.SelectOption(label="Gacha & Minigame", description="Cầu nguyện đa vũ trụ & trò chơi", emoji="🌠", value="gacha"),
             discord.SelectOption(label="Cấp Độ & Bảng Xếp Hạng", description="Kinh nghiệm (EXP) & Điểm danh", emoji="🏆", value="level"),
-            discord.SelectOption(label="Game & Tiện Ích AI", description="Tra cứu HoyoLab, đọc PDF, chỉnh ảnh", emoji="🎮", value="tools"),
+            discord.SelectOption(label="Game & Xử Lý Ảnh", description="HoyoLab, giftcode, reset game & bộ lọc ảnh", emoji="🎮", value="tools"),
             discord.SelectOption(label="Hệ Thống", description="Các lệnh về máy chủ và bot", emoji="⚙️", value="sys")
         ]
         super().__init__(placeholder="Chọn danh mục cần hướng dẫn...", min_values=1, max_values=1, options=options)
@@ -281,12 +248,15 @@ class HelpSelect(discord.ui.Select):
     async def callback(self, interaction: discord.Interaction):
         embed = discord.Embed(color=0xFFB6C1)
         
-        if self.values[0] == "basic":
-            embed.title = "🌸 Trợ Giúp Cơ Bản"
+        if self.values[0] == "server":
+            embed.title = "🛠️ Dịch Vụ & Tiện Ích Server"
             embed.description = (
-                "• **Trò chuyện:** Gõ `@Kamisato Ayaka <nội dung>` hoặc *Reply* tin nhắn của tớ.\n"
-                "• **Tin nhắn riêng (DM):** Nhắn trực tiếp, tớ sẽ trả lời mọi lúc.\n"
-                "• `!reset` hoặc `!clear`: Xóa trí nhớ cuộc hội thoại hiện tại.\n"
+                "• `!poll Câu hỏi | A | B` (`!binhchon`): Bình chọn bằng nút bấm (tối đa 5 lựa chọn).\n"
+                "• `!remind <thời_gian> <nội_dung>` (`!nhac`): Đặt nhắc hẹn cá nhân (`15m`, `2h`, `1d`).\n"
+                "• `!reminders` / `!delremind <id>`: Xem hoặc hủy lời nhắc của bạn.\n"
+                "• `!tempvoice setup` (`off`, `status`): Tạo kênh Hub tự mở phòng thoại riêng.\n"
+                "• `!vname`, `!vlimit`, `!vlock`, `!vunlock`: Chủ phòng thoại tự đổi tên, giới hạn & khóa phòng.\n"
+                "• `@Kamisato Ayaka <từ khóa>`: Gọi nhanh hướng dẫn theo chủ đề."
             )
         elif self.values[0] == "music":
             embed.title = "🎵 Trợ Giúp Âm Nhạc"
@@ -323,11 +293,11 @@ class HelpSelect(discord.ui.Select):
                 f"• **Bảng Xếp Hạng:** [{config.WEB_BASE_URL.split('://')[-1]}/#leaderboard]({config.WEB_BASE_URL}/#leaderboard)"
             )
         elif self.values[0] == "tools":
-            embed.title = "🎮 Game & Tiện Ích AI"
+            embed.title = "🎮 Game HoYoverse & Xử Lý Ảnh"
             embed.description = (
-                "• `!gs <UID>` / `!hsr <UID>` / `!zzz <UID>`: Tra cứu hồ sơ HoyoLab.\n"
-                "• `!askpdf [câu hỏi]` (`!doc`, `!hoitailieu`): Đọc và phân tích tài liệu đính kèm.\n"
-                "• `!summary [số tin]` (`!tomtat`, `!hongbien`): Tóm tắt cuộc trò chuyện trong kênh.\n"
+                "• `!gs <UID>` / `!hsr <UID>` / `!zzz <UID>`: Tra cứu hồ sơ HoYoLAB.\n"
+                "• `!giftcode [gs|hsr|zzz]` (`!code`): Xem Giftcode còn hạn kèm link đổi nhanh.\n"
+                "• `!hoyoreset` (`!resetgame`): Đồng hồ đếm ngược Reset Ngày / Tuần / Tháng (Asia).\n"
                 "• `!filter <blur|contour|emboss|bw>` (`!boloc`): Áp dụng bộ lọc cho ảnh đính kèm."
             )
         elif self.values[0] == "sys":
