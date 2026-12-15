@@ -138,8 +138,8 @@
 
 - **Thiết Kế Không Gian Đồng Hành**:
   - Bổ sung Tab "Đồng Hành" vào giao diện Web với khả năng tải trực tiếp các mô hình tương tác (Live2D/3D).
-  - Tích hợp tính năng Điểm Danh hằng ngày và thanh đo Độ Hảo Cảm với chuỗi tương tác (Streak).
-- **Tạm Dừng**: Mặc dù đã thử nghiệm tích hợp PixiJS (Live2D) và ThreeJS (3D), nhưng do các vấn đề về CORS, hiệu năng và thiếu mô hình (model) phù hợp, tính năng này hiện tại chưa hoạt động ổn định và được gộp chung vào quyết định tạm dừng cùng với Giai đoạn 11. Tab "Đồng Hành" đã được ẩn đi.
+  - Tích hợp tính năng Điểm Danh hằng ngày theo chuỗi tương tác (Streak).
+- **Tạm Dừng & Gỡ Bỏ**: Do các vấn đề về CORS, hiệu năng và thiếu mô hình phù hợp, toàn bộ phần Đồng Hành Live2D/Pixel Art và chỉ số Độ Hảo Cảm đi kèm đã được gỡ bỏ hoàn toàn khỏi giao diện Web và lệnh `!daily`.
 
 ---
 
@@ -161,7 +161,7 @@
   - Kho **275 nhân vật** đa vũ trụ (**Genshin Impact: 122**, **Honkai: Star Rail: 91**, **Zenless Zone Zero: 62**), hợp nhất Nhà Lữ Hành (`Aether`/`Lumine`) & Nhà Khai Phá (`Caelus`/`Stelle`), xếp bậc **L → SSR → SR → R**.
   - Hỗ trợ roll `!gacha 1` / `!gacha 10` và roll trực tiếp trên Web, bảo hiểm Pity 4★ (`10`) / 5★ (`100`), quy đổi hoàn trả Nguyên Thạch khi vượt mốc C6 (7 bản), và `asyncio.Lock` chống double-roll.
 - **Kinh Tế Nguyên Thạch, Cửa Hàng & Thẻ `!rank` Đa Chủ Đề (`level_cog.py`, `data/shop_items.py`, `data/database.py`)**:
-  - Điểm danh `!daily` (+160 💎 + Hảo Cảm + chuỗi Streak) và quà tháng `!monthly` (+1.600 💎) trên Discord & Web.
+  - Điểm danh `!daily` (+160 💎 + chuỗi Streak + thưởng thú cưng) và quà tháng `!monthly` (+1.600 💎) trên Discord & Web.
   - Lệnh **`!give @bạn <số_lượng>`** với giao dịch PostgreSQL nguyên tử và khoá hạn mức **tối đa 500 💎 / tháng / mỗi người nhận khác nhau** chống spam.
   - Hệ thống Cửa Hàng **`!shop`**, **`!buy`**, **`!bag`**, **`!equip`**: **6 nền thẻ `!rank`** (*Đêm Tuyết Inazuma*, *Anh Đào Đền Narukami*, *Hải Đăng Tiết Liyue*, *Thủy Tinh Fontaine*, *Đoàn Tàu Astral HSR*, *New Eridu Neon ZZZ*), **4 thú cưng đồng hành** (*Taroumaru*, *Pom-Pom*, *Bangboo Eous*, *Tiên Linh Băng* — hiện huy hiệu trên thẻ `!rank` và cộng thưởng `!daily` / `!trivia`), cùng **2 vật phẩm buff** (*Bùa Hộ Mệnh* hoàn 50% cược khi thua, *Cỏ 4 Lá* +25% lời khi thắng).
 - **Minigame Tương Tác & GIF Động (`minigame_cog.py`)**:
@@ -185,9 +185,14 @@
 ## ⚡ Giai Đoạn 13: Gỡ Bỏ Gemini AI & Nâng Cấp Bot Dịch Vụ Server (Hoàn Thành)
 *Chuyển trọng tâm từ AI chat tổng quát sang dịch vụ vận hành Server ổn định 100%, phản hồi tức thì, không phụ thuộc API AI hay hệ thống Role.*
 
-- **Gỡ Hoàn Toàn Gemini API (`google-genai`)**:
+- **Trợ Lý `@Kamisato Ayaka` Chuyên Server & HoYoverse (`core/concierge.py`, `core/bot.py`)**:
   - Loại bỏ `ai_brain.py`, `prompts.py`, `rag_cog.py` và `GEMINI_API_KEY` khỏi cấu hình khởi động (`core/config.py`, `requirements.txt`), tiết kiệm RAM trên Render và triệt tiêu lỗi Timeout/503/hết quota.
-  - Thay `@Kamisato Ayaka` bằng **Trợ Lý Hướng Dẫn Từ Khoá (`build_concierge_embed`)** phản hồi ngay lập tức kèm nút mở Web Dashboard; báo thức 06:00 & lịch trình Web xuất trực tiếp Embed kèm thời tiết thực.
+  - `@Kamisato Ayaka` nay tra cứu trực tiếp **dịch vụ/hướng dẫn Server** (tự động đọc trạng thái server, kênh bản tin, voice hub) và **kiến thức game HoYoverse** (275 nhân vật trong `data/characters.json`, 100+ mẩu cốt truyện nguyên tác, cơ chế Nhựa/Pity/Reset Asia trực tiếp) và lịch sự từ chối các câu hỏi ngoài phạm vi.
+- **Lịch Trình & Báo Thức Tự Động (`cogs/sys_cog.py`, `web/web_dashboard.py`)**:
+  - Vòng lặp kiểm tra mỗi 20 giây (chống trôi phút), khôi phục **nhắc nhở đi ngủ lúc 22:00 tối (UTC+7)** song song với **chào buổi sáng & thời tiết lúc 06:00 sáng** gửi vào `#bản-tin-hiệp-hội-yashiro`.
+  - Hỗ trợ kiểm tra trạng thái kênh và bấm **Gửi thử** trực tiếp trên Web Dashboard (`/#schedule`) hoặc lệnh chủ bot `!testalarm`.
+- **Gỡ Bỏ Hảo Cảm & Nâng Cấp Hồ Sơ / Cửa Hàng (`web/dashboard/*`, `cogs/level_cog.py`)**:
+  - Tách tab **Hồ Sơ & Cửa Hàng** thành 2 mục con rõ ràng (**Hồ Sơ & Đang Trang Bị** vs **Cửa Hàng Nguyên Thạch**), hiển thị thú cưng đang đồng hành trên Sidebar Web, bộ trang bị live, nút lọc danh mục và huy hiệu thú cưng sắc nét trên thẻ `!rank`.
 - **Bộ Tiện Ích Server Tự Động (`cogs/server_cog.py`)**:
   - **Bình chọn tương tác (`!poll`)**: Tạo bình chọn tới 5 lựa chọn với nút bấm và thanh phần trăm thời gian thực.
   - **Nhắc hẹn cá nhân (`!remind`, `!reminders`, `!delremind`)**: Lưu bền vững trong bảng `reminders` (PostgreSQL + RLS), chạy vòng lặp kiểm tra mỗi 15 giây và ping đúng giờ.
@@ -199,10 +204,10 @@
 ## 📁 Kiến Trúc Thư Mục Hiện Tại
 
 - `main.py`: Điểm khởi chạy Bot Discord.
-- `core/`: `bot.py` (khởi tạo Bot, Cogs & concierge từ khoá), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
-- `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức thời tiết, `!help`, `!sysinfo`), `server_cog.py` (`!poll`, `!remind`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
+- `core/`: `bot.py` (khởi tạo Bot & Cogs), `concierge.py` (trợ lý Server & HoYoverse không API), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
+- `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức 06:00 & 22:00, lịch trình, `!help`, `!sysinfo`, `!testalarm`), `server_cog.py` (`!poll`, `!remind`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
 - `data/`: `database.py` (Supabase PostgreSQL pool + RLS + transactions + reminders), `shop_items.py` (danh mục theme/pet/buff/web themes), `characters.json` (275 nhân vật HoYoverse).
-- `web/`: `web_dashboard.py` (aiohttp API & OAuth2) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`, `game.js`).
+- `web/`: `web_dashboard.py` (aiohttp API & OAuth2) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`).
 
 ---
 

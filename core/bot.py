@@ -1,9 +1,11 @@
 import io
 import logging
+import re
 import sys
 import discord
 from discord.ext import commands
 from core import config
+from core.concierge import build_concierge_embed
 from web.web_dashboard import start_web_server
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
@@ -68,90 +70,6 @@ async def on_ready():
         bot._web_server_started = True
         bot.loop.create_task(start_web_server(bot, port=928))
 
-CONCIERGE_TOPICS = (
-    (
-        ("nhạc", "music", "play", "ytm", "hát", "bài", "lyrics", "voice", "âm"),
-        "🎵 Âm Nhạc & Kênh Thoại",
-        (
-            "• `!play <tên/link>` (`!p`): Phát nhạc từ YouTube / SoundCloud.\n"
-            "• `!ytm <tên/link>`: Tìm bản audio chính thức trên **YouTube Music** (Opus chất lượng cao).\n"
-            "• `!pause`, `!resume`, `!skip`, `!stop`, `!lyrics`: Điều khiển phát & lời bài hát.\n"
-            "• `!tempvoice setup` / `!vname`, `!vlimit`, `!vlock`: Tạo phòng thoại tạm tự động."
-        ),
-    ),
-    (
-        ("gacha", "quay", "roll", "nhân vật", "pity", "thẻ"),
-        "🌠 Gacha Đa Vũ Trụ HoYoverse",
-        (
-            "• `!gacha 1` hoặc `!gacha 10`: Cầu nguyện 275 nhân vật Genshin, HSR & ZZZ (`L → SSR → SR → R`).\n"
-            "• Theo dõi Pity & kho nhân vật trên Web Dashboard.\n"
-            "• `!daily` (+160 💎) & `!monthly` (+1.600 💎) để tích Nguyên Thạch."
-        ),
-    ),
-    (
-        ("shop", "mua", "buy", "bag", "equip", "give", "tặng", "rank", "cấp", "thú cưng", "pet"),
-        "🏆 Cấp Độ, Kinh Tế & Cửa Hàng",
-        (
-            "• `!rank [@user]`: Xem thẻ cấp độ kèm nền & thú cưng đồng hành.\n"
-            "• `!shop` / `!buy <mã>` / `!bag` / `!equip <mã>`: Đổi nền thẻ, thú cưng & buff minigame.\n"
-            "• `!give @bạn <số>`: Tặng Nguyên Thạch (tối đa 500 💎/tháng/người nhận)."
-        ),
-    ),
-    (
-        ("game", "wheel", "vòng quay", "caro", "xo", "coinflip", "rps", "trivia", "đố vui", "minigame"),
-        "🎲 Minigame Giải Trí",
-        (
-            "• `!wheel <cược>`: Vòng quay may mắn GIF động (tối đa x5).\n"
-            "• `!caro [@bạn] [cược]`: Cờ Caro 5×5 đấu bạn bè hoặc AI Ayaka.\n"
-            "• `!coinflip <cược>`, `!rps <cược>`, `!trivia` (50 💎/câu HoYoverse)."
-        ),
-    ),
-    (
-        ("poll", "bình chọn", "vote", "remind", "nhắc", "lịch", "báo thức", "thời tiết"),
-        "🛠️ Dịch Vụ Server & Nhắc Hẹn",
-        (
-            "• `!poll Câu hỏi | A | B`: Tạo bình chọn tương tác bằng nút bấm.\n"
-            "• `!remind 30m <nội dung>`, `!reminders`, `!delremind <id>`: Nhắc hẹn cá nhân.\n"
-            "• Lên lịch báo thức + thời tiết hằng ngày trên Web Dashboard."
-        ),
-    ),
-    (
-        ("code", "giftcode", "redeem", "reset", "uid", "gs", "hsr", "zzz"),
-        "🎮 Tiện Ích HoYoverse",
-        (
-            "• `!giftcode [gs|hsr|zzz]`: Xem giftcode còn hạn kèm link đổi nhanh.\n"
-            "• `!hoyoreset`: Đồng hồ đếm ngược Reset Ngày / Tuần / Tháng (Asia).\n"
-            "• `!gs <UID>`, `!hsr <UID>`, `!zzz <UID>`: Tra cứu hồ sơ HoYoLAB."
-        ),
-    ),
-)
-
-
-def build_concierge_embed(text: str) -> discord.Embed:
-    """Phản hồi nhanh đúng vai Kamisato Ayaka theo từ khóa, không cần gọi AI bên ngoài."""
-    lowered = (text or "").strip().lower()
-    for keywords, title, desc in CONCIERGE_TOPICS:
-        if any(kw in lowered for kw in keywords):
-            embed = discord.Embed(title=title, description=desc, color=0x8ACBEB)
-            embed.set_footer(text="Gõ !help để mở sổ tay đầy đủ • Không còn giới hạn API AI")
-            return embed
-
-    embed = discord.Embed(
-        title="🌸 Kamisato Ayaka — Trợ Lý Dịch Vụ Server",
-        description=(
-            "Xin chào Nhà Lữ Hành! Tớ đã chuyển sang chế độ **Dịch Vụ Server** siêu tốc (không dùng API AI chat tự do nên phản hồi tức thì).\n\n"
-            "• 🎵 **Âm Nhạc:** `!play`, `!ytm`, `!lyrics`\n"
-            "• 🛠️ **Tiện Ích:** `!poll`, `!remind`, `!tempvoice`, `!giftcode`, `!hoyoreset`\n"
-            "• 🌠 **Gacha & Cửa Hàng:** `!gacha`, `!shop`, `!rank`, `!daily`, `!give`\n"
-            "• 🎲 **Minigame:** `!wheel`, `!caro`, `!coinflip`, `!rps`, `!trivia`\n\n"
-            "Gõ **`!help`** để mở menu hướng dẫn chi tiết từng mục nhé! 🍵"
-        ),
-        color=0xFFB7C5,
-    )
-    embed.set_footer(text="Hoặc bấm nút bên dưới để mở Web Dashboard")
-    return embed
-
-
 @bot.event
 async def on_message(message: discord.Message):
     """Xử lý tin nhắn lệnh và hướng dẫn nhanh khi được tag/DM."""
@@ -173,11 +91,12 @@ async def on_message(message: discord.Message):
         if message.content.strip().startswith("!"):
             return
 
-        clean_content = message.clean_content
+        clean_content = message.content
         if bot.user:
+            clean_content = re.sub(rf"<@!?{bot.user.id}>", "", clean_content).strip()
             clean_content = clean_content.replace(f"@{bot.user.display_name}", "").strip()
 
-        embed = build_concierge_embed(clean_content)
+        embed = build_concierge_embed(clean_content, guild=message.guild, bot=bot)
         view = discord.ui.View()
         view.add_item(discord.ui.Button(label="Mở Web Dashboard", url=config.WEB_BASE_URL, emoji="🌐"))
         await message.reply(embed=embed, view=view)

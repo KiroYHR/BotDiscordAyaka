@@ -1,3 +1,4 @@
+import datetime
 import logging
 import os
 import time
@@ -10,7 +11,7 @@ import discord
 import psutil
 
 from core import config
-from data.database import db_manager, normalize_character_id
+from data.database import db_manager, normalize_character_id, normalize_schedule_time
 from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_PETS, WEB_CHARACTER_THEMES
 
 logger = logging.getLogger("AyakaWeb")
@@ -22,6 +23,7 @@ class WebDashboard:
     def __init__(self, bot):
         self.bot = bot
         self.started_at = time.time()
+        self._schedule_test_cooldowns: dict[str, float] = {}
         self.app = web.Application()
         self.setup_routes()
 
@@ -33,6 +35,8 @@ class WebDashboard:
         self.app.router.add_get("/api/schedules", self.api_get_schedules)
         self.app.router.add_post("/api/schedules", self.api_post_schedules)
         self.app.router.add_delete("/api/schedules", self.api_delete_schedules)
+        self.app.router.add_get("/api/schedules/system", self.api_schedules_system)
+        self.app.router.add_post("/api/schedules/test", self.api_schedules_test)
         self.app.router.add_get("/api/leaderboard", self.api_leaderboard)
         self.app.router.add_get("/api/gacha/collection", self.api_gacha_collection)
         self.app.router.add_post("/api/gacha/roll", self.api_gacha_roll)
@@ -53,7 +57,6 @@ class WebDashboard:
         self.app.router.add_get("/leaderboard", self.serve_leaderboard)
         self.app.router.add_get("/style.css", self.serve_css)
         self.app.router.add_get("/app.js", self.serve_js)
-        self.app.router.add_get("/game.js", self.serve_game_js)
         self.app.router.add_get("/gacha.js", self.serve_gacha_js)
         self.app.router.add_get("/data/characters.json", self.serve_characters_json)
         self.app.router.add_get("/favicon.ico", self.serve_favicon)
@@ -189,7 +192,6 @@ class WebDashboard:
             db_profile = {
                 "exp": 0,
                 "level": 1,
-                "affection": 0,
                 "streak": 0,
                 "primogems": 0,
                 "selected_character": "ayaka",
@@ -218,7 +220,6 @@ class WebDashboard:
             "avatar": avatar_url,
             "exp": db_profile.get("exp", 0),
             "level": db_profile.get("level", 1),
-            "affection": db_profile.get("affection", 0),
             "streak": db_profile.get("streak", 0),
             "primogems": db_profile.get("primogems", 0),
             "character": db_profile.get("selected_character") or "ayaka",
@@ -263,10 +264,23 @@ class WebDashboard:
         res = await db_manager.buy_shop_item(session_data["user_id"], item_id)
         if res.get("success") and "item" in res:
             item = res["item"]
+            itype = item["type"]
+            if itype == "pet":
+                daily_b = int(item.get("daily_bonus", 0) or 0)
+                trivia_b = int(item.get("trivia_bonus", 0) or 0)
+                trivia_txt = f" và +{trivia_b} 💎 khi thắng !trivia" if trivia_b > 0 else ""
+                msg = (
+                    f"🎉 Đã nhận nuôi {item.get('icon', '🐾')} {item['name']} và tự động cho đi đồng hành! "
+                    f"Thú cưng sẽ hiển thị trên Sidebar Web, thẻ !rank trên Discord và cộng +{daily_b} 💎 mỗi lần !daily{trivia_txt}."
+                )
+            elif itype == "theme":
+                msg = f"🎨 Đã mở khóa và tự động trang bị nền thẻ '{item['name']}'! Gõ !rank trên Discord để xem thẻ mới nhé."
+            else:
+                msg = f"✨ Đã mua {item.get('icon', '🎁')} {item['name']}! Vật phẩm đã vào túi đồ và sẽ tự động kích hoạt khi cược minigame."
             res = {
                 "success": True,
                 "balance": res["balance"],
-                "msg": f"Đã mua {item['name']} thành công!",
+                "msg": msg,
             }
         return web.json_response(res)
 
@@ -388,9 +402,101 @@ class WebDashboard:
         return web.json_response(channels)
 
     async def api_get_schedules(self, request):
-        """Lấy danh sách báo thức."""
+        """Lấy danh sách báo thức kèm thông tin kênh và trạng thái gửi tin."""
         schedules = await db_manager.get_schedules()
-        return web.json_response(schedules)
+        enriched = []
+        for row in schedules:
+            item = dict(row)
+            item["time_str"] = normalize_schedule_time(str(item.get("time_str") or "")) or str(item.get("time_str") or "")
+            guild = None
+            channel = None
+            channel_ok = False
+            try:
+                guild = self.bot.get_guild(int(item["guild_id"]))
+                if guild:
+                    channel = guild.get_channel(int(item["channel_id"]))
+                    if isinstance(channel, discord.TextChannel) and getattr(guild, "me", None):
+                        channel_ok = channel.permissions_for(guild.me).send_messages
+            except (TypeError, ValueError):
+                pass
+            item["guild_name"] = guild.name if guild else f"Server #{item.get('guild_id', '?')}"
+            item["channel_name"] = f"#{channel.name}" if channel else f"Kênh #{item.get('channel_id', '?')}"
+            item["channel_ok"] = channel_ok
+            enriched.append(item)
+        return web.json_response(enriched)
+
+    async def api_schedules_system(self, request):
+        """Trả về đồng hồ bot (UTC+7) và trạng thái 2 báo thức cố định 06:00 & 22:00."""
+        sys_cog = self.bot.get_cog("SysCog")
+        if sys_cog and hasattr(sys_cog, "get_builtin_alarms_status"):
+            return web.json_response(sys_cog.get_builtin_alarms_status())
+
+        now_vn = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))
+        return web.json_response({
+            "bot_time": now_vn.strftime("%H:%M (%d/%m/%Y)"),
+            "loop_running": False,
+            "alarms": [
+                {"kind": "6am", "time_str": "06:00", "title": "Chào buổi sáng & Thời tiết TP.HCM", "targets": []},
+                {"kind": "10pm", "time_str": "22:00", "title": "Nhắc nhở đi ngủ & kiểm tra Nhựa/Daily", "targets": []},
+            ],
+        })
+
+    async def api_schedules_test(self, request):
+        """Gửi thử ngay lập tức báo thức cố định hoặc lịch trình tùy chỉnh vào Discord."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response(
+                {"success": False, "msg": "Vui lòng đăng nhập Discord trước khi gửi thử lịch trình!"},
+                status=401,
+            )
+
+        uid = str(session_data["user_id"])
+        now_ts = time.time()
+        last_ts = self._schedule_test_cooldowns.get(uid, 0.0)
+        wait_sec = int(15 - (now_ts - last_ts))
+        if now_ts - last_ts < 15:
+            return web.json_response(
+                {"success": False, "msg": f"Vui lòng đợi {max(1, wait_sec)} giây trước khi bấm gửi thử tiếp."},
+                status=429,
+            )
+
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"success": False, "msg": "Dữ liệu không hợp lệ."}, status=400)
+
+        sys_cog = self.bot.get_cog("SysCog")
+        if not sys_cog:
+            return web.json_response({"success": False, "msg": "Module lịch trình chưa sẵn sàng."}, status=503)
+
+        self._schedule_test_cooldowns[uid] = now_ts
+        kind = str(body.get("kind") or "custom").lower()
+        date_str = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).strftime("%d/%m/%Y")
+
+        if kind in ("6am", "10pm"):
+            results = (
+                await sys_cog._run_6am_greeting(date_str)
+                if kind == "6am"
+                else await sys_cog._run_10pm_goodnight(date_str)
+            )
+            ok_items = [r for r in results if r["ok"]]
+            if not ok_items:
+                err_detail = results[0]["error"] if results else "Bot chưa ở trong server nào."
+                return web.json_response({"success": False, "msg": f"Không thể gửi bản tin: {err_detail}"})
+            channels_txt = ", ".join(f"{r['channel']} ({r['guild']})" for r in ok_items)
+            return web.json_response({"success": True, "msg": f"Đã gửi thử bản tin lúc {kind.upper()} tới: {channels_txt}"})
+
+        schedule_id = body.get("id")
+        if not schedule_id:
+            return web.json_response({"success": False, "msg": "Thiếu ID lịch trình."}, status=400)
+        schedule = await db_manager.get_schedule_by_id(int(schedule_id))
+        if not schedule:
+            return web.json_response({"success": False, "msg": "Không tìm thấy lịch trình này trong DB."}, status=404)
+
+        res = await sys_cog._process_single_schedule(schedule)
+        if res.get("ok"):
+            return web.json_response({"success": True, "msg": f"Đã gửi thử lịch ({schedule['time_str']}) tới {res['channel']} ({res['guild']})!"})
+        return web.json_response({"success": False, "msg": f"Không gửi được tới kênh: {res.get('error')}"})
 
     async def api_post_schedules(self, request):
         """Thêm lịch báo thức mới (yêu cầu đăng nhập Discord)."""
@@ -405,12 +511,21 @@ class WebDashboard:
             data = await request.json()
             guild_id = data.get("guild_id")
             channel_id = data.get("channel_id")
-            time_str = data.get("time_str")
-            prompt = data.get("prompt")
-            weather_location = data.get("weather_location", "")
+            time_str = normalize_schedule_time(str(data.get("time_str") or ""))
+            prompt = str(data.get("prompt") or "").strip()
+            weather_location = str(data.get("weather_location") or "").strip()
 
-            if not all([guild_id, channel_id, time_str, prompt]):
-                return web.json_response({"success": False, "error": "Thiếu dữ liệu"})
+            if not all([guild_id, channel_id, prompt]):
+                return web.json_response({"success": False, "error": "Thiếu dữ liệu bắt buộc!"})
+            if not time_str:
+                return web.json_response({"success": False, "error": "Giờ kích hoạt không hợp lệ (dạng HH:MM)."})
+
+            guild = self.bot.get_guild(int(guild_id))
+            channel = guild.get_channel(int(channel_id)) if guild else None
+            if not guild or not isinstance(channel, discord.TextChannel):
+                return web.json_response({"success": False, "error": "Không tìm thấy máy chủ hoặc kênh văn bản đã chọn."})
+            if getattr(guild, "me", None) and not channel.permissions_for(guild.me).send_messages:
+                return web.json_response({"success": False, "error": f"Bot thiếu quyền Send Messages tại #{channel.name}."})
 
             success, err_msg = await db_manager.add_schedule(
                 guild_id, channel_id, time_str, prompt, weather_location
@@ -571,10 +686,6 @@ class WebDashboard:
 
     async def serve_js(self, request):
         with open(os.path.join(DASHBOARD_DIR, "app.js"), "r", encoding="utf-8") as f:
-            return web.Response(text=f.read(), content_type="application/javascript")
-
-    async def serve_game_js(self, request):
-        with open(os.path.join(DASHBOARD_DIR, "game.js"), "r", encoding="utf-8") as f:
             return web.Response(text=f.read(), content_type="application/javascript")
 
     async def serve_gacha_js(self, request):

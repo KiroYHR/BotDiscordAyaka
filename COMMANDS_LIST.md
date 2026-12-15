@@ -8,7 +8,7 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!reminders`** (hoặc `!dsnhac`) & **`!delremind <id>`** (hoặc `!xoanhac`): Xem danh sách hoặc hủy nhắc hẹn cá nhân.
 - **`!tempvoice [setup|off|status]`** (hoặc `!voicehub`): Quản lý kênh Hub tự tạo phòng thoại riêng (tự xóa khi trống).
 - **`!vname <tên>`**, **`!vlimit <số>`**, **`!vlock`**, **`!vunlock`**: Chủ phòng thoại tạm tự đổi tên, giới hạn người hoặc khóa/mở phòng.
-- **Tag `@Kamisato Ayaka <từ khóa>`** / DM: Mở hướng dẫn nhanh đúng chủ đề mà không cần dùng API AI bên ngoài.
+- **Tag `@Kamisato Ayaka <câu hỏi>`** / DM: Trợ lý hỏi đáp nhanh về dịch vụ Server & kiến thức game HoYoverse (tra cứu 275 nhân vật, cơ chế Nhựa/Pity/Reset, cốt truyện) — không dùng API AI.
 
 ## 🎵 2. Trình Phát Nhạc (Music)
 - **`!join`** (hoặc `!j`): Gọi Ayaka tham gia vào kênh thoại (Voice Channel) mà cậu đang có mặt.
@@ -22,7 +22,7 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 
 ## 🌠 3. Gacha & Minigame
 - **`!gacha [1|10]`** (hoặc `!quay`, `!roll`): Cầu nguyện nhân vật đa vũ trụ (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero).
-- **`!daily`** (hoặc `!diemdanh`): Điểm danh hằng ngày nhận điểm Hảo Cảm và 160 Nguyên Thạch (+thưởng thú cưng).
+- **`!daily`** (hoặc `!diemdanh`): Điểm danh hằng ngày nhận 160 Nguyên Thạch (+thưởng thú cưng) và duy trì chuỗi Streak.
 - **`!monthly`** (hoặc `!thang`): Nhận quà ưu đãi hằng tháng (1.600 Nguyên Thạch).
 - **`!give @bạn <số_lượng>`** (hoặc `!tang`, `!chuyentien`): Tặng Nguyên Thạch cho bạn bè (tối đa **500 💎/tháng** cho mỗi người nhận khác nhau).
 - **`!wheel <cược>`** (hoặc `!vongquay`, `!spin`): Vòng quay may mắn kèm GIF động (hệ số tới x5).
@@ -52,6 +52,7 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!sysinfo`** (hoặc `!hardware`, `!status`): Kiểm tra trạng thái phần cứng của máy chủ (CPU, RAM, ổ cứng).
 - **`!help`** (hoặc `!trogiup`, `!h`): Hiển thị menu hướng dẫn tương tác.
 - **`!testwelcome`** *(Chỉ chủ bot)*: Xem trước thiệp chào mừng thành viên mới tại kênh hiện tại.
+- **`!testalarm [6am|10pm|all]`** *(Chỉ chủ bot)*: Gửi thử bản tin cố định 06:00 sáng hoặc 22:00 tối vào `#bản-tin-hiệp-hội-yashiro`.
 
 ---
 *Lưu ý: Để sử dụng lệnh nhạc, cậu cần tham gia một kênh thoại trước. Với lệnh `!filter`, hãy đính kèm hoặc Reply tin nhắn có ảnh tương ứng.*

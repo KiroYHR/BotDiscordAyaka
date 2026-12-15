@@ -14,6 +14,24 @@ logger = logging.getLogger("AyakaDatabase")
 UNIFIED_MC_IDS = ("gs_aether", "gs_lumine", "hsr_caelus", "hsr_stelle")
 
 
+def normalize_schedule_time(raw: str) -> Optional[str]:
+    """Chuẩn hóa giờ nhắc nhở về dạng HH:MM (24h), trả về None nếu không hợp lệ."""
+    text = (raw or "").strip()
+    if ":" not in text:
+        return None
+    parts = text.split(":", 1)
+    if len(parts) != 2:
+        return None
+    try:
+        hour = int(parts[0].strip())
+        minute = int(parts[1].strip())
+    except ValueError:
+        return None
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
 def normalize_character_id(char_id: str) -> str:
     """Gộp các biến thể nguyên tố cũ của Nhà Lữ Hành / Nhà Khai Phá về ID chung."""
     for base_id in UNIFIED_MC_IDS:
@@ -371,66 +389,62 @@ class AyakaDatabase:
             return None
 
     async def claim_daily(self, user_id: str) -> dict[str, Any]:
-        """Thực hiện điểm danh hàng ngày tăng Hảo cảm."""
+        """Thực hiện điểm danh hàng ngày nhận Nguyên Thạch và duy trì chuỗi."""
         user_id = str(user_id)
-        if not self.pool: return {"success": False, "msg": "Không thể kết nối DB."}
-        
+        if not self.pool:
+            return {"success": False, "msg": "Không thể kết nối DB."}
+
         vn_tz = pytz.timezone('Asia/Ho_Chi_Minh')
         now_vn = datetime.now(vn_tz)
         now_ts = now_vn.timestamp()
-        
+
         # Tính thời điểm 3h sáng gần nhất
         reset_today = vn_tz.localize(datetime.combine(now_vn.date(), datetime.strptime("03:00", "%H:%M").time()))
-        
-        if now_vn < reset_today:
-            last_reset = reset_today - timedelta(days=1)
-        else:
-            last_reset = reset_today
-            
+        last_reset = reset_today - timedelta(days=1) if now_vn < reset_today else reset_today
         last_reset_ts = last_reset.timestamp()
         previous_reset_ts = (last_reset - timedelta(days=1)).timestamp()
-        
+
         async with self.pool.acquire() as db:
-            row = await db.fetchrow('SELECT affection, streak, last_daily_claim, primogems, equipped_pet FROM users WHERE user_id = $1', user_id)
+            row = await db.fetchrow(
+                'SELECT streak, last_daily_claim, primogems, equipped_pet FROM users WHERE user_id = $1',
+                user_id,
+            )
             if not row:
-                await db.execute('INSERT INTO users (user_id, affection, streak, last_daily_claim, primogems) VALUES ($1, $2, $3, $4, $5)', user_id, 10, 1, now_ts, 160)
-                return {"success": True, "streak": 1, "affection": 10, "affection_gained": 10, "primos_gained": 160, "pet_bonus": 0, "pet_name": ""}
-            
+                await db.execute(
+                    'INSERT INTO users (user_id, streak, last_daily_claim, primogems) VALUES ($1, $2, $3, $4)',
+                    user_id, 1, now_ts, 160,
+                )
+                return {"success": True, "streak": 1, "primos_gained": 160, "pet_bonus": 0, "pet_name": ""}
+
             last_claim = row['last_daily_claim'] or 0
             streak = row['streak'] or 0
-            affection = row['affection'] or 0
             equipped_pet = row['equipped_pet'] or ''
             pet_info = SHOP_PETS.get(equipped_pet, {})
-            pet_bonus = pet_info.get('daily_bonus', 0)
-            pet_name = pet_info.get('name', '')
-            
-            # Thời gian chờ: Đã điểm danh trong chu kỳ hiện tại (từ 3h sáng gần nhất tới nay)
+            pet_bonus = int(pet_info.get('daily_bonus', 0) or 0)
+            pet_name = str(pet_info.get('name', ''))
+
+            # Đã điểm danh trong chu kỳ hiện tại (từ 03:00 sáng gần nhất tới nay)
             if last_claim >= last_reset_ts:
                 next_reset = last_reset + timedelta(days=1)
                 hours_left = int((next_reset.timestamp() - now_ts) / 3600) + 1
                 return {"success": False, "msg": f"Cậu đã điểm danh hôm nay rồi! Hãy quay lại sau khoảng {hours_left} giờ nữa nhé (từ 03:00 sáng)."}
-            
-            # Mất chuỗi nếu claim cũ hơn chu kỳ hôm qua (tức là bỏ lỡ 1 ngày nguyên vẹn)
-            if last_claim < previous_reset_ts:
-                streak = 1
-            else:
-                streak += 1
-                
-            affection_gained = min(10 + (streak * 2), 50)
-            affection += affection_gained
+
+            # Mất chuỗi nếu bỏ lỡ 1 chu kỳ ngày trọn vẹn
+            streak = 1 if last_claim < previous_reset_ts else streak + 1
             primos_gained = 160 + pet_bonus
-            
-            await db.execute('''
-                UPDATE users 
-                SET affection = $1, streak = $2, last_daily_claim = $3, primogems = primogems + $4
-                WHERE user_id = $5
-            ''', affection, streak, now_ts, primos_gained, user_id)
-            
+
+            await db.execute(
+                '''
+                UPDATE users
+                SET streak = $1, last_daily_claim = $2, primogems = primogems + $3
+                WHERE user_id = $4
+                ''',
+                streak, now_ts, primos_gained, user_id,
+            )
+
             return {
                 "success": True,
                 "streak": streak,
-                "affection": affection,
-                "affection_gained": affection_gained,
                 "primos_gained": primos_gained,
                 "pet_bonus": pet_bonus,
                 "pet_name": pet_name,
@@ -487,13 +501,17 @@ class AyakaDatabase:
     # --- Các hàm cho Lịch Trình (Scheduled Tasks) ---
     async def add_schedule(self, guild_id: str, channel_id: str, time_str: str, prompt: str, weather_location: Optional[str] = None) -> tuple[bool, str]:
         """Thêm một lịch trình mới vào DB."""
-        if not self.pool: return False, "Database không được khởi tạo (pool is None)."
+        if not self.pool:
+            return False, "Database không được khởi tạo (pool is None)."
+        normalized_time = normalize_schedule_time(time_str)
+        if not normalized_time:
+            return False, f"Giờ kích hoạt `{time_str}` không hợp lệ (cần dạng HH:MM, vd 06:00 hoặc 22:00)."
         try:
             async with self.pool.acquire() as db:
                 await db.execute('''
                     INSERT INTO scheduled_tasks (guild_id, channel_id, time_str, prompt, weather_location)
                     VALUES ($1, $2, $3, $4, $5)
-                ''', str(guild_id), str(channel_id), time_str, prompt, weather_location)
+                ''', str(guild_id), str(channel_id), normalized_time, prompt, weather_location)
             return True, "Thành công"
         except Exception as e:
             logger.error(f"Lỗi khi thêm lịch trình: {e}")
@@ -501,13 +519,26 @@ class AyakaDatabase:
 
     async def get_schedules(self, guild_id: Optional[str] = None) -> list[dict[str, Any]]:
         """Lấy danh sách lịch trình. Nếu truyền guild_id thì lấy theo server."""
-        if not self.pool: return []
+        if not self.pool:
+            return []
         async with self.pool.acquire() as db:
             if guild_id:
-                rows = await db.fetch('SELECT * FROM scheduled_tasks WHERE guild_id = $1', str(guild_id))
+                rows = await db.fetch('SELECT * FROM scheduled_tasks WHERE guild_id = $1 ORDER BY time_str ASC, id ASC', str(guild_id))
             else:
-                rows = await db.fetch('SELECT * FROM scheduled_tasks')
+                rows = await db.fetch('SELECT * FROM scheduled_tasks ORDER BY time_str ASC, id ASC')
             return [dict(row) for row in rows]
+
+    async def get_schedule_by_id(self, schedule_id: int) -> Optional[dict[str, Any]]:
+        """Lấy thông tin một lịch trình theo ID."""
+        if not self.pool:
+            return None
+        try:
+            async with self.pool.acquire() as db:
+                row = await db.fetchrow('SELECT * FROM scheduled_tasks WHERE id = $1', int(schedule_id))
+                return dict(row) if row else None
+        except Exception as e:
+            logger.error(f"Lỗi get_schedule_by_id: {e}")
+            return None
 
     async def delete_schedule(self, schedule_id: int) -> bool:
         """Xóa một lịch trình theo ID."""

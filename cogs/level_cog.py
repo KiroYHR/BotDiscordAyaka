@@ -149,16 +149,23 @@ def render_rank_card(
     # Huy hiệu Thú cưng đồng hành (nếu đang trang bị)
     pet = SHOP_PETS.get(pet_id or "")
     if pet:
-        pet_text = f"Đồng hành: {pet['name']} (+{pet['daily_bonus']}/ngày)"
+        bonus_parts = [f"+{pet['daily_bonus']}/ngay"]
+        if pet.get("trivia_bonus", 0) > 0:
+            bonus_parts.append(f"+{pet['trivia_bonus']} trivia")
+        pet_text = f"Thú cưng: {pet['name']} ({' • '.join(bonus_parts)})"
         pf = load_font("Bold", 14)
-        pw = int(d.textlength(pet_text, font=pf)) + 42
-        px, py = bar_x, bar_y + 68
+        pw = int(d.textlength(pet_text, font=pf)) + 50
+        px, py = bar_x, bar_y + 66
         bc = pet["badge_color"]
-        bc_outline = (bc[0], bc[1], bc[2], 210)
+        bc_outline = (bc[0], bc[1], bc[2], 225)
         bc_fill = (bc[0], bc[1], bc[2], 255)
-        d.rounded_rectangle((px, py, px + pw, py + 30), radius=15, fill=(16, 22, 48, 215), outline=bc_outline, width=2)
-        d.ellipse((px + 11, py + 9, px + 23, py + 21), fill=bc_fill)
-        d.text((px + 30, py + 15), pet_text, font=pf, fill=(245, 248, 255, 255), anchor="lm")
+        d.rounded_rectangle((px, py, px + pw, py + 34), radius=17, fill=(14, 20, 46, 225), outline=bc_outline, width=2)
+        # Vẽ biểu tượng dấu chân thú cưng vector để luôn sắc nét trên mọi OS
+        d.ellipse((px + 13, py + 15, px + 23, py + 24), fill=bc_fill)
+        d.ellipse((px + 10, py + 10, px + 14, py + 14), fill=bc_fill)
+        d.ellipse((px + 16, py + 8, px + 20, py + 12), fill=bc_fill)
+        d.ellipse((px + 22, py + 10, px + 26, py + 14), fill=bc_fill)
+        d.text((px + 33, py + 17), pet_text, font=pf, fill=(248, 250, 255, 255), anchor="lm")
 
     card.alpha_composite(overlay)
 
@@ -265,26 +272,25 @@ class LevelCog(commands.Cog):
 
     @commands.command(name="daily", aliases=["diemdanh"])
     async def check_daily(self, ctx):
-        """Điểm danh mỗi ngày để nhận điểm Hảo Cảm với Ayaka."""
+        """Điểm danh mỗi ngày để nhận Nguyên Thạch và duy trì chuỗi."""
         try:
             result = await db_manager.claim_daily(str(ctx.author.id))
             if result.get("success"):
                 streak = result["streak"]
-                affection = result["affection"]
-                gained = result["affection_gained"]
                 primos = result.get("primos_gained", 160)
                 pet_bonus = result.get("pet_bonus", 0)
                 pet_name = result.get("pet_name", "")
-                bonus_note = f"\n*(Đã cộng +{pet_bonus} 💎 từ thú cưng **{pet_name}**)*" if pet_bonus > 0 and pet_name else ""
+                bonus_note = f"\n*(Đã cộng **+{pet_bonus} 💎** từ thú cưng **{pet_name}**)*" if pet_bonus > 0 and pet_name else ""
 
                 embed = discord.Embed(
-                    title="💖 Điểm Danh Thành Công!",
-                    description=f"Ayaka rất vui vì hôm nay lại được gặp {ctx.author.mention}! 🌸\nCậu vừa nhận được **{gained} Điểm Hảo Cảm** và **{primos} 💎 Nguyên Thạch**.{bonus_note}",
-                    color=discord.Color.brand_red()
+                    title="🌸 Điểm Danh Thành Công!",
+                    description=f"Ayaka rất vui vì hôm nay lại được gặp {ctx.author.mention}!\nCậu vừa nhận được **{primos:,} 💎 Nguyên Thạch**.{bonus_note}",
+                    color=0xFFB7C5,
                 )
                 embed.add_field(name="🔥 Chuỗi Điểm Danh", value=f"**{streak} ngày**", inline=True)
-                embed.add_field(name="💖 Tổng Hảo Cảm", value=f"**{affection} trái tim**", inline=True)
+                embed.add_field(name="💎 Nhận Hôm Nay", value=f"**+{primos:,} Nguyên Thạch**", inline=True)
                 embed.set_thumbnail(url=ctx.author.display_avatar.url)
+                embed.set_footer(text="Reset vào 03:00 sáng mỗi ngày • Mua thú cưng ở !shop để tăng thưởng")
                 await ctx.reply(embed=embed)
             else:
                 await ctx.reply(f"❌ {result.get('msg')}")
@@ -413,12 +419,36 @@ class LevelCog(commands.Cog):
         if not res.get("success"):
             await ctx.reply(f"❌ {res.get('msg')}")
             return
+
         item = res["item"]
-        equip_note = " (và đã tự động trang bị luôn rồi!)" if item["type"] in ("theme", "pet") else ""
-        await ctx.reply(
-            f"✅ Chúc mừng {ctx.author.mention} đã mua **{item['name']}** với giá **{item['price']:,} 💎**{equip_note}\n"
-            f"💰 Số dư còn lại: **{res['balance']:,} 💎**"
+        itype = item["type"]
+        embed = discord.Embed(
+            title=f"✅ Giao Dịch Thành Công — {item.get('icon', '🛒')} {item['name']}",
+            color=0x7ED6A8,
         )
+        if itype == "pet":
+            daily_b = int(item.get("daily_bonus", 0) or 0)
+            trivia_b = int(item.get("trivia_bonus", 0) or 0)
+            embed.description = (
+                f"Chúc mừng {ctx.author.mention} đã nhận nuôi **{item['name']}** (**{item['price']:,} 💎**) và **tự động cho đi đồng hành**!\n\n"
+                f"• 🪪 **Hiển thị:** Trên thẻ **`!rank`** Discord & Sidebar **Web Dashboard**.\n"
+                f"• 💎 **Quyền lợi:** **+{daily_b} 💎** mỗi lần `!daily`"
+                + (f" và **+{trivia_b} 💎** khi thắng `!trivia`" if trivia_b > 0 else "")
+                + ".\n\n💡 *Hãy gõ **`!rank`** ngay để ngắm thú cưng mới trên thẻ của cậu nhé!*"
+            )
+        elif itype == "theme":
+            embed.description = (
+                f"Chúc mừng {ctx.author.mention} đã mở khóa nền thẻ **{item['name']}** (**{item['price']:,} 💎**) và **tự động trang bị**!\n\n"
+                "💡 *Gõ **`!rank`** ngay để xem giao diện thẻ cấp độ mới nhé!*"
+            )
+        else:
+            embed.description = (
+                f"Chúc mừng {ctx.author.mention} đã mua **{item['icon']} {item['name']}** (**{item['price']:,} 💎**)!\n"
+                "✨ *Vật phẩm đã vào túi đồ (`!bag`) và sẽ tự kích hoạt khi cậu chơi `!coinflip`, `!rps` hoặc `!wheel`.*"
+            )
+
+        embed.set_footer(text=f"Số dư còn lại: {res['balance']:,} Nguyên Thạch • Xem túi đồ: !bag")
+        await ctx.reply(embed=embed)
 
     @commands.command(name="bag", aliases=["inventory", "tuido", "kho"])
     async def view_bag(self, ctx):

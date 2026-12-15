@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kamisato Ayaka - Bảng Điều Khiển</title>
     <link rel="icon" type="image/jpeg" href="/assets/emojis/AyakaEmoji.jpg">
-    <link rel="stylesheet" href="style.css?v=5">
+    <link rel="stylesheet" href="style.css?v=6">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -27,6 +27,7 @@
                 <div class="sidebar-primo" id="user-primo-badge" style="display: none;">
                     <i class="fa-solid fa-gem"></i> <span id="sidebar-primo-count">0</span> Nguyên Thạch
                 </div>
+                <div class="sidebar-pet" id="user-pet-badge" style="display: none;"></div>
                 <div class="status-badge" id="login-badge">
                     <a href="/login" class="discord-login-link"><i class="fa-brands fa-discord"></i> Đăng nhập Discord</a>
                 </div>
@@ -38,9 +39,6 @@
             <nav class="sidebar-nav">
                 <button class="nav-btn active" onclick="switchTab('dashboard')" id="btn-tab-dashboard">
                     <i class="fa-solid fa-house"></i> Tổng Quan
-                </button>
-                <button class="nav-btn" onclick="switchTab('companion')" id="btn-tab-companion" style="display: none;">
-                    <i class="fa-solid fa-heart"></i> Đồng Hành
                 </button>
                 <button class="nav-btn" onclick="switchTab('schedule')" id="btn-tab-schedule">
                     <i class="fa-solid fa-clock"></i> Lịch Trình
@@ -131,33 +129,6 @@
                 </section>
             </div>
 
-            <!-- Tab: Đồng Hành (Companion - Ẩn tạm thời) -->
-            <div id="tab-companion" class="tab-pane">
-                <header class="tab-header">
-                    <h2><i class="fa-solid fa-heart"></i> Không Gian Đồng Hành</h2>
-                </header>
-                <section class="modules">
-                    <div class="card full-width glass companion-card">
-                        <div class="companion-header">
-                            <div>
-                                <h3>Mô hình Tương Tác</h3>
-                                <p class="companion-stats">Độ Hảo Cảm: <strong id="user-affection">0</strong> 💖 | Chuỗi: <strong id="user-streak">0</strong> ngày 🔥</p>
-                            </div>
-                            <button id="btn-daily-claim" class="btn-primary" onclick="claimDaily()"><i class="fa-solid fa-gift"></i> Điểm Danh Ngay</button>
-                        </div>
-                        <div id="pixel-art-wrapper">
-                            <div id="game-camera">
-                                <canvas id="game-map" width="960" height="640"></canvas>
-                                <div class="chat-bubble" id="ayaka-chat-bubble">
-                                    Chào mừng chủ nhân về nhà! 🌸
-                                </div>
-                                <div class="pixel-avatar" id="ayaka-pixel-avatar"></div>
-                            </div>
-                        </div>
-                    </div>
-                </section>
-            </div>
-
             <!-- Tab 2: Lịch Trình (Schedules) -->
             <div id="tab-schedule" class="tab-pane">
                 <header class="tab-header">
@@ -167,7 +138,14 @@
                     <div class="card full-width glass">
                         <div id="schedule-auth-hint" class="auth-hint-banner">
                             <i class="fa-brands fa-discord"></i>
-                            <span>Bạn cần <a href="/login">đăng nhập Discord</a> để tạo mới hoặc xóa lịch trình nhắc nhở.</span>
+                            <span>Bạn cần <a href="/login">đăng nhập Discord</a> để tạo mới, gửi thử hoặc xóa lịch trình nhắc nhở.</span>
+                        </div>
+                        <div class="system-alarms-panel" id="system-alarms-panel">
+                            <div class="system-alarms-head">
+                                <h3><i class="fa-solid fa-bell"></i> Báo Thức Tự Động Cố Định (UTC+7)</h3>
+                                <span class="bot-clock-pill" id="bot-vn-time">🕒 Đang đồng bộ giờ bot...</span>
+                            </div>
+                            <div id="system-alarms-list" class="system-alarms-grid"></div>
                         </div>
                         <div class="schedule-container">
                             <div class="schedule-form">
@@ -349,7 +327,7 @@
 
                 <div id="profile-auth-banner" class="auth-hint-banner">
                     <i class="fa-brands fa-discord"></i>
-                    <span>Hãy <a href="/login">đăng nhập Discord</a> để xem chuỗi điểm danh, tuỳ biến giao diện Web và mua sắm vật phẩm!</span>
+                    <span>Hãy <a href="/login">đăng nhập Discord</a> để xem thú cưng đồng hành, tùy biến Web và mua sắm vật phẩm bằng Nguyên Thạch!</span>
                 </div>
 
                 <section class="profile-stats-grid">
@@ -366,9 +344,9 @@
                         </button>
                     </div>
                     <div class="profile-stat-card glass">
-                        <span class="stat-label">💖 Độ Hảo Cảm</span>
-                        <strong id="prof-affection" class="stat-val">0</strong>
-                        <span class="stat-sub">Cùng Kamisato Ayaka</span>
+                        <span class="stat-label">🐾 Thú Cưng Đồng Hành</span>
+                        <strong id="prof-pet" class="stat-val stat-val-sm">Chưa có</strong>
+                        <span id="prof-pet-bonus" class="stat-sub">Nhận nuôi ở Cửa Hàng để tăng thưởng</span>
                     </div>
                     <div class="profile-stat-card glass">
                         <span class="stat-label">💎 Nguyên Thạch</span>
@@ -377,32 +355,78 @@
                     </div>
                 </section>
 
-                <div class="card full-width glass profile-section-card">
-                    <h2><i class="fa-solid fa-paintbrush"></i> Tuỳ Biến Hồ Sơ &amp; Chủ Đề Web</h2>
-                    <div class="profile-form-row">
-                        <label for="profile-display-name" class="profile-input-label">Tên hiển thị trên Web:</label>
-                        <input type="text" id="profile-display-name" maxlength="32" placeholder="Nhập biệt danh tối đa 32 ký tự (để trống dùng tên Discord)...">
-                        <button id="btn-save-profile" class="btn-primary profile-save-btn" type="button" onclick="saveWebProfile()">
-                            <i class="fa-solid fa-floppy-disk"></i> Lưu Tên
-                        </button>
+                <div class="profile-subtabs">
+                    <button id="subtab-btn-overview" class="profile-subtab-btn active" type="button" onclick="switchProfileSubTab('overview')">
+                        <i class="fa-solid fa-id-badge"></i> Hồ Sơ &amp; Đang Trang Bị
+                    </button>
+                    <button id="subtab-btn-shop" class="profile-subtab-btn" type="button" onclick="switchProfileSubTab('shop')">
+                        <i class="fa-solid fa-store"></i> Cửa Hàng Nguyên Thạch
+                    </button>
+                </div>
+
+                <div id="profile-sub-overview" class="profile-subpane active">
+                    <div class="card full-width glass profile-section-card">
+                        <h2><i class="fa-solid fa-sparkles"></i> Bộ Trang Bị Đang Sử Dụng</h2>
+                        <p class="profile-subhead">Mọi nền thẻ, thú cưng và buff cậu mua từ Cửa Hàng sẽ hiển thị tại đây và tự động kích hoạt trên Discord.</p>
+                        <div id="active-loadout-grid" class="loadout-grid"></div>
                     </div>
-                    <p class="profile-subhead">Chọn nhân vật chủ đề giao diện Web Dashboard (miễn phí):</p>
-                    <div id="web-theme-grid" class="web-theme-grid"></div>
+
+                    <div class="card full-width glass profile-section-card">
+                        <div class="section-head-split">
+                            <h2><i class="fa-solid fa-paintbrush"></i> Tùy Biến Giao Diện Web</h2>
+                            <span class="free-scope-badge">MIỄN PHÍ • Chỉ đổi giao diện Web</span>
+                        </div>
+                        <div class="profile-form-row">
+                            <label for="profile-display-name" class="profile-input-label">Tên hiển thị trên Web:</label>
+                            <input type="text" id="profile-display-name" maxlength="32" placeholder="Nhập biệt danh tối đa 32 ký tự (để trống dùng tên Discord)...">
+                            <button id="btn-save-profile" class="btn-primary profile-save-btn" type="button" onclick="saveWebProfile()">
+                                <i class="fa-solid fa-floppy-disk"></i> Lưu Tên
+                            </button>
+                        </div>
+                        <p class="profile-subhead">Chọn nhân vật chủ đề màu sắc cho trang Web Dashboard này (không tốn Nguyên Thạch):</p>
+                        <div id="web-theme-grid" class="web-theme-grid"></div>
+                    </div>
                 </div>
 
-                <div class="card full-width glass profile-section-card">
-                    <h2><i class="fa-solid fa-id-card"></i> Nền Thẻ Cấp Độ (!rank)</h2>
-                    <div id="shop-themes-grid" class="shop-grid"></div>
-                </div>
+                <div id="profile-sub-shop" class="profile-subpane">
+                    <div class="shop-toolbar glass">
+                        <div class="filter-buttons" id="shop-category-filters">
+                            <button class="filter-btn active" type="button" data-shop-cat="all" onclick="setShopCategoryFilter('all')">Tất cả</button>
+                            <button class="filter-btn" type="button" data-shop-cat="themes" onclick="setShopCategoryFilter('themes')">🎨 Nền Thẻ !rank</button>
+                            <button class="filter-btn" type="button" data-shop-cat="pets" onclick="setShopCategoryFilter('pets')">🐾 Thú Cưng</button>
+                            <button class="filter-btn" type="button" data-shop-cat="buffs" onclick="setShopCategoryFilter('buffs')">✨ Buff Minigame</button>
+                        </div>
+                        <div class="shop-balance-pill">
+                            <i class="fa-solid fa-gem"></i> Số dư: <strong id="shop-balance-badge">0</strong> 💎
+                        </div>
+                    </div>
 
-                <div class="card full-width glass profile-section-card">
-                    <h2><i class="fa-solid fa-paw"></i> Thú Cưng Đồng Hành (!daily / !trivia / !rank)</h2>
-                    <div id="shop-pets-grid" class="shop-grid"></div>
-                </div>
+                    <div class="card full-width glass profile-section-card" id="shop-sec-themes">
+                        <h2><i class="fa-solid fa-id-card"></i> Nền Thẻ Cấp Độ (!rank trên Discord)</h2>
+                        <div class="shop-explain-box">
+                            <i class="fa-solid fa-circle-info"></i>
+                            <span>Mua một lần, sở hữu vĩnh viễn và tự động trang bị làm ảnh nền khi cậu gõ <code>!rank</code> trên Discord.</span>
+                        </div>
+                        <div id="shop-themes-grid" class="shop-grid"></div>
+                    </div>
 
-                <div class="card full-width glass profile-section-card">
-                    <h2><i class="fa-solid fa-wand-sparkles"></i> Vật Phẩm Buff Minigame</h2>
-                    <div id="shop-buffs-grid" class="shop-grid"></div>
+                    <div class="card full-width glass profile-section-card" id="shop-sec-pets">
+                        <h2><i class="fa-solid fa-paw"></i> Thú Cưng Đồng Hành</h2>
+                        <div class="shop-explain-box">
+                            <i class="fa-solid fa-circle-info"></i>
+                            <span>Nhận nuôi xong sẽ <strong>tự động đi đồng hành</strong>: hiện badge bên trái Sidebar Web, gắn huy hiệu trên thẻ <code>!rank</code> và cộng thêm 💎 khi <code>!daily</code> / <code>!trivia</code>!</span>
+                        </div>
+                        <div id="shop-pets-grid" class="shop-grid"></div>
+                    </div>
+
+                    <div class="card full-width glass profile-section-card" id="shop-sec-buffs">
+                        <h2><i class="fa-solid fa-wand-sparkles"></i> Vật Phẩm Buff Minigame</h2>
+                        <div class="shop-explain-box">
+                            <i class="fa-solid fa-circle-info"></i>
+                            <span>Vật phẩm tiêu hao theo lượt chơi — tự động kích hoạt khi cậu cược <code>!coinflip</code>, <code>!rps</code> hoặc <code>!wheel</code> trên Discord.</span>
+                        </div>
+                        <div id="shop-buffs-grid" class="shop-grid"></div>
+                    </div>
                 </div>
             </div>
 
@@ -474,9 +498,8 @@
         </div>
     </div>
 
-    <!-- Thư viện Mini-Game & Gacha -->
-    <script src="game.js?v=4"></script>
-    <script src="gacha.js?v=4"></script>
-    <script src="app.js?v=14"></script>
+    <!-- Thư viện Gacha & App -->
+    <script src="gacha.js?v=5"></script>
+    <script src="app.js?v=15"></script>
 </body>
 </html>

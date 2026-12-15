@@ -1,16 +1,53 @@
 import discord
 from discord.ext import commands, tasks
-import psutil
-import platform
+import asyncio
 import datetime
 import logging
-import asyncio
+import platform
+import unicodedata
 from typing import Any, Optional
+
 import aiohttp
+import discord
+from discord.ext import commands, tasks
+import psutil
+
 from core import config
-from data.database import db_manager
+from core.concierge import strip_accents
+from data.database import db_manager, normalize_schedule_time
 
 logger = logging.getLogger("SysCog")
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+
+def find_news_channel(guild: Optional[discord.Guild]) -> Optional[discord.TextChannel]:
+    """Tìm kênh bản tin ưu tiên #bản-tin-hiệp-hội-yashiro (kể cả có emoji/prefix) -> fallback system_channel."""
+    if not guild or not getattr(guild, "me", None):
+        return None
+
+    sendable: list[tuple[str, str, discord.TextChannel]] = []
+    for ch in guild.text_channels:
+        perms = ch.permissions_for(guild.me)
+        if not perms.send_messages:
+            continue
+        nfc_name = unicodedata.normalize("NFC", ch.name).lower()
+        ascii_name = strip_accents(nfc_name)
+        sendable.append((nfc_name, ascii_name, ch))
+
+    for nfc_name, ascii_name, ch in sendable:
+        if nfc_name == "bản-tin-hiệp-hội-yashiro" or ascii_name == "ban tin hiep hoi yashiro":
+            return ch
+    for nfc_name, ascii_name, ch in sendable:
+        if "bản-tin-hiệp-hội-yashiro" in nfc_name or "hiệp-hội-yashiro" in nfc_name or "ban tin hiep hoi yashiro" in ascii_name:
+            return ch
+    for nfc_name, ascii_name, ch in sendable:
+        if "bản-tin" in nfc_name or "ban tin" in ascii_name:
+            return ch
+
+    sys_ch = getattr(guild, "system_channel", None)
+    if isinstance(sys_ch, discord.TextChannel) and sys_ch.permissions_for(guild.me).send_messages:
+        return sys_ch
+    return None
 
 # Toạ độ cố định (OpenWeatherMap không nhận diện được tên "District 1, ..." nên dùng lat/lon)
 HCM_LOCATIONS = [
@@ -40,11 +77,10 @@ class SysCog(commands.Cog):
     def cog_unload(self):
         self.daily_greeting.cancel()
 
-    @tasks.loop(minutes=1)
+    @tasks.loop(seconds=20)
     async def daily_greeting(self):
         try:
-            # Lấy giờ hiện tại (Việt Nam UTC+7)
-            now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))
+            now = datetime.datetime.now(VN_TZ)
             current_time_str = now.strftime("%H:%M")
             current_date_str = now.strftime("%d/%m/%Y")
 
@@ -52,23 +88,46 @@ class SysCog(commands.Cog):
             if key == self._last_checked_key:
                 return
             self._last_checked_key = key
-            
-            # Lấy tất cả lịch trình
+
+            # Lấy tất cả lịch trình tùy chỉnh
             schedules = await db_manager.get_schedules()
-            
             for schedule in schedules:
-                if schedule['time_str'] == current_time_str:
-                    # Kích hoạt chạy nhắc nhở tùy chỉnh
+                sched_time = normalize_schedule_time(str(schedule.get("time_str") or ""))
+                if sched_time == current_time_str:
                     asyncio.create_task(self._process_single_schedule(schedule))
-                    
-            # --- Báo thức Cố định 6h sáng (Ngày tháng & Thời tiết mặc định) ---
+
+            # --- Báo thức cố định 06:00 sáng & 22:00 tối (UTC+7) ---
             if current_time_str == "06:00":
                 asyncio.create_task(self._run_6am_greeting(current_date_str))
+            elif current_time_str == "22:00":
+                asyncio.create_task(self._run_10pm_goodnight(current_date_str))
         except Exception as e:
             logger.error(f"Lỗi trong vòng lặp daily_greeting: {e}")
-                
-    async def _run_6am_greeting(self, date_str: str):
-        # Lấy thời tiết TP.HCM và các khu vực lân cận (dùng toạ độ cho chính xác, không phụ thuộc tên)
+
+    async def _send_guild_news_embed(self, embed: discord.Embed, label: str) -> list[dict[str, Any]]:
+        """Gửi bản tin định kỳ vào kênh #bản-tin-hiệp-hội-yashiro ở các server và trả về kết quả."""
+        results: list[dict[str, Any]] = []
+        for guild in self.bot.guilds:
+            target_channel = find_news_channel(guild)
+            if not target_channel:
+                logger.warning(f"[{label}] Không tìm thấy kênh gửi tin hợp lệ ở server '{guild.name}' ({guild.id}).")
+                results.append({"guild": guild.name, "channel": None, "ok": False, "error": "Không tìm thấy kênh bản tin / thiếu quyền Send Messages"})
+                continue
+
+            perms = target_channel.permissions_for(guild.me)
+            if not perms.embed_links:
+                logger.warning(f"[{label}] Bot thiếu quyền Embed Links tại #{target_channel.name} ({guild.name}).")
+
+            try:
+                await target_channel.send(embed=embed)
+                logger.info(f"[{label}] Đã gửi bản tin tới #{target_channel.name} ({guild.name}).")
+                results.append({"guild": guild.name, "channel": f"#{target_channel.name}", "ok": True, "error": ""})
+            except Exception as exc:
+                logger.error(f"[{label}] Lỗi gửi bản tin tại #{target_channel.name} ({guild.name}): {exc}")
+                results.append({"guild": guild.name, "channel": f"#{target_channel.name}", "ok": False, "error": str(exc)})
+        return results
+
+    async def _run_6am_greeting(self, date_str: str) -> list[dict[str, Any]]:
         results = await asyncio.gather(*[
             self.fetch_weather(name, lat=lat, lon=lon) for name, lat, lon in HCM_LOCATIONS
         ])
@@ -86,15 +145,51 @@ class SysCog(commands.Cog):
             color=0xFFB7C5,
         )
         embed.set_footer(text="Bản tin tự động lúc 06:00 • Kamisato Ayaka")
+        return await self._send_guild_news_embed(embed, "06:00 Greeting")
 
-        # Tìm kênh bản-tin-hiệp-hội-yashiro ở tất cả các server
+    async def _run_10pm_goodnight(self, date_str: str) -> list[dict[str, Any]]:
+        embed = discord.Embed(
+            title=f"🌙 Nhắc Nhở Đi Ngủ 22:00 — {date_str}",
+            description=(
+                "Đã **22:00 tối** rồi đó các Nhà Lữ Hành ơi~ ✨\n"
+                "Hãy tranh thủ tiêu nốt **Nhựa / Sức Mạnh Khai Phá / Pin**, làm nốt Ủy Thác hoặc **`!daily`** (nếu chưa nhận), "
+                "rồi tắt máy đi ngủ sớm để giữ gìn sức khỏe nhé! Chúc cả nhà ngủ thật ngon~ 🌸❄️"
+            ),
+            color=0x6366F1,
+        )
+        embed.set_footer(text="Nhắc nhở tự động lúc 22:00 • Kamisato Ayaka")
+        return await self._send_guild_news_embed(embed, "22:00 Goodnight")
+
+    def get_builtin_alarms_status(self) -> dict[str, Any]:
+        """Trả về đồng hồ bot (UTC+7) và trạng thái kênh nhận cho 2 báo thức 06:00 & 22:00."""
+        now = datetime.datetime.now(VN_TZ)
+        targets = []
         for guild in self.bot.guilds:
-            target_channel = discord.utils.get(guild.text_channels, name="bản-tin-hiệp-hội-yashiro")
-            if target_channel:
-                try:
-                    await target_channel.send(embed=embed)
-                except Exception:
-                    pass
+            ch = find_news_channel(guild)
+            targets.append({
+                "guild": guild.name,
+                "channel": f"#{ch.name}" if ch else "Chưa tìm thấy kênh bản tin",
+                "ok": bool(ch),
+            })
+
+        return {
+            "bot_time": now.strftime("%H:%M (%d/%m/%Y)"),
+            "loop_running": self.daily_greeting.is_running(),
+            "alarms": [
+                {
+                    "kind": "6am",
+                    "time_str": "06:00",
+                    "title": "Chào buổi sáng & Thời tiết TP.HCM",
+                    "targets": targets,
+                },
+                {
+                    "kind": "10pm",
+                    "time_str": "22:00",
+                    "title": "Nhắc nhở đi ngủ & kiểm tra Nhựa/Daily",
+                    "targets": targets,
+                },
+            ],
+        }
 
     async def _get_json(self, session: aiohttp.ClientSession, url: str, params: Optional[dict[str, Any]] = None, retries: int = 2):
         """GET JSON có timeout + thử lại, trả về None nếu thất bại."""
@@ -150,19 +245,27 @@ class SysCog(commands.Cog):
                 return f"{desc}, {round(cur['temperature_2m'])}°C, độ ẩm {cur['relative_humidity_2m']}%"
         return ""
 
-    async def _process_single_schedule(self, schedule: dict):
+    async def _process_single_schedule(self, schedule: dict) -> dict[str, Any]:
         guild_id = schedule['guild_id']
         channel_id = schedule['channel_id']
         user_prompt = schedule['prompt']
         location = schedule.get('weather_location', '')
-        time_str = schedule['time_str']
+        time_str = normalize_schedule_time(str(schedule.get('time_str') or "")) or str(schedule.get('time_str') or "")
 
         guild = self.bot.get_guild(int(guild_id))
         if not guild:
-            return
+            logger.warning(f"[Schedule #{schedule.get('id')}] Không tìm thấy server ID {guild_id}.")
+            return {"ok": False, "guild": str(guild_id), "channel": str(channel_id), "error": "Không tìm thấy máy chủ."}
+
         channel = guild.get_channel(int(channel_id))
-        if not channel:
-            return
+        if not isinstance(channel, discord.TextChannel):
+            logger.warning(f"[Schedule #{schedule.get('id')}] Không tìm thấy kênh văn bản ID {channel_id} trong {guild.name}.")
+            return {"ok": False, "guild": guild.name, "channel": str(channel_id), "error": "Kênh thông báo không còn tồn tại."}
+
+        perms = channel.permissions_for(guild.me)
+        if not perms.send_messages:
+            logger.warning(f"[Schedule #{schedule.get('id')}] Thiếu quyền gửi tin tại #{channel.name} ({guild.name}).")
+            return {"ok": False, "guild": guild.name, "channel": f"#{channel.name}", "error": "Bot thiếu quyền Send Messages."}
 
         weather_info = ""
         if location:
@@ -177,8 +280,42 @@ class SysCog(commands.Cog):
         embed.set_footer(text="Quản lý lịch trình tại Web Dashboard • Kamisato Ayaka")
         try:
             await channel.send(embed=embed)
+            logger.info(f"[Schedule #{schedule.get('id')}] Đã gửi nhắc nhở lúc {time_str} tới #{channel.name} ({guild.name}).")
+            return {"ok": True, "guild": guild.name, "channel": f"#{channel.name}", "error": ""}
         except Exception as inner_e:
             logger.error(f"Lỗi gửi tin nhắn schedule: {inner_e}")
+            return {"ok": False, "guild": guild.name, "channel": f"#{channel.name}", "error": str(inner_e)}
+
+    @commands.command(name="testalarm")
+    @commands.is_owner()
+    async def test_alarm(self, ctx: commands.Context, mode: str = "10pm"):
+        """[Chỉ chủ bot] Gửi thử bản tin cố định 06:00 hoặc 22:00 vào kênh bản tin."""
+        date_str = datetime.datetime.now(VN_TZ).strftime("%d/%m/%Y")
+        mode_key = (mode or "10pm").strip().lower()
+        summary: list[str] = []
+
+        if mode_key in ("6am", "06:00", "morning", "all"):
+            res_6am = await self._run_6am_greeting(date_str)
+            for item in res_6am:
+                status = f"✅ {item['channel']}" if item["ok"] else f"❌ {item['error']}"
+                summary.append(f"• **06:00 ({item['guild']}):** {status}")
+
+        if mode_key in ("10pm", "22:00", "night", "sleep", "all"):
+            res_10pm = await self._run_10pm_goodnight(date_str)
+            for item in res_10pm:
+                status = f"✅ {item['channel']}" if item["ok"] else f"❌ {item['error']}"
+                summary.append(f"• **22:00 ({item['guild']}):** {status}")
+
+        if not summary:
+            await ctx.reply("⏰ Cách dùng: `!testalarm 6am`, `!testalarm 10pm`, hoặc `!testalarm all`")
+            return
+
+        await ctx.reply("🔔 **Kết quả gửi thử báo thức vào kênh bản tin:**\n" + "\n".join(summary))
+
+    @test_alarm.error
+    async def test_alarm_error(self, ctx: commands.Context, error: commands.CommandError):
+        if isinstance(error, commands.NotOwner):
+            await ctx.reply("🌸 Lệnh `!testalarm` chỉ dành riêng cho chủ sở hữu bot thôi cậu nhé!")
 
     @daily_greeting.before_loop
     async def before_daily_greeting(self):
@@ -256,7 +393,7 @@ class HelpSelect(discord.ui.Select):
                 "• `!reminders` / `!delremind <id>`: Xem hoặc hủy lời nhắc của bạn.\n"
                 "• `!tempvoice setup` (`off`, `status`): Tạo kênh Hub tự mở phòng thoại riêng.\n"
                 "• `!vname`, `!vlimit`, `!vlock`, `!vunlock`: Chủ phòng thoại tự đổi tên, giới hạn & khóa phòng.\n"
-                "• `@Kamisato Ayaka <từ khóa>`: Gọi nhanh hướng dẫn theo chủ đề."
+                "• `@Kamisato Ayaka <câu hỏi>`: Hỏi hướng dẫn Server & kiến thức game HoYoverse (nhân vật, reset, nhựa, pity)."
             )
         elif self.values[0] == "music":
             embed.title = "🎵 Trợ Giúp Âm Nhạc"
@@ -286,7 +423,7 @@ class HelpSelect(discord.ui.Select):
             embed.description = (
                 "• Tương tác (nhắn tin) trong server sẽ giúp cậu nhận được EXP.\n"
                 "• `!rank [@user]` (`!level`, `!capdo`): Xem Thẻ Cấp Độ kèm nền & thú cưng.\n"
-                "• `!daily` (`!diemdanh`): Điểm danh hằng ngày nhận Hảo Cảm + 160 💎.\n"
+                "• `!daily` (`!diemdanh`): Điểm danh hằng ngày nhận **160 💎** (+thưởng thú cưng) & duy trì chuỗi.\n"
                 "• `!monthly` (`!thang`): Nhận quà hằng tháng + 1600 💎.\n"
                 "• `!give @bạn <số_lượng>` (`!tang`): Tặng Nguyên Thạch (tối đa 500 💎/tháng/người).\n"
                 "• `!shop` (`!cuahang`), `!buy <mã>`, `!bag`, `!equip <mã>`: Mua & đổi nền thẻ, thú cưng, buff.\n"

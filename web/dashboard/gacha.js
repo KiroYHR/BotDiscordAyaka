@@ -302,6 +302,7 @@ async function rollGachaWeb(count) {
         if (data.success) {
             showGachaResultModal(data, count);
             loadGachaCollection();
+            if (typeof window.fetchUserProfile === 'function') window.fetchUserProfile();
         } else {
             showUiMessage('Không Thể Cầu Nguyện', data.msg || 'Không thể thực hiện cầu nguyện.');
         }
@@ -355,11 +356,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 const res = await fetch('/api/daily', { method: 'POST' });
                 const data = await res.json();
                 if (data.success) {
+                    const petNote = data.pet_bonus > 0 ? ` (+${data.pet_bonus} 💎 từ ${data.pet_name})` : '';
                     showUiMessage(
                         'Điểm Danh Thành Công 🌸',
-                        `Cậu nhận được ${data.primos_gained} 💎 Nguyên Thạch và ${data.affection_gained} 💖 Hảo Cảm (Chuỗi: ${data.streak} ngày).`
+                        `Cậu nhận được ${data.primos_gained} 💎 Nguyên Thạch${petNote}! Chuỗi hiện tại: ${data.streak} ngày 🔥.`
                     );
                     loadGachaCollection();
+                    if (typeof window.fetchUserProfile === 'function') window.fetchUserProfile();
                 } else {
                     showUiMessage('Thông Báo', data.msg);
                 }
@@ -380,6 +383,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (data.success) {
                     showUiMessage('Quà Tháng Thành Công 🎁', `Cậu nhận được ${data.primos_gained} 💎 quà ưu đãi hằng tháng!`);
                     loadGachaCollection();
+                    if (typeof window.fetchUserProfile === 'function') window.fetchUserProfile();
                 } else {
                     showUiMessage('Thông Báo', data.msg);
                 }
