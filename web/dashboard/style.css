@@ -218,6 +218,7 @@ body {
 .nav-btn.active {
     background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
     color: white;
+    text-shadow: 0 1px 3px rgba(15, 23, 42, 0.38);
     box-shadow: 0 4px 15px rgba(138, 203, 235, 0.4);
 }
 .nav-btn.active:hover { transform: none; color: white; }
@@ -441,7 +442,7 @@ body {
 .form-group { margin-bottom: 12px; }
 .form-group label { display: block; font-size: 0.9em; font-weight: 600; color: var(--accent-text); margin-bottom: 5px; }
 .form-group select, .form-group input, .form-group textarea { width: 100%; padding: 8px 12px; border: 1px solid rgba(138, 180, 248, 0.3); border-radius: 8px; font-family: 'Inter', sans-serif; }
-.btn-primary { background: linear-gradient(135deg, var(--primary-color), var(--secondary-color)); color: white; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: bold; width: 100%; transition: opacity 0.3s; }
+.btn-primary { background: linear-gradient(135deg, var(--primary-color), var(--secondary-color)); color: white; text-shadow: 0 1px 3px rgba(15, 23, 42, 0.38); border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: bold; width: 100%; transition: opacity 0.3s; }
 .btn-primary:hover { opacity: 0.9; }
 .schedule-item { background: white; padding: 12px; border-radius: 8px; margin-bottom: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); display: flex; justify-content: space-between; align-items: center; }
 .schedule-item .info h4 { margin: 0 0 5px 0; color: var(--primary-color); }
@@ -1836,6 +1837,7 @@ body.dark-mode .btn-mini-accent {
 .profile-subtab-btn.active {
     background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
     color: #fff;
+    text-shadow: 0 1px 3px rgba(15, 23, 42, 0.38);
     border-color: transparent;
     box-shadow: 0 4px 14px rgba(138, 203, 235, 0.4);
 }
