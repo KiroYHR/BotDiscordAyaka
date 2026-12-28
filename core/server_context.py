@@ -1,5 +1,6 @@
 """Đọc ngữ cảnh thời gian thực đa máy chủ (hỗ trợ cả server nhỏ lẫn cộng đồng lớn)."""
 
+import datetime
 import logging
 import time
 from typing import Any, Optional
@@ -11,9 +12,27 @@ from core.guardrails import has_phrase, strip_accents
 
 logger = logging.getLogger("AyakaServerContext")
 
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+_WEEKDAYS_VI = (
+    "Thứ Hai",
+    "Thứ Ba",
+    "Thứ Tư",
+    "Thứ Năm",
+    "Thứ Sáu",
+    "Thứ Bảy",
+    "Chủ Nhật",
+)
+
 _PRESENCE_TTL_SEC = 60.0
 # {guild_id: (timestamp, online_count, member_count)}
 _PRESENCE_CACHE: dict[int, tuple[float, int, int]] = {}
+
+
+def format_vietnam_datetime(now_vn: Optional[datetime.datetime] = None) -> str:
+    """Định dạng thứ, ngày, tháng, năm & giờ hiện tại theo múi giờ Việt Nam (UTC+7)."""
+    dt = (now_vn or datetime.datetime.now(VN_TZ)).astimezone(VN_TZ)
+    weekday = _WEEKDAYS_VI[dt.weekday()]
+    return f"{weekday}, {dt.strftime('%d/%m/%Y — %H:%M')} (UTC+7)"
 
 
 def clear_presence_cache() -> None:
@@ -197,9 +216,10 @@ async def collect_server_snapshot(
 
 
 def format_context_for_prompt(snapshot: dict[str, Any]) -> str:
-    """Định dạng ngữ cảnh server ngắn gọn để đưa vào System Prompt của AI."""
+    """Định dạng thời gian thực Việt Nam & ngữ cảnh server ngắn gọn để đưa vào System Prompt của AI."""
+    now_line = f"- Thời gian hiện tại (Việt Nam UTC+7): {format_vietnam_datetime()}"
     if not snapshot.get("has_guild"):
-        return "Người dùng đang nhắn tin riêng (DM) nên không có thông tin kênh server cụ thể."
+        return f"{now_line}\n- Người dùng đang nhắn tin riêng (DM) nên không có thông tin kênh server cụ thể."
 
     online_txt = (
         f"{snapshot['online_count']} người đang online"
@@ -207,6 +227,7 @@ def format_context_for_prompt(snapshot: dict[str, Any]) -> str:
         else "chưa rõ số người online"
     )
     lines = [
+        now_line,
         f"- Tên server: {snapshot['guild_name']}",
         f"- Thành viên: {snapshot['member_count']} ({online_txt})",
     ]

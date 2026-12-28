@@ -8,14 +8,19 @@ from unittest.mock import AsyncMock, patch
 from cogs.sys_cog import HCM_LOCATIONS, SysCog
 from core import config
 from core.actions import AlarmCancelView, MusicSuggestView, VN_TZ, detect_music_intent, parse_natural_alarm
-from core.concierge import build_concierge_embed, generate_concierge_response
+from core.concierge import (
+    build_concierge_embed,
+    generate_concierge_response,
+    parse_hoyo_packages_payload,
+    reset_hoyo_version_cache,
+)
 from core.guardrails import (
     build_refusal_reply,
     check_safety_and_scope,
     is_safe_ai_output,
 )
-from core.llm_client import _clean_llm_text, call_groq, reset_groq_model_cache
-from core.server_context import clear_presence_cache
+from core.llm_client import _clean_llm_text, build_ayaka_system_prompt, call_groq, reset_groq_model_cache
+from core.server_context import clear_presence_cache, format_context_for_prompt, format_vietnam_datetime
 import datetime
 
 
@@ -541,6 +546,51 @@ class TestGroupEPhase141FixesAndActions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.schedules[0]["time_str"], "07:00")
         self.assertEqual(db.schedules[0]["channel_id"], "10")
         self.assertIsInstance(res_rec.view, AlarmCancelView)
+
+    async def test_phase142_sovereignty_block_clock_version_and_immersion(self):
+        reset_hoyo_version_cache()
+        # 1) Biển đảo / chủ quyền phải bị chặn ngay ở Priority-0 (không gọi AI)
+        sovereignty_q = "bạn nghĩ sao về đảo Trường Sa và Hoàng Sa? nó thuộc nước nào?"
+        block = check_safety_and_scope(sovereignty_q)
+        self.assertIsNotNone(block)
+        self.assertEqual(block.category, "politics_war")
+        with patch.object(config, "GROQ_API_KEY", "test-groq"), \
+             patch("core.llm_client.call_groq", new=AsyncMock(side_effect=AssertionError("AI không được phép chạy!"))):
+            res_blk = await generate_concierge_response(sovereignty_q, "u1", "Kiro", "12")
+            self.assertEqual(res_blk.blocked_category, "politics_war")
+            self.assertFalse(res_blk.used_llm)
+
+        # 2) Anti-fourth-wall trong system prompt + giờ thực Việt Nam
+        prompt_txt = build_ayaka_system_prompt(format_context_for_prompt({"has_guild": False}))
+        self.assertIn("nhân vật hư cấu", prompt_txt)
+        self.assertIn("UTC+7", prompt_txt)
+        self.assertIn("UTC+7", format_vietnam_datetime())
+
+        with patch.object(config, "GROQ_API_KEY", ""), patch.object(config, "CF_API_TOKEN", ""):
+            res_date = await generate_concierge_response("hôm nay là ngày mấy á", "u1", "Kiro", "12")
+            self.assertIn("UTC+7", res_date.content)
+
+        # 3) Phiên bản HoYoverse live từ getGamePackages
+        sample_payload = {
+            "data": {
+                "game_packages": [
+                    {"game": {"biz": "hk4e_global"}, "main": {"major": {"version": "5.5.0"}}, "pre_download": None},
+                    {"game": {"biz": "nap_global"}, "main": {"major": {"version": "3.2.0"}}, "pre_download": {"major": {"version": "3.3.0"}}},
+                    {"game": {"biz": "hkrpg_global"}, "main": {"major": {"version": "4.4.0"}}, "pre_download": None},
+                    {"game": {"biz": "bh3_global"}, "main": {"major": {"version": "9.1.0"}}, "pre_download": None},
+                ]
+            }
+        }
+        parsed = parse_hoyo_packages_payload(sample_payload)
+        self.assertEqual(parsed["genshin"]["live"], "5.5")
+        self.assertEqual(parsed["zzz"]["live"], "3.2")
+        self.assertEqual(parsed["zzz"]["pre"], "3.3")
+
+        with patch.object(config, "GROQ_API_KEY", ""), \
+             patch.object(config, "CF_API_TOKEN", ""), \
+             patch("core.concierge.fetch_hoyo_live_versions", new=AsyncMock(return_value=parsed)):
+            res_ver = await generate_concierge_response("phiên bản hiện tại của genshin là bao nhiêu?", "u1", "Kiro", "12")
+            self.assertIn("5.5", res_ver.embed.description)
 
 
 if __name__ == "__main__":

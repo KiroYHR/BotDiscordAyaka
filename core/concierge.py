@@ -4,8 +4,10 @@ from dataclasses import dataclass
 import json
 import os
 import random
+import time
 from typing import Any, Optional
 
+import aiohttp
 import discord
 
 from core import config
@@ -26,14 +28,131 @@ from core.server_context import (
     answer_natural_server_question,
     collect_server_snapshot,
     format_context_for_prompt,
+    format_vietnam_datetime,
 )
 
 __all__ = [
     "ConciergeResult",
     "build_concierge_embed",
+    "fetch_hoyo_live_versions",
+    "format_hoyo_versions_text",
     "generate_concierge_response",
+    "reset_hoyo_version_cache",
     "strip_accents",
 ]
+
+HOYO_PACKAGES_URL = "https://sg-hyp-api.hoyoverse.com/hyp/hyp-connect/api/getGamePackages?launcher_id=VYTpXlbWo8"
+_HOYO_BIZ_MAP = {
+    "hk4e_global": ("genshin", "Genshin Impact", "🌍"),
+    "hkrpg_global": ("hsr", "Honkai: Star Rail", "🚂"),
+    "nap_global": ("zzz", "Zenless Zone Zero", "📼"),
+    "bh3_global": ("hi3", "Honkai Impact 3rd", "⚔️"),
+}
+_HOYO_VERSION_TTL_SEC = 21600.0  # 6 giờ
+_HOYO_VERSION_CACHE: tuple[float, dict[str, dict[str, str]]] = (0.0, {})
+
+_DATE_QUERY_KWS = (
+    "hom nay ngay may",
+    "hom nay la ngay may",
+    "ngay may roi",
+    "hom nay thu may",
+    "hom nay la thu may",
+    "bay gio may gio",
+    "may gio roi",
+    "thoi gian hien tai",
+)
+_VERSION_QUERY_KWS = (
+    "phien ban",
+    "version",
+    "ver may",
+    "ban cap nhat",
+    "update moi nhat",
+    "ban moi nhat",
+    "dang ban may",
+    "tai truoc",
+    "pre download",
+)
+
+
+def reset_hoyo_version_cache() -> None:
+    global _HOYO_VERSION_CACHE
+    _HOYO_VERSION_CACHE = (0.0, {})
+
+
+def _format_version(ver: str) -> str:
+    parts = (ver or "").strip().split(".")
+    if len(parts) == 3 and parts[2] == "0":
+        return f"{parts[0]}.{parts[1]}"
+    return ".".join(parts)
+
+
+def parse_hoyo_packages_payload(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Chuyển JSON từ HoYoverse Launcher API thành dict phiên bản trực tiếp theo từng game."""
+    parsed: dict[str, dict[str, str]] = {}
+    for pkg in (payload.get("data") or {}).get("game_packages") or []:
+        biz = str((pkg.get("game") or {}).get("biz") or "")
+        meta = _HOYO_BIZ_MAP.get(biz)
+        if not meta or meta[0] in parsed:
+            continue
+        key, title, emoji = meta
+        live_raw = str(((pkg.get("main") or {}).get("major") or {}).get("version") or "").strip()
+        pre_raw = str(((pkg.get("pre_download") or {}).get("major") or {}).get("version") or "").strip()
+        if not live_raw:
+            continue
+        parsed[key] = {
+            "title": title,
+            "emoji": emoji,
+            "live": _format_version(live_raw),
+            "pre": _format_version(pre_raw) if pre_raw else "",
+        }
+    return parsed
+
+
+async def fetch_hoyo_live_versions() -> dict[str, dict[str, str]]:
+    """Lấy phiên bản chính thức đang chạy của Genshin, HSR, ZZZ, HI3 (cache 6 giờ)."""
+    global _HOYO_VERSION_CACHE
+    now = time.time()
+    cached_at, cached_data = _HOYO_VERSION_CACHE
+    if cached_data and (now - cached_at) < _HOYO_VERSION_TTL_SEC:
+        return dict(cached_data)
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(
+                HOYO_PACKAGES_URL,
+                headers={"User-Agent": "AyakaDiscordBot/1.0"},
+                timeout=aiohttp.ClientTimeout(total=6.0),
+            ) as resp:
+                if resp.status == 200:
+                    parsed = parse_hoyo_packages_payload(await resp.json())
+                    if parsed:
+                        _HOYO_VERSION_CACHE = (now, parsed)
+                        return dict(parsed)
+    except Exception:
+        pass
+    return dict(cached_data)
+
+
+def format_hoyo_versions_text(versions: dict[str, dict[str, str]], norm_query: str = "") -> str:
+    if not versions:
+        return ""
+    game_filters = (
+        ("genshin", ("genshin", "gs", "gi")),
+        ("hsr", ("hsr", "star rail", "honkai star rail")),
+        ("zzz", ("zzz", "zenless")),
+        ("hi3", ("hi3", "honkai impact")),
+    )
+    selected_keys = [k for k, kws in game_filters if any(has_phrase(norm_query, kw) for kw in kws)]
+    keys_to_show = selected_keys or ["genshin", "hsr", "zzz", "hi3"]
+
+    lines: list[str] = []
+    for key in keys_to_show:
+        info = versions.get(key)
+        if not info:
+            continue
+        pre_txt = f" *(đã mở tải trước **{info['pre']}**)*" if info.get("pre") else ""
+        lines.append(f"• {info['emoji']} **{info['title']}:** phiên bản **`{info['live']}`**{pre_txt}")
+    return "\n".join(lines)
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHARACTERS_FILE = os.path.join(ROOT_DIR, "data", "characters.json")
@@ -874,7 +993,15 @@ async def generate_concierge_response(
 
     norm = strip_accents(text)
 
-    # TẦNG 1B: Gợi ý / phát nhạc tự nhiên bằng YouTube Music + nút phát 1 chạm
+    # TẦNG 1B: Kiểm tra hỏi phiên bản game HoYoverse trực tiếp (official Launcher API) & giờ/ngày thực tế
+    asks_version = any(has_phrase(norm, kw) for kw in _VERSION_QUERY_KWS)
+    asks_date = any(has_phrase(norm, kw) for kw in _DATE_QUERY_KWS)
+    version_text = ""
+    if asks_version:
+        live_versions = await fetch_hoyo_live_versions()
+        version_text = format_hoyo_versions_text(live_versions, norm)
+
+    # TẦNG 1C: Gợi ý / phát nhạc tự nhiên bằng YouTube Music + nút phát 1 chạm
     music_intent = detect_music_intent(text)
     music_tracks: list[dict[str, str]] = []
     music_view: Optional[discord.ui.View] = None
@@ -899,17 +1026,26 @@ async def generate_concierge_response(
                 "Hãy giới thiệu tự nhiên các bài hát thật trên và nhắc cậu bấm nút ▶️ ngay bên dưới (hoặc vào kênh thoại trước rồi bấm) để Ayaka phát!"
             )
 
-    # TẦNG 1C: Đọc ngữ cảnh live của server & chuẩn bị fact xác thực
+    # TẦNG 1D: Đọc ngữ cảnh live của server & chuẩn bị fact xác thực
     snapshot = await collect_server_snapshot(guild, bot)
     server_answer = answer_natural_server_question(norm, snapshot)
 
     # TẦNG 2: Hybrid LLM miễn phí (Groq -> Cloudflare) + nhớ 5–6 lượt trong bảng chat_history
     if has_any_llm_key() and norm:
         fact_context, companion_embed, is_server_topic = _extract_grounding_facts(norm, server_answer)
+        extra_facts: list[str] = []
+        if version_text:
+            extra_facts.append(f"[PHIÊN BẢN CHÍNH THỨC HOYOVERSE HIỆN TẠI (Global Launcher API)]:\n{version_text}")
+            companion_embed = None
+        if asks_date:
+            extra_facts.append(f"[NGÀY GIỜ VIỆT NAM THỰC TẾ]: {format_vietnam_datetime()}")
+            companion_embed = None
         if music_fact:
-            fact_context = f"{music_fact}\n\n{fact_context}".strip()
+            extra_facts.append(music_fact)
             companion_embed = None
             is_server_topic = False
+        if extra_facts:
+            fact_context = ("\n\n".join(extra_facts) + ("\n\n" + fact_context if fact_context else "")).strip()
         session_key = f"ayaka:{channel_id}:{user_id}"
         history: list[dict[str, str]] = []
         if db and hasattr(db, "get_chat_history"):
@@ -937,6 +1073,21 @@ async def generate_concierge_response(
                 used_llm=True,
                 view=music_view,
             )
+
+    if version_text:
+        embed = discord.Embed(
+            title="🆕 Phiên Bản HoYoverse Hiện Tại (Global)",
+            description=version_text,
+            color=0x48C9B0,
+        )
+        embed.set_footer(text="Dữ liệu trực tiếp từ HoYoverse Launcher • Cache 6 giờ")
+        return ConciergeResult(embed=embed, show_dashboard_btn=False)
+
+    if asks_date:
+        return ConciergeResult(
+            content=f"🌸 Hôm nay là **{format_vietnam_datetime()}** nha cậu! Đừng quên `!daily` nhận Nguyên Thạch nếu chưa điểm danh nhé~ 🍵",
+            show_dashboard_btn=False,
+        )
 
     # Fallback đẹp riêng cho ý định nhạc nếu LLM chưa sẵn sàng
     if music_intent:
