@@ -45,6 +45,7 @@ class AyakaDatabase:
         self.db_url = os.getenv("DATABASE_URL")
         self.pool = None
         self._ram_chat_history: dict[str, list[dict[str, str]]] = {}
+        self._ram_seen_giftcodes: dict[str, set[str]] = {}
 
     async def init_db(self):
         """Khởi tạo database và các bảng nếu chưa có."""
@@ -185,6 +186,16 @@ class AyakaDatabase:
                     )
                 ''')
 
+                # Bảng Giftcode đã gửi thông báo tự động (chống trùng khi Render restart)
+                await db.execute('''
+                    CREATE TABLE IF NOT EXISTS seen_giftcodes (
+                        game TEXT NOT NULL,
+                        code TEXT NOT NULL,
+                        seen_at REAL DEFAULT 0,
+                        PRIMARY KEY (game, code)
+                    )
+                ''')
+
                 # Bật Row-Level Security (RLS) để khóa truy cập công khai qua Supabase API
                 for table in (
                     "users",
@@ -197,6 +208,7 @@ class AyakaDatabase:
                     "user_inventory",
                     "give_transfers",
                     "reminders",
+                    "seen_giftcodes",
                 ):
                     try:
                         await db.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
@@ -205,6 +217,43 @@ class AyakaDatabase:
             logger.info("Đã kết nối và khởi tạo Database PostgreSQL thành công!")
         except Exception as e:
             logger.error(f"Lỗi khởi tạo Database PostgreSQL: {e}")
+
+    # --- Các hàm lưu Giftcode đã thông báo (tự động báo code mới mỗi 60 phút) ---
+    async def get_seen_giftcodes(self, game: str) -> set[str]:
+        """Lấy tập mã Giftcode (viết hoa) đã ghi nhận cho từng game HoYoverse."""
+        gkey = str(game or "").strip().lower()
+        if not self.pool:
+            return set(self._ram_seen_giftcodes.get(gkey, set()))
+        try:
+            async with self.pool.acquire() as db:
+                rows = await db.fetch('SELECT code FROM seen_giftcodes WHERE game = $1', gkey)
+                return {str(r["code"]).upper() for r in rows}
+        except Exception as e:
+            logger.error(f"Lỗi get_seen_giftcodes({gkey}): {e}")
+            return set(self._ram_seen_giftcodes.get(gkey, set()))
+
+    async def mark_giftcodes_seen(self, game: str, codes: list[str]) -> None:
+        """Ghi nhận các mã Giftcode đã xử lý để không bao giờ gửi trùng."""
+        gkey = str(game or "").strip().lower()
+        clean_codes = sorted({str(c).strip().upper() for c in codes if str(c).strip()})
+        if not clean_codes:
+            return
+        self._ram_seen_giftcodes.setdefault(gkey, set()).update(clean_codes)
+        if not self.pool:
+            return
+        now_ts = datetime.now(pytz.timezone("Asia/Ho_Chi_Minh")).timestamp()
+        try:
+            async with self.pool.acquire() as db:
+                await db.executemany(
+                    '''
+                    INSERT INTO seen_giftcodes (game, code, seen_at)
+                    VALUES ($1, $2, $3)
+                    ON CONFLICT (game, code) DO NOTHING
+                    ''',
+                    [(gkey, code, float(now_ts)) for code in clean_codes],
+                )
+        except Exception as e:
+            logger.error(f"Lỗi mark_giftcodes_seen({gkey}): {e}")
 
     # --- Các hàm Lịch Sử Trò Chuyện (tái sử dụng bảng chat_history đã bật RLS) ---
     @staticmethod

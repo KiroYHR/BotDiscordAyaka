@@ -74,6 +74,19 @@ _VERSION_QUERY_KWS = (
     "tai truoc",
     "pre download",
 )
+_GIFTCODE_QUERY_KWS = ("giftcode", "code game", "code moi", "code genshin", "code gs", "code hsr", "code star rail", "code zzz", "code zenless", "xin code")
+
+
+def _detect_giftcode_game_key(norm: str) -> Optional[str]:
+    if not any(has_phrase(norm, kw) for kw in _GIFTCODE_QUERY_KWS):
+        return None
+    if any(has_phrase(norm, k) for k in ("kenh code", "o dau", "tim kenh")):
+        return None
+    if any(has_phrase(norm, k) for k in ("zzz", "zenless")):
+        return "nap"
+    if any(has_phrase(norm, k) for k in ("hsr", "star rail")):
+        return "hkrpg"
+    return "genshin"
 
 
 def reset_hoyo_version_cache() -> None:
@@ -1003,13 +1016,34 @@ async def generate_concierge_response(
 
     norm = strip_accents(text)
 
-    # TẦNG 1B: Kiểm tra hỏi phiên bản game HoYoverse trực tiếp (official Launcher API) & giờ/ngày thực tế
+    # TẦNG 1B: Kiểm tra hỏi phiên bản game HoYoverse trực tiếp (official Launcher API), Giftcode sống & giờ/ngày thực tế
     asks_version = any(has_phrase(norm, kw) for kw in _VERSION_QUERY_KWS)
     asks_date = any(has_phrase(norm, kw) for kw in _DATE_QUERY_KWS)
+    giftcode_game_key = _detect_giftcode_game_key(norm)
     version_text = ""
     if asks_version:
         live_versions = await fetch_hoyo_live_versions()
         version_text = format_hoyo_versions_text(live_versions, norm)
+
+    live_giftcodes: list[dict[str, str]] = []
+    giftcode_embed: Optional[discord.Embed] = None
+    giftcode_fact = ""
+    if giftcode_game_key:
+        from cogs.server_cog import HOYO_GAME_META, build_giftcode_embed, fetch_giftcodes
+
+        try:
+            async with aiohttp.ClientSession() as gc_session:
+                live_giftcodes = await fetch_giftcodes(gc_session, giftcode_game_key)
+        except Exception:
+            live_giftcodes = []
+        if live_giftcodes:
+            giftcode_embed = build_giftcode_embed(giftcode_game_key, live_giftcodes, is_new_alert=False)
+            g_meta = HOYO_GAME_META[giftcode_game_key]
+            code_summary = "\n".join(f"• {c['code']} — {c['rewards']}" for c in live_giftcodes[:8])
+            giftcode_fact = (
+                f"[GIFTCODE {g_meta['title'].upper()} ĐANG HOẠT ĐỘNG]:\n{code_summary}\n"
+                "Hãy trả lời ngắn gọn thân thiện và nhắc cậu bấm 'Đổi ngay' trong khung bên dưới!"
+            )
 
     # TẦNG 1C: Gợi ý / phát nhạc tự nhiên bằng YouTube Music + nút phát 1 chạm
     music_intent = detect_music_intent(text)
@@ -1047,6 +1081,10 @@ async def generate_concierge_response(
         if version_text:
             extra_facts.append(f"[PHIÊN BẢN CHÍNH THỨC HOYOVERSE HIỆN TẠI (Global Launcher API)]:\n{version_text}")
             companion_embed = None
+        if giftcode_fact:
+            extra_facts.append(giftcode_fact)
+            companion_embed = giftcode_embed
+            is_server_topic = False
         if asks_date:
             extra_facts.append(f"[NGÀY GIỜ VIỆT NAM THỰC TẾ]: {format_vietnam_datetime()}")
             companion_embed = None
@@ -1083,6 +1121,9 @@ async def generate_concierge_response(
                 used_llm=True,
                 view=music_view,
             )
+
+    if giftcode_embed is not None:
+        return ConciergeResult(embed=giftcode_embed, show_dashboard_btn=False)
 
     if version_text:
         embed = discord.Embed(

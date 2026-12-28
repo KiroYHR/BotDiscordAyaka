@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from cogs.server_cog import ServerCog, find_giftcode_channel
 from cogs.sys_cog import HCM_LOCATIONS, SysCog
 from core import config
 from core.actions import AlarmCancelView, MusicSuggestView, VN_TZ, detect_music_intent, parse_natural_alarm
@@ -595,6 +596,95 @@ class TestGroupEPhase141FixesAndActions(unittest.IsolatedAsyncioTestCase):
              patch("core.concierge.fetch_hoyo_live_versions", new=AsyncMock(return_value=parsed)):
             res_ver = await generate_concierge_response("phiên bản hiện tại của genshin là bao nhiêu?", "u1", "Kiro", "12")
             self.assertIn("7.3", res_ver.embed.description)
+
+
+class TestGroupFAutoGiftcodes(unittest.IsolatedAsyncioTestCase):
+    async def test_find_giftcode_channel_and_hourly_poller(self):
+        guild = _make_small_guild()
+        sent_messages: list[tuple[str, str]] = []
+        code_ch = guild.get_channel(13)  # #code-game
+
+        async def fake_send(embed=None):
+            sent_messages.append((code_ch.name, embed.title + " | " + embed.description))
+
+        code_ch.send = fake_send
+        self.assertEqual(find_giftcode_channel(guild).id, 13)
+
+        # Server không có #code-game nhưng có #bản-tin -> fallback về #bản-tin
+        news_ch = FakeChannel(205, "bản-tin-hiệp-hội-yashiro")
+        guild_no_code = FakeGuild(777, "Server Khác", guild.owner, [guild.owner], [news_ch], [])
+        self.assertEqual(find_giftcode_channel(guild_no_code).id, 205)
+
+        class MemGiftcodeDB:
+            def __init__(self):
+                self.seen: dict[str, set[str]] = {}
+
+            async def get_seen_giftcodes(self, game: str):
+                return set(self.seen.get(game, set()))
+
+            async def mark_giftcodes_seen(self, game: str, codes: list[str]):
+                self.seen.setdefault(game, set()).update(c.upper() for c in codes)
+
+        cog = object.__new__(ServerCog)
+        cog.bot = SimpleNamespace(guilds=[guild])
+        cog._http_session = None
+        db = MemGiftcodeDB()
+
+        # Lần 1: seed im lặng, KHÔNG spam code cũ
+        batch1 = {
+            "genshin": [{"code": "OLDGS1", "rewards": "60 Nguyên Thạch"}],
+            "hkrpg": [{"code": "OLDHSR1", "rewards": "50 Ngọc Ánh Sao"}],
+            "nap": [{"code": "OLDZZZ1", "rewards": "60 Polychrome"}],
+        }
+
+        async def fake_fetch_1(_session, game_key):
+            return batch1[game_key]
+
+        with patch.object(cog, "_get_http_session", new=AsyncMock(return_value=object())), \
+             patch("cogs.server_cog.fetch_giftcodes", new=AsyncMock(side_effect=fake_fetch_1)), \
+             patch("cogs.server_cog.asyncio.sleep", new=AsyncMock()):
+            found1 = await cog.poll_new_giftcodes(db=db)
+            self.assertEqual(found1, {})
+            self.assertEqual(len(sent_messages), 0)
+
+        # Lần 2: không có code mới -> 0 tin nhắn
+        with patch.object(cog, "_get_http_session", new=AsyncMock(return_value=object())), \
+             patch("cogs.server_cog.fetch_giftcodes", new=AsyncMock(side_effect=fake_fetch_1)), \
+             patch("cogs.server_cog.asyncio.sleep", new=AsyncMock()):
+            found2 = await cog.poll_new_giftcodes(db=db)
+            self.assertEqual(found2, {})
+            self.assertEqual(len(sent_messages), 0)
+
+        # Lần 3: ZZZ có code mới -> gửi đúng 1 embed vào #code-game
+        batch3 = {
+            "genshin": [{"code": "OLDGS1", "rewards": "60 Nguyên Thạch"}],
+            "hkrpg": [{"code": "OLDHSR1", "rewards": "50 Ngọc Ánh Sao"}],
+            "nap": [
+                {"code": "OLDZZZ1", "rewards": "60 Polychrome"},
+                {"code": "NEWZZZ2026", "rewards": "100 Polychrome"},
+            ],
+        }
+
+        async def fake_fetch_3(_session, game_key):
+            return batch3[game_key]
+
+        with patch.object(cog, "_get_http_session", new=AsyncMock(return_value=object())), \
+             patch("cogs.server_cog.fetch_giftcodes", new=AsyncMock(side_effect=fake_fetch_3)), \
+             patch("cogs.server_cog.asyncio.sleep", new=AsyncMock()):
+            found3 = await cog.poll_new_giftcodes(db=db)
+            self.assertEqual(list(found3.keys()), ["nap"])
+            self.assertEqual(len(sent_messages), 1)
+            self.assertEqual(sent_messages[0][0], "code-game")
+            self.assertIn("NEWZZZ2026", sent_messages[0][1])
+
+    async def test_natural_ayaka_live_zzz_giftcode_lookup(self):
+        fake_zzz_codes = [{"code": "SEASUNBRINGER", "rewards": "60 Polychrome"}]
+        with patch.object(config, "GROQ_API_KEY", ""), \
+             patch.object(config, "CF_API_TOKEN", ""), \
+             patch("cogs.server_cog.fetch_giftcodes", new=AsyncMock(return_value=fake_zzz_codes)):
+            res = await generate_concierge_response("có code zzz mới không?", "u1", "Kiro", "12")
+            self.assertIsNotNone(res.embed)
+            self.assertIn("SEASUNBRINGER", res.embed.description)
 
 
 if __name__ == "__main__":

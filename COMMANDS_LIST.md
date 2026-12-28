@@ -43,7 +43,7 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!gs <UID>`** (hoặc `!genshin`): Tra cứu thông tin người chơi Genshin Impact. (VD: `!gs 808480599`)
 - **`!hsr <UID>`** (hoặc `!starrail`): Tra cứu vé thông hành Honkai: Star Rail.
 - **`!zzz <UID>`** (hoặc `!zenless`): Tra cứu hồ sơ Zenless Zone Zero.
-- **`!giftcode [gs|hsr|zzz]`** (hoặc `!code`, `!redeem`): Xem Giftcode còn hạn kèm link đổi nhanh.
+- **`!giftcode [gs|hsr|zzz]`** (hoặc `!code`, `!redeem`): Xem Giftcode còn hạn kèm 3 nút chuyển game (`🌍 Genshin` / `🚂 HSR` / `📼 ZZZ`) và link đổi nhanh. Bot cũng **tự động quét mỗi 60 phút** và báo code mới vào `#code-game`.
 - **`!hoyoreset`** (hoặc `!resetgame`, `!lichgame`): Đồng hồ đếm ngược Reset Ngày / Tuần / Tháng (server Asia).
 - **`!filter <blur|contour|emboss|bw>`** (hoặc `!boloc`): Áp dụng bộ lọc cho ảnh đính kèm.
 
@@ -53,6 +53,7 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!help`** (hoặc `!trogiup`, `!h`): Hiển thị menu hướng dẫn tương tác.
 - **`!testwelcome`** *(Chỉ chủ bot)*: Xem trước thiệp chào mừng thành viên mới tại kênh hiện tại.
 - **`!testalarm [6am|10pm|all]`** *(Chỉ chủ bot)*: Gửi thử bản tin cố định 06:00 sáng hoặc 22:00 tối vào `#bản-tin-hiệp-hội-yashiro`.
+- **`!checkcode`** *(Chỉ chủ bot)*: Quét kiểm tra Giftcode mới của cả 3 game (Genshin / HSR / ZZZ) ngay lập tức.
 
 ---
 *Lưu ý: Để sử dụng lệnh nhạc, cậu cần tham gia một kênh thoại trước. Với lệnh `!filter`, hãy đính kèm hoặc Reply tin nhắn có ảnh tương ứng.*

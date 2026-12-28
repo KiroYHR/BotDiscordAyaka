@@ -217,7 +217,7 @@
 - **Thời Tiết Đa Nguồn Dự Phòng (`cogs/sys_cog.py`)**:
   - Gom 4 điểm TP.HCM thành **1 batch request Open-Meteo**, bổ sung chuỗi dự phòng **OpenWeatherMap → Open-Meteo → MET Norway (`api.met.no`) → `wttr.in` → cache 3 giờ**.
 - **Unit Test Tự Động (`tests/test_phase14.py`)**:
-  - Bao phủ đủ 4 nhóm: hỏi tự nhiên đa server, HoYoverse & Hybrid LLM failover, chặn 100% Priority-0 & chống false-positive, và chuỗi fallback thời tiết.
+  - Bao phủ đầy đủ: hỏi tự nhiên đa server, HoYoverse & Hybrid LLM failover, chặn 100% Priority-0 & chống false-positive, chuỗi fallback thời tiết, và tự động báo Giftcode mới vào `#code-game` (quét nhẹ mỗi 60 phút + bảng `seen_giftcodes` RLS + 3 nút đổi game + tra cứu live qua `@Ayaka`).
 
 ---
 

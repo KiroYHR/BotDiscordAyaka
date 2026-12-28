@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 import time
@@ -8,6 +9,7 @@ import aiohttp
 import discord
 from discord.ext import commands, tasks
 
+from core.guardrails import strip_accents
 from data.database import db_manager
 
 logger = logging.getLogger("AyakaServer")
@@ -127,6 +129,105 @@ async def fetch_giftcodes(session: aiohttp.ClientSession, game_key: str) -> list
     return active
 
 
+def find_giftcode_channel(guild: Optional[discord.Guild]) -> Optional[discord.TextChannel]:
+    """Tìm kênh nhận thông báo Giftcode tự động: ưu tiên #code-game, fallback #bản-tin-..."""
+    if not guild or not getattr(guild, "me", None):
+        return None
+
+    sendable: list[tuple[str, discord.TextChannel]] = []
+    for ch in getattr(guild, "text_channels", None) or []:
+        perms = ch.permissions_for(guild.me)
+        if not getattr(perms, "send_messages", False):
+            continue
+        norm_name = strip_accents(str(getattr(ch, "name", "") or ""))
+        sendable.append((norm_name, ch))
+
+    for norm_name, ch in sendable:
+        if any(k in norm_name for k in ("code game", "giftcode")):
+            return ch
+    for norm_name, ch in sendable:
+        if "code" in norm_name:
+            return ch
+
+    from cogs.sys_cog import find_news_channel
+
+    return find_news_channel(guild)
+
+
+def build_giftcode_embed(
+    game_key: str,
+    codes: list[dict[str, str]],
+    is_new_alert: bool = False,
+) -> discord.Embed:
+    """Dựng Embed danh sách Giftcode dùng chung cho lệnh !giftcode, nút bấm chuyển game & thông báo tự động."""
+    meta = HOYO_GAME_META[game_key]
+    lines = []
+    for item in codes[:12]:
+        code = item["code"]
+        url = meta["redeem_url"].format(code=code)
+        lines.append(f"• **`{code}`** — {item['rewards']} ([Đổi ngay]({url}))")
+
+    if is_new_alert:
+        title = f"🎁 Giftcode Mới — {meta['title']}!"
+        footer = "Thông báo tự động mỗi 60 phút • Gõ !giftcode để xem toàn bộ"
+    else:
+        title = f"{meta['emoji']} Giftcode Đang Hoạt Động — {meta['title']}"
+        footer = "Bấm nút bên dưới để đổi game • Bấm 'Đổi ngay' để nhập code trên trang HoYoverse"
+
+    embed = discord.Embed(
+        title=title,
+        description="\n".join(lines) if lines else f"{meta['emoji']} Hiện chưa ghi nhận Giftcode mới nào cho **{meta['title']}**.",
+        color=meta["color"],
+    )
+    embed.set_footer(text=footer)
+    return embed
+
+
+class GiftcodeSwitchView(discord.ui.View):
+    """3 nút chuyển nhanh giữa Genshin / HSR / ZZZ ngay dưới lệnh !giftcode."""
+
+    BUTTONS = (
+        ("genshin", "Genshin", "🌍"),
+        ("hkrpg", "HSR", "🚂"),
+        ("nap", "ZZZ", "📼"),
+    )
+
+    def __init__(self, cog: "ServerCog", active_game: str):
+        super().__init__(timeout=180)
+        self.cog = cog
+        self.active_game = active_game
+        self._rebuild_buttons()
+
+    def _rebuild_buttons(self):
+        self.clear_items()
+        for game_key, label, emoji in self.BUTTONS:
+            btn = discord.ui.Button(
+                label=label,
+                emoji=emoji,
+                style=discord.ButtonStyle.primary if game_key == self.active_game else discord.ButtonStyle.secondary,
+                disabled=(game_key == self.active_game),
+            )
+            btn.callback = self._make_switch_callback(game_key)
+            self.add_item(btn)
+
+    def _make_switch_callback(self, game_key: str):
+        async def callback(interaction: discord.Interaction):
+            await interaction.response.defer()
+            try:
+                session = await self.cog._get_http_session()
+                codes = await fetch_giftcodes(session, game_key)
+            except Exception as err:
+                logger.error(f"Lỗi chuyển game giftcode {game_key}: {err}")
+                await interaction.followup.send("❌ Tạm thời chưa lấy được danh sách Giftcode, cậu thử lại sau nhé!", ephemeral=True)
+                return
+            self.active_game = game_key
+            self._rebuild_buttons()
+            embed = build_giftcode_embed(game_key, codes, is_new_alert=False)
+            await interaction.edit_original_response(embed=embed, view=self)
+
+        return callback
+
+
 class PollView(discord.ui.View):
     """Bảng bình chọn tương tác bằng nút bấm, tự cập nhật thanh tiến trình."""
 
@@ -224,9 +325,11 @@ class ServerCog(commands.Cog):
         self.hubs_loaded = False
         self.temp_channels: dict[int, int] = {}
         self.check_reminders.start()
+        self.check_new_giftcodes.start()
 
     def cog_unload(self):
         self.check_reminders.cancel()
+        self.check_new_giftcodes.cancel()
         if self._http_session and not self._http_session.closed:
             self.bot.loop.create_task(self._http_session.close())
 
@@ -253,6 +356,62 @@ class ServerCog(commands.Cog):
     async def before_check_reminders(self):
         await self.bot.wait_until_ready()
         await self._ensure_hubs_loaded()
+
+    @tasks.loop(minutes=60)
+    async def check_new_giftcodes(self):
+        """Quét nhẹ 3 API JSON mỗi 60 phút và chỉ báo khi thực sự có Giftcode mới."""
+        await self.poll_new_giftcodes()
+
+    @check_new_giftcodes.before_loop
+    async def before_check_new_giftcodes(self):
+        await self.bot.wait_until_ready()
+        await asyncio.sleep(15)
+
+    async def poll_new_giftcodes(self, db: Optional[Any] = None) -> dict[str, list[dict[str, str]]]:
+        """Kiểm tra cả 3 game HoYoverse; lần đầu tự ghi nhận code cũ để không spam."""
+        target_db = db or db_manager
+        discovered: dict[str, list[dict[str, str]]] = {}
+        session = await self._get_http_session()
+
+        for game_key in ("genshin", "hkrpg", "nap"):
+            try:
+                codes = await fetch_giftcodes(session, game_key)
+            except Exception as err:
+                logger.warning(f"[GiftcodePoller] Không lấy được code {game_key}: {err}")
+                await asyncio.sleep(0.5)
+                continue
+
+            if not codes:
+                await asyncio.sleep(0.5)
+                continue
+
+            seen = await target_db.get_seen_giftcodes(game_key)
+            if not seen:
+                # Seed im lặng ở lần chạy đầu tiên để tránh spam toàn bộ code cũ
+                await target_db.mark_giftcodes_seen(game_key, [c["code"] for c in codes])
+                logger.info(f"[GiftcodePoller] Đã ghi nhận {len(codes)} code hiện có cho {game_key} (seed lần đầu).")
+                await asyncio.sleep(0.5)
+                continue
+
+            new_codes = [c for c in codes if c["code"].upper() not in seen]
+            if new_codes:
+                await target_db.mark_giftcodes_seen(game_key, [c["code"] for c in new_codes])
+                discovered[game_key] = new_codes
+                embed = build_giftcode_embed(game_key, new_codes, is_new_alert=True)
+                for guild in getattr(self.bot, "guilds", None) or []:
+                    target_ch = find_giftcode_channel(guild)
+                    if not target_ch:
+                        logger.warning(f"[GiftcodePoller] Không tìm thấy kênh #code-game hoặc #bản-tin tại {guild.name}.")
+                        continue
+                    try:
+                        await target_ch.send(embed=embed)
+                        logger.info(f"[GiftcodePoller] Đã gửi {len(new_codes)} code mới ({game_key}) tới #{target_ch.name} ({guild.name}).")
+                    except Exception as exc:
+                        logger.error(f"[GiftcodePoller] Lỗi gửi code tới #{target_ch.name} ({guild.name}): {exc}")
+
+            await asyncio.sleep(0.5)
+
+        return discovered
 
     async def _dispatch_reminder(self, item: dict[str, Any]):
         rem_id = int(item["id"])
@@ -550,6 +709,23 @@ class ServerCog(commands.Cog):
         embed.set_footer(text="Áp dụng cho Genshin Impact, Honkai: Star Rail & Zenless Zone Zero (Asia)")
         await ctx.reply(embed=embed)
 
+    @commands.command(name="checkcode")
+    @commands.is_owner()
+    async def manual_check_giftcodes(self, ctx):
+        """[Chỉ chủ bot] Quét kiểm tra Giftcode mới của cả 3 game ngay lập tức."""
+        async with ctx.typing():
+            found = await self.poll_new_giftcodes()
+        if not found:
+            await ctx.reply("✅ Đã quét xong 3 game (**Genshin, HSR, ZZZ**) — chưa có Giftcode mới nào kể từ lần ghi nhận gần nhất.")
+            return
+        summary = ", ".join(f"{HOYO_GAME_META[k]['title']}: **{len(v)} code mới**" for k, v in found.items())
+        await ctx.reply(f"🎁 Đã phát hiện và gửi thông báo: {summary}!")
+
+    @manual_check_giftcodes.error
+    async def manual_check_giftcodes_error(self, ctx, error):
+        if isinstance(error, commands.NotOwner):
+            await ctx.reply("🌸 Lệnh `!checkcode` chỉ dành riêng cho chủ sở hữu bot thôi cậu nhé!")
+
     @commands.command(name="giftcode", aliases=["code", "redeem"])
     async def hoyo_giftcode(self, ctx, game: str = "gs"):
         """Xem danh sách Giftcode còn hạn: `!giftcode [gs|hsr|zzz]`"""
@@ -558,7 +734,6 @@ class ServerCog(commands.Cog):
             await ctx.reply("🎁 Chọn game hợp lệ: `!giftcode gs` (Genshin), `!giftcode hsr` (Star Rail), hoặc `!giftcode zzz` (Zenless Zone Zero).")
             return
 
-        meta = HOYO_GAME_META[key]
         async with ctx.typing():
             try:
                 session = await self._get_http_session()
@@ -568,23 +743,9 @@ class ServerCog(commands.Cog):
                 await ctx.reply("❌ Tạm thời chưa kết nối được tới máy chủ danh sách Giftcode, cậu thử lại sau nhé!")
                 return
 
-        if not codes:
-            await ctx.reply(f"{meta['emoji']} Hiện chưa ghi nhận Giftcode mới nào cho **{meta['title']}**.")
-            return
-
-        lines = []
-        for item in codes[:12]:
-            code = item["code"]
-            url = meta["redeem_url"].format(code=code)
-            lines.append(f"• **`{code}`** — {item['rewards']} ([Đổi ngay]({url}))")
-
-        embed = discord.Embed(
-            title=f"{meta['emoji']} Giftcode Đang Hoạt Động — {meta['title']}",
-            description="\n".join(lines),
-            color=meta["color"],
-        )
-        embed.set_footer(text="Bấm 'Đổi ngay' để mở trang nhập code chính thức của HoYoverse • Nguồn: hoyo-codes")
-        await ctx.reply(embed=embed)
+        embed = build_giftcode_embed(key, codes, is_new_alert=False)
+        view = GiftcodeSwitchView(self, key)
+        await ctx.reply(embed=embed, view=view)
 
 
 async def setup(bot):
