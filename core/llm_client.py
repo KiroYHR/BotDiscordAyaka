@@ -15,8 +15,8 @@ logger = logging.getLogger("AyakaLLM")
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 DEFAULT_GROQ_CHAT_MODELS = (
-    "qwen/qwen3.8-27b",
     "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
     "openai/gpt-oss-20b",
 )
 _NON_CHAT_TOKENS = ("whisper", "orpheus", "prompt-guard", "safeguard", "tts", "embed")
@@ -161,7 +161,7 @@ async def _call_groq_once(
         "model": model,
         "messages": messages,
         "temperature": 0.65,
-        "max_tokens": 900,
+        "max_tokens": 1024,
     }
     async with session.post(
         GROQ_API_URL,

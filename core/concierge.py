@@ -37,18 +37,20 @@ __all__ = [
     "fetch_hoyo_live_versions",
     "format_hoyo_versions_text",
     "generate_concierge_response",
+    "parse_hoyo_branches_payload",
     "reset_hoyo_version_cache",
     "strip_accents",
 ]
 
-HOYO_PACKAGES_URL = "https://sg-hyp-api.hoyoverse.com/hyp/hyp-connect/api/getGamePackages?launcher_id=VYTpXlbWo8"
+HOYO_BRANCHES_URL = "https://sg-hyp-api.hoyoverse.com/hyp/hyp-connect/api/getGameBranches?launcher_id=VYTpXlbWo8"
 _HOYO_BIZ_MAP = {
     "hk4e_global": ("genshin", "Genshin Impact", "🌍"),
     "hkrpg_global": ("hsr", "Honkai: Star Rail", "🚂"),
     "nap_global": ("zzz", "Zenless Zone Zero", "📼"),
     "bh3_global": ("hi3", "Honkai Impact 3rd", "⚔️"),
+    "hyg_global": ("petit", "Petit Planet", "🪐"),
 }
-_HOYO_VERSION_TTL_SEC = 21600.0  # 6 giờ
+_HOYO_VERSION_TTL_SEC = 3600.0  # 1 giờ
 _HOYO_VERSION_CACHE: tuple[float, dict[str, dict[str, str]]] = (0.0, {})
 
 _DATE_QUERY_KWS = (
@@ -86,17 +88,21 @@ def _format_version(ver: str) -> str:
     return ".".join(parts)
 
 
-def parse_hoyo_packages_payload(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
-    """Chuyển JSON từ HoYoverse Launcher API thành dict phiên bản trực tiếp theo từng game."""
+def parse_hoyo_branches_payload(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Chuyển JSON từ HoYoverse Launcher API (getGameBranches) thành dict phiên bản trực tiếp theo từng game."""
     parsed: dict[str, dict[str, str]] = {}
-    for pkg in (payload.get("data") or {}).get("game_packages") or []:
-        biz = str((pkg.get("game") or {}).get("biz") or "")
+    data_obj = payload.get("data") or {}
+    items = data_obj.get("game_branches") or data_obj.get("game_packages") or []
+    for entry in items:
+        biz = str((entry.get("game") or {}).get("biz") or "")
         meta = _HOYO_BIZ_MAP.get(biz)
         if not meta or meta[0] in parsed:
             continue
         key, title, emoji = meta
-        live_raw = str(((pkg.get("main") or {}).get("major") or {}).get("version") or "").strip()
-        pre_raw = str(((pkg.get("pre_download") or {}).get("major") or {}).get("version") or "").strip()
+        main_obj = entry.get("main") or {}
+        pre_obj = entry.get("pre_download") or {}
+        live_raw = str(main_obj.get("tag") or (main_obj.get("major") or {}).get("version") or "").strip()
+        pre_raw = str(pre_obj.get("tag") or (pre_obj.get("major") or {}).get("version") or "").strip()
         if not live_raw:
             continue
         parsed[key] = {
@@ -108,8 +114,11 @@ def parse_hoyo_packages_payload(payload: dict[str, Any]) -> dict[str, dict[str, 
     return parsed
 
 
+parse_hoyo_packages_payload = parse_hoyo_branches_payload
+
+
 async def fetch_hoyo_live_versions() -> dict[str, dict[str, str]]:
-    """Lấy phiên bản chính thức đang chạy của Genshin, HSR, ZZZ, HI3 (cache 6 giờ)."""
+    """Lấy phiên bản chính thức đang chạy của Genshin, HSR, ZZZ, HI3, Petit Planet (cache 1 giờ)."""
     global _HOYO_VERSION_CACHE
     now = time.time()
     cached_at, cached_data = _HOYO_VERSION_CACHE
@@ -119,12 +128,12 @@ async def fetch_hoyo_live_versions() -> dict[str, dict[str, str]]:
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(
-                HOYO_PACKAGES_URL,
+                HOYO_BRANCHES_URL,
                 headers={"User-Agent": "AyakaDiscordBot/1.0"},
                 timeout=aiohttp.ClientTimeout(total=6.0),
             ) as resp:
                 if resp.status == 200:
-                    parsed = parse_hoyo_packages_payload(await resp.json())
+                    parsed = parse_hoyo_branches_payload(await resp.json())
                     if parsed:
                         _HOYO_VERSION_CACHE = (now, parsed)
                         return dict(parsed)
@@ -141,9 +150,10 @@ def format_hoyo_versions_text(versions: dict[str, dict[str, str]], norm_query: s
         ("hsr", ("hsr", "star rail", "honkai star rail")),
         ("zzz", ("zzz", "zenless")),
         ("hi3", ("hi3", "honkai impact")),
+        ("petit", ("petit planet", "petit")),
     )
     selected_keys = [k for k, kws in game_filters if any(has_phrase(norm_query, kw) for kw in kws)]
-    keys_to_show = selected_keys or ["genshin", "hsr", "zzz", "hi3"]
+    keys_to_show = selected_keys or ["genshin", "hsr", "zzz", "hi3", "petit"]
 
     lines: list[str] = []
     for key in keys_to_show:
@@ -1080,7 +1090,7 @@ async def generate_concierge_response(
             description=version_text,
             color=0x48C9B0,
         )
-        embed.set_footer(text="Dữ liệu trực tiếp từ HoYoverse Launcher • Cache 6 giờ")
+        embed.set_footer(text="Dữ liệu trực tiếp từ HoYoverse Launcher (getGameBranches) • Cache 1 giờ")
         return ConciergeResult(embed=embed, show_dashboard_btn=False)
 
     if asks_date:

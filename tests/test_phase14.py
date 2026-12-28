@@ -11,7 +11,7 @@ from core.actions import AlarmCancelView, MusicSuggestView, VN_TZ, detect_music_
 from core.concierge import (
     build_concierge_embed,
     generate_concierge_response,
-    parse_hoyo_packages_payload,
+    parse_hoyo_branches_payload,
     reset_hoyo_version_cache,
 )
 from core.guardrails import (
@@ -570,27 +570,31 @@ class TestGroupEPhase141FixesAndActions(unittest.IsolatedAsyncioTestCase):
             res_date = await generate_concierge_response("hôm nay là ngày mấy á", "u1", "Kiro", "12")
             self.assertIn("UTC+7", res_date.content)
 
-        # 3) Phiên bản HoYoverse live từ getGamePackages
+        # 3) Phiên bản HoYoverse live từ getGameBranches
         sample_payload = {
             "data": {
-                "game_packages": [
-                    {"game": {"biz": "hk4e_global"}, "main": {"major": {"version": "5.5.0"}}, "pre_download": None},
-                    {"game": {"biz": "nap_global"}, "main": {"major": {"version": "3.2.0"}}, "pre_download": {"major": {"version": "3.3.0"}}},
-                    {"game": {"biz": "hkrpg_global"}, "main": {"major": {"version": "4.4.0"}}, "pre_download": None},
-                    {"game": {"biz": "bh3_global"}, "main": {"major": {"version": "9.1.0"}}, "pre_download": None},
+                "game_branches": [
+                    {"game": {"biz": "hk4e_global"}, "main": {"tag": "7.3.0"}, "pre_download": None},
+                    {"game": {"biz": "nap_global"}, "main": {"tag": "3.4.0"}, "pre_download": {"tag": "3.5.0"}},
+                    {"game": {"biz": "hkrpg_global"}, "main": {"tag": "4.8.0"}, "pre_download": None},
+                    {"game": {"biz": "bh3_global"}, "main": {"tag": "9.2.0"}, "pre_download": None},
+                    {"game": {"biz": "hyg_global"}, "main": {"tag": "1.0.0"}, "pre_download": None},
                 ]
             }
         }
-        parsed = parse_hoyo_packages_payload(sample_payload)
-        self.assertEqual(parsed["genshin"]["live"], "5.5")
-        self.assertEqual(parsed["zzz"]["live"], "3.2")
-        self.assertEqual(parsed["zzz"]["pre"], "3.3")
+        parsed = parse_hoyo_branches_payload(sample_payload)
+        self.assertEqual(parsed["genshin"]["live"], "7.3")
+        self.assertEqual(parsed["hsr"]["live"], "4.8")
+        self.assertEqual(parsed["zzz"]["live"], "3.4")
+        self.assertEqual(parsed["zzz"]["pre"], "3.5")
+        self.assertEqual(parsed["hi3"]["live"], "9.2")
+        self.assertEqual(parsed["petit"]["live"], "1.0")
 
         with patch.object(config, "GROQ_API_KEY", ""), \
              patch.object(config, "CF_API_TOKEN", ""), \
              patch("core.concierge.fetch_hoyo_live_versions", new=AsyncMock(return_value=parsed)):
             res_ver = await generate_concierge_response("phiên bản hiện tại của genshin là bao nhiêu?", "u1", "Kiro", "12")
-            self.assertIn("5.5", res_ver.embed.description)
+            self.assertIn("7.3", res_ver.embed.description)
 
 
 if __name__ == "__main__":
