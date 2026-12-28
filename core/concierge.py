@@ -9,6 +9,12 @@ from typing import Any, Optional
 import discord
 
 from core import config
+from core.actions import (
+    AlarmCancelView,
+    MusicSuggestView,
+    detect_music_intent,
+    parse_natural_alarm,
+)
 from core.guardrails import (
     build_refusal_reply,
     check_safety_and_scope,
@@ -100,7 +106,7 @@ SERVER_GUIDES: list[tuple[tuple[str, ...], str, str, int]] = [
         0x38BDF8,
     ),
     (
-        ("pet", "thu cung", "dong hanh", "taroumaru", "pom pom", "bangboo eous", "tien linh", "shop", "cua hang", "mua", "buy", "bag", "tui do", "equip", "trang bi", "buff", "bua ho menh", "co 4 la", "nen the", "rank", "cap do", "exp", "bang xep hang", "leaderboard"),
+        ("pet", "thu cung", "dong hanh", "taroumaru", "pom pom", "bangboo eous", "tien linh", "shop", "cua hang", "mua pet", "mua thu cung", "mua buff", "mua do", "mua nen", "mua hang", "mua o dau", "mua bang", "cach mua", "buy", "bag", "tui do", "equip", "trang bi", "buff", "bua ho menh", "co 4 la", "nen the", "rank", "cap do", "exp", "bang xep hang", "leaderboard"),
         "🛒 Cửa Hàng, Thú Cưng & Thẻ Cấp Độ (!rank)",
         (
             "• **`!shop`** (hoặc tab **Hồ Sơ & Cửa Hàng** trên Web): Mua **Nền Thẻ `!rank`** (6 mẫu), **Thú Cưng Đồng Hành** (4 bé), và **Buff Minigame** (`🛡️ Bùa Hộ Mệnh`, `🍀 Cỏ 4 Lá`).\n"
@@ -113,7 +119,7 @@ SERVER_GUIDES: list[tuple[tuple[str, ...], str, str, int]] = [
         0xFFB7C5,
     ),
     (
-        ("gacha", "quay", "roll", "cau nguyen", "bo suu tap", "kho nhan vat"),
+        ("gacha", "quay gacha", "quay x1", "quay x10", "quay nhan vat", "quay the", "roll", "cau nguyen", "bo suu tap", "kho nhan vat"),
         "🌠 Hệ Thống Gacha Đa Vũ Trụ",
         (
             "• **`!gacha 1`** (160 💎) hoặc **`!gacha 10`** (1.600 💎): Cầu nguyện **275 nhân vật** từ Genshin Impact, Honkai: Star Rail & Zenless Zone Zero.\n"
@@ -124,7 +130,7 @@ SERVER_GUIDES: list[tuple[tuple[str, ...], str, str, int]] = [
         0xF5AF19,
     ),
     (
-        ("nhac", "music", "play", "ytm", "ytmusic", "youtube music", "lyrics", "loi bai hat", "tempvoice", "phong thoai", "voice", "kenh thoai", "vname", "vlimit", "vlock", "vunlock"),
+        ("nghe nhac", "phat nhac", "mo nhac", "bat nhac", "cach nghe nhac", "lenh nhac", "music", "play", "ytm", "ytmusic", "youtube music", "lyrics", "loi bai hat", "tempvoice", "phong thoai", "voice", "kenh thoai", "vname", "vlimit", "vlock", "vunlock"),
         "🎵 Âm Nhạc & Phòng Thoại Tự Động",
         (
             "• **`!ytm <tên bài/link>`**: Tìm & phát bản audio chính thức trên **YouTube Music** (ưu tiên luồng Opus 192 kbps sạch tiếng).\n"
@@ -160,7 +166,7 @@ SERVER_GUIDES: list[tuple[tuple[str, ...], str, str, int]] = [
         0x7ED6A8,
     ),
     (
-        ("give", "tang", "chuyen tien", "gui nguyen thach"),
+        ("give", "tang nguyen thach", "tang primo", "tang ban", "tang tien", "chuyen tien", "gui nguyen thach"),
         "🎁 Chuyển Tặng Nguyên Thạch",
         (
             "• Dùng **`!give @tên_bạn <số_lượng>`** (hoặc `!tang`) để tặng Nguyên Thạch cho bạn bè.\n"
@@ -356,6 +362,7 @@ class ConciergeResult:
     show_dashboard_btn: bool = False
     blocked_category: Optional[str] = None
     used_llm: bool = False
+    view: Optional[discord.ui.View] = None
 
 
 def _extract_tokens(norm_text: str, drop_stopwords: bool = True) -> set[str]:
@@ -762,6 +769,82 @@ def build_concierge_embed(
     return discord.Embed(title="🌸 Kamisato Ayaka", description=result.content or "", color=0xFFB7C5)
 
 
+async def _handle_natural_alarm(
+    text: str,
+    user_id: str,
+    channel_id: str,
+    guild: Optional[discord.Guild],
+    db: Optional[Any],
+) -> Optional[ConciergeResult]:
+    alarm = parse_natural_alarm(text, guild, int(channel_id) if str(channel_id).isdigit() else 0)
+    if not alarm:
+        return None
+    if not db:
+        return ConciergeResult(
+            content="❌ Cơ sở dữ liệu nhắc hẹn chưa sẵn sàng lúc này, cậu dùng `!remind` sau chút nữa nhé!",
+            show_dashboard_btn=False,
+        )
+
+    uid_int = int(user_id) if str(user_id).isdigit() else 0
+    if alarm.recurring:
+        if not guild:
+            return ConciergeResult(
+                content="🌸 Lịch trình hằng ngày chỉ đặt được trong server thôi cậu nhé! Trong DM cậu đặt nhắc 1 lần giúp tớ nha.",
+                show_dashboard_btn=False,
+            )
+        ok, err = await db.add_schedule(
+            str(guild.id),
+            str(alarm.channel_id),
+            alarm.time_str,
+            alarm.message,
+            "",
+        )
+        if not ok:
+            return ConciergeResult(content=f"❌ Chưa lưu được lịch trình: `{err}`")
+
+        record_id = 0
+        if hasattr(db, "get_schedules"):
+            rows = await db.get_schedules(str(guild.id))
+            matched = [r for r in rows if str(r.get("channel_id")) == str(alarm.channel_id) and str(r.get("time_str")) == alarm.time_str]
+            if matched:
+                record_id = int(matched[-1]["id"])
+
+        embed = discord.Embed(
+            title=f"🔁 Đã Đặt Báo Thức Hằng Ngày ({alarm.time_str})",
+            description=(
+                f"Ayaka sẽ gửi nhắc nhở mỗi ngày lúc **`{alarm.time_str}`** (UTC+7) vào kênh {alarm.channel_mention} nhé! 🌸\n\n"
+                f"> **{alarm.message}**"
+            ),
+            color=0x8ACBEB,
+        )
+        embed.set_footer(text="Quản lý & gửi thử thêm tại tab Lịch Trình trên Web Dashboard")
+        view = AlarmCancelView(db, uid_int, record_id, recurring=True) if record_id else None
+        return ConciergeResult(embed=embed, view=view, show_dashboard_btn=(view is None))
+
+    rem_id = await db.add_reminder(
+        user_id=str(user_id),
+        guild_id=str(guild.id) if guild else None,
+        channel_id=str(alarm.channel_id),
+        message=alarm.message,
+        remind_at=alarm.trigger_at,
+    )
+    if rem_id is None:
+        return ConciergeResult(content="❌ Không thể lưu nhắc hẹn vào cơ sở dữ liệu lúc này.")
+
+    ts = int(alarm.trigger_at)
+    embed = discord.Embed(
+        title="⏰ Đã Đặt Nhắc Hẹn Thành Công!",
+        description=(
+            f"Vâng ạ! Ayaka sẽ nhắc cậu vào <t:{ts}:F> (<t:{ts}:R>) tại kênh {alarm.channel_mention} nhé! 🌸\n\n"
+            f"> **{alarm.message}**"
+        ),
+        color=0x8ACBEB,
+    )
+    embed.set_footer(text=f"Mã nhắc hẹn: #{rem_id} • Xem danh sách: !reminders • Hủy: !delremind {rem_id}")
+    view = AlarmCancelView(db, uid_int, rem_id, recurring=False)
+    return ConciergeResult(embed=embed, view=view, show_dashboard_btn=False)
+
+
 async def generate_concierge_response(
     text: str,
     user_id: str,
@@ -771,8 +854,8 @@ async def generate_concierge_response(
     bot: Optional[Any] = None,
     db: Optional[Any] = None,
 ) -> ConciergeResult:
-    """Pipeline Giai đoạn 14: Guardrail Priority-0 -> Live Context -> Free Hybrid LLM -> Local Fallback."""
-    # TẦNG 0: Lá chắn An toàn & Phạm vi (chạy ĐẦU TIÊN trước mọi từ khóa và trước AI)
+    """Pipeline Giai đoạn 14: Guardrail Priority-0 -> Action (Alarm/Music) -> Live Context -> Free Hybrid LLM -> Local Fallback."""
+    # TẦNG 0: Lá chắn An toàn & Phạm vi (chạy ĐẦU TIÊN trước mọi từ khóa, hành động và trước AI)
     block = check_safety_and_scope(text)
     if block:
         _, refusal_body = build_refusal_reply(block.category)
@@ -784,15 +867,49 @@ async def generate_concierge_response(
             used_llm=False,
         )
 
+    # TẦNG 1A: Đặt báo thức / nhắc hẹn bằng ngôn ngữ tự nhiên
+    alarm_res = await _handle_natural_alarm(text, user_id, channel_id, guild, db)
+    if alarm_res is not None:
+        return alarm_res
+
     norm = strip_accents(text)
 
-    # TẦNG 1: Đọc ngữ cảnh live của server & chuẩn bị fact xác thực
+    # TẦNG 1B: Gợi ý / phát nhạc tự nhiên bằng YouTube Music + nút phát 1 chạm
+    music_intent = detect_music_intent(text)
+    music_tracks: list[dict[str, str]] = []
+    music_view: Optional[discord.ui.View] = None
+    music_fact = ""
+    if music_intent:
+        music_cog = bot.get_cog("MusicCog") if bot else None
+        if music_cog and hasattr(music_cog, "search_ytmusic_tracks"):
+            try:
+                music_tracks = await music_cog.search_ytmusic_tracks(music_intent.query, limit=4)
+            except Exception:
+                music_tracks = []
+        if music_tracks:
+            music_view = MusicSuggestView(music_cog, music_tracks)
+            lines = "\n".join(
+                f"{idx + 1}. {t['title']}"
+                + (f" — {t['artist']}" if t.get("artist") else "")
+                + (f" ({t['duration']})" if t.get("duration") else "")
+                for idx, t in enumerate(music_tracks)
+            )
+            music_fact = (
+                f"[KẾT QUẢ YOUTUBE MUSIC THỰC TẾ CHO '{music_intent.query}']:\n{lines}\n"
+                "Hãy giới thiệu tự nhiên các bài hát thật trên và nhắc cậu bấm nút ▶️ ngay bên dưới (hoặc vào kênh thoại trước rồi bấm) để Ayaka phát!"
+            )
+
+    # TẦNG 1C: Đọc ngữ cảnh live của server & chuẩn bị fact xác thực
     snapshot = await collect_server_snapshot(guild, bot)
     server_answer = answer_natural_server_question(norm, snapshot)
 
     # TẦNG 2: Hybrid LLM miễn phí (Groq -> Cloudflare) + nhớ 5–6 lượt trong bảng chat_history
     if has_any_llm_key() and norm:
         fact_context, companion_embed, is_server_topic = _extract_grounding_facts(norm, server_answer)
+        if music_fact:
+            fact_context = f"{music_fact}\n\n{fact_context}".strip()
+            companion_embed = None
+            is_server_topic = False
         session_key = f"ayaka:{channel_id}:{user_id}"
         history: list[dict[str, str]] = []
         if db and hasattr(db, "get_chat_history"):
@@ -815,10 +932,40 @@ async def generate_concierge_response(
             return ConciergeResult(
                 content=ai_reply,
                 embed=companion_embed,
-                show_dashboard_btn=is_server_topic,
+                show_dashboard_btn=is_server_topic and music_view is None,
                 blocked_category=None,
                 used_llm=True,
+                view=music_view,
             )
+
+    # Fallback đẹp riêng cho ý định nhạc nếu LLM chưa sẵn sàng
+    if music_intent:
+        if music_tracks:
+            lines = "\n".join(
+                f"**{idx + 1}.** **{t['title']}**"
+                + (f" — *{t['artist']}*" if t.get("artist") else "")
+                + (f" (`{t['duration']}`)" if t.get("duration") else "")
+                for idx, t in enumerate(music_tracks)
+            )
+            embed = discord.Embed(
+                title=f"🎶 Gợi Ý Nhạc Cho '{music_intent.query}'",
+                description=(
+                    f"Ayaka tìm được vài bản nhạc hợp với yêu cầu của cậu nè:\n\n{lines}\n\n"
+                    "💡 *Hãy vào kênh thoại rồi bấm nút **`▶️`** bên dưới để phát ngay nhé!*"
+                ),
+                color=0x8ACBEB,
+            )
+            embed.set_footer(text="Nguồn: YouTube Music • Hoặc gõ !ytm <tên bài>")
+            return ConciergeResult(embed=embed, view=music_view, show_dashboard_btn=False)
+
+        embed = discord.Embed(
+            title="🎵 Gợi Ý & Phát Nhạc",
+            description=(
+                f"Cậu hãy vào một kênh thoại rồi gõ **`!ytm {music_intent.query}`** để Ayaka tìm và phát bản audio chính thức trên YouTube Music nhé! 🌸"
+            ),
+            color=0x8ACBEB,
+        )
+        return ConciergeResult(embed=embed, show_dashboard_btn=False)
 
     # TẦNG 3: Local Fallback mượt mà khi chưa gắn key hoặc API gặp sự cố
     return _build_local_fallback_result(norm, server_answer)

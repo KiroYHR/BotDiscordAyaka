@@ -401,6 +401,82 @@ class MusicCog(commands.Cog):
 
         return await loop.run_in_executor(None, _do_search)
 
+    async def search_ytmusic_tracks(self, query: str, limit: int = 4) -> list[dict[str, str]]:
+        """Tìm danh sách bài hát trên YouTube Music phục vụ gợi ý & nút phát 1 chạm."""
+        if not self.ytmusic or not (query or "").strip():
+            return []
+        loop = asyncio.get_running_loop()
+
+        def _do_multi_search() -> list[dict[str, str]]:
+            tracks: list[dict[str, str]] = []
+            seen_ids: set[str] = set()
+            for filter_type in ("songs", "videos"):
+                if len(tracks) >= limit:
+                    break
+                try:
+                    results = self.ytmusic.search(query, filter=filter_type, limit=limit * 2) or []
+                except Exception as err:
+                    logger.warning(f"Lỗi tìm nhiều bài YTMusic ({filter_type}) cho '{query}': {err}")
+                    results = []
+                for item in results:
+                    vid = item.get("videoId")
+                    if not vid or vid in seen_ids:
+                        continue
+                    seen_ids.add(vid)
+                    title = str(item.get("title") or query).strip()
+                    artists = [str(a.get("name")).strip() for a in (item.get("artists") or []) if a.get("name")]
+                    tracks.append({
+                        "video_id": str(vid),
+                        "url": f"https://music.youtube.com/watch?v={vid}",
+                        "title": title,
+                        "artist": ", ".join(artists),
+                        "duration": str(item.get("duration") or ""),
+                    })
+                    if len(tracks) >= limit:
+                        break
+            return tracks
+
+        return await loop.run_in_executor(None, _do_multi_search)
+
+    async def enqueue_and_play_from_interaction(
+        self,
+        interaction: discord.Interaction,
+        url: str,
+        title_hint: str = "",
+    ) -> tuple[bool, str]:
+        """Thêm bài vào hàng đợi & phát ngay khi user bấm nút từ gợi ý của Ayaka."""
+        guild = interaction.guild
+        if not guild:
+            return False, "Tớ chỉ phát nhạc trong kênh thoại của máy chủ thôi cậu nhé! 🌸"
+        member_voice = getattr(interaction.user, "voice", None)
+        if not member_voice or not member_voice.channel:
+            return False, "Cậu hãy vào một kênh thoại trước rồi bấm lại nút phát nhé! 🌸"
+
+        voice_channel = member_voice.channel
+        vc = guild.voice_client
+        self.last_text_channel[guild.id] = interaction.channel
+        try:
+            if vc is None:
+                vc = await voice_channel.connect(timeout=20.0, reconnect=True)
+            elif vc.channel != voice_channel:
+                await vc.move_to(voice_channel)
+        except Exception as err:
+            logger.error(f"Lỗi kết nối voice từ nút gợi ý: {err}", exc_info=True)
+            return False, f"Không thể kết nối vào kênh thoại: `{str(err)[:100]}`"
+
+        try:
+            song_info = await self.extract_info(url, interaction.user.mention, prefer_ytmusic=True)
+            queue = self.get_queue(guild.id)
+            queue.append(song_info)
+            if not self.is_playing.get(guild.id, False) and (not vc.is_playing() and not vc.is_paused()):
+                self.bot.loop.create_task(self._async_play_next(guild.id))
+                return True, f"Đang phát **{song_info['title']}** trong **{voice_channel.name}**! 🎵"
+            await self.update_player_message(guild.id)
+            return True, f"Đã thêm **{song_info['title']}** vào hàng đợi phát nhạc! 🎶"
+        except Exception as err:
+            logger.error(f"Lỗi phát bài '{title_hint or url}' từ nút gợi ý: {err}")
+            return False, f"Chưa tải được bài **{title_hint or 'này'}** lúc này, cậu thử `!ytm` nhé!"
+
     def _parse_ytdl_data(
         self,
         data: dict,

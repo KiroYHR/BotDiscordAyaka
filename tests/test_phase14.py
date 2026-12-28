@@ -7,13 +7,16 @@ from unittest.mock import AsyncMock, patch
 
 from cogs.sys_cog import HCM_LOCATIONS, SysCog
 from core import config
+from core.actions import AlarmCancelView, MusicSuggestView, VN_TZ, detect_music_intent, parse_natural_alarm
 from core.concierge import build_concierge_embed, generate_concierge_response
 from core.guardrails import (
     build_refusal_reply,
     check_safety_and_scope,
     is_safe_ai_output,
 )
+from core.llm_client import _clean_llm_text, call_groq, reset_groq_model_cache
 from core.server_context import clear_presence_cache
+import datetime
 
 
 class FakeChannel:
@@ -101,12 +104,43 @@ class FakeBot:
 class FakeDB:
     def __init__(self):
         self.store: dict[str, list[dict[str, str]]] = {}
+        self.reminders: list[dict] = []
+        self.schedules: list[dict] = []
 
     async def get_chat_history(self, session_key: str, limit: int = 12):
         return list(self.store.get(session_key, [])[-limit:])
 
     async def save_chat_history(self, session_key: str, messages: list[dict[str, str]], max_messages: int = 12):
         self.store[session_key] = list(messages[-max_messages:])
+
+    async def add_reminder(self, user_id: str, guild_id: str, channel_id: str, message: str, remind_at: float):
+        rid = len(self.reminders) + 1
+        self.reminders.append({"id": rid, "user_id": user_id, "guild_id": guild_id, "channel_id": channel_id, "message": message, "remind_at": remind_at})
+        return rid
+
+    async def delete_reminder(self, reminder_id: int, user_id: str = None):
+        return True
+
+    async def add_schedule(self, guild_id: str, channel_id: str, time_str: str, prompt: str, weather_location: str = ""):
+        sid = len(self.schedules) + 1
+        self.schedules.append({"id": sid, "guild_id": guild_id, "channel_id": channel_id, "time_str": time_str, "prompt": prompt})
+        return True, "Thành công"
+
+    async def get_schedules(self, guild_id: str = None):
+        if guild_id:
+            return [s for s in self.schedules if s["guild_id"] == guild_id]
+        return list(self.schedules)
+
+    async def delete_schedule(self, schedule_id: int):
+        return True
+
+
+class FakeMusicCog:
+    def __init__(self, tracks):
+        self._tracks = tracks
+
+    async def search_ytmusic_tracks(self, query: str, limit: int = 4):
+        return self._tracks[:limit]
 
 
 def _make_small_guild():
@@ -369,6 +403,144 @@ class TestGroupDWeatherFallback(unittest.IsolatedAsyncioTestCase):
             res_cache = await cog.fetch_weather("TP.HCM", lat=10.7769, lon=106.7009)
             self.assertIn("28°C", res_cache)
             self.assertIn("bản lưu gần nhất", res_cache)
+
+
+class TestGroupEPhase141FixesAndActions(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        clear_presence_cache()
+        reset_groq_model_cache()
+
+    def test_clean_think_blocks_and_bullying_passes_guardrail(self):
+        raw = "<think>suy nghĩ nội bộ</think>\nChào cậu! Tớ rất sẵn lòng lắng nghe nhé. 🌸"
+        self.assertEqual(_clean_llm_text(raw), "Chào cậu! Tớ rất sẵn lòng lắng nghe nhé. 🌸")
+        self.assertEqual(_clean_llm_text("Chào cậu!<think>unclosed"), "Chào cậu!")
+        # Câu hỏi nhân văn về học đường phải vượt qua Priority-0 để Groq trả lời đồng cảm
+        self.assertIsNone(check_safety_and_scope("cậu nghĩ sao về vấn nạn bắt nạt ở học đường?"))
+
+    async def test_groq_404_failover_and_model_autodiscovery(self):
+        async def fake_once_failover(_session, model, _msgs, _timeout):
+            if model == "qwen/qwen3.8-27b":
+                return 404, None
+            if model == "openai/gpt-oss-120b":
+                return 200, "Xin chào từ gpt-oss-120b! 🌸"
+            return 404, None
+
+        with patch.object(config, "GROQ_API_KEY", "test-key"), \
+             patch.object(config, "GROQ_MODEL", "qwen/qwen3.8-27b"), \
+             patch.object(config, "GROQ_FALLBACK_MODEL", "openai/gpt-oss-120b"), \
+             patch("core.llm_client._call_groq_once", new=AsyncMock(side_effect=fake_once_failover)):
+            reply = await call_groq([{"role": "user", "content": "hi"}])
+            self.assertEqual(reply, "Xin chào từ gpt-oss-120b! 🌸")
+
+        # Tất cả model mặc định 404 -> auto-discovery /models
+        reset_groq_model_cache()
+
+        async def fake_once_discover(_session, model, _msgs, _timeout):
+            if model == "qwen/qwen-new-chat":
+                return 200, "Trả lời từ model auto-discover!"
+            return 404, None
+
+        with patch.object(config, "GROQ_API_KEY", "test-key"), \
+             patch("core.llm_client._call_groq_once", new=AsyncMock(side_effect=fake_once_discover)), \
+             patch("core.llm_client._discover_groq_chat_models", new=AsyncMock(return_value=["qwen/qwen-new-chat"])):
+            reply2 = await call_groq([{"role": "user", "content": "hi"}])
+            self.assertEqual(reply2, "Trả lời từ model auto-discover!")
+
+    async def test_rain_music_never_hits_shop_and_dat_ka_buttons(self):
+        m_rain = detect_music_intent("có nhạc nào phù hợp với trời mưa hong á")
+        self.assertIsNotNone(m_rain)
+        self.assertEqual(m_rain.mode, "suggest")
+        self.assertIn("mưa", m_rain.query.lower())
+
+        m_play = detect_music_intent("tớ muốn nghe nhạc của Đạt Ka")
+        self.assertIsNotNone(m_play)
+        self.assertEqual(m_play.mode, "play")
+        self.assertEqual(m_play.query, "Đạt Ka")
+
+        m_suggest = detect_music_intent("bạn cho tớ gợi ý 1 số bài hát của Đạt Ka với")
+        self.assertIsNotNone(m_suggest)
+        self.assertEqual(m_suggest.mode, "suggest")
+        self.assertEqual(m_suggest.query, "Đạt Ka")
+
+        guild = _make_small_guild()
+        fake_tracks = [
+            {"video_id": "v1", "url": "https://music.youtube.com/watch?v=v1", "title": "Hạ Còn Vương Nắng", "artist": "Đạt Ka", "duration": "3:45"},
+            {"video_id": "v2", "url": "https://music.youtube.com/watch?v=v2", "title": "Chiều Thu Họa Bóng Nàng", "artist": "Đạt Ka", "duration": "4:02"},
+        ]
+
+        class BotWithMusic(FakeBot):
+            def __init__(self, g):
+                super().__init__(g, 2, 13)
+                self._music = FakeMusicCog(fake_tracks)
+
+            def get_cog(self, name: str):
+                return self._music if name == "MusicCog" else None
+
+        bot = BotWithMusic(guild)
+        with patch.object(config, "GROQ_API_KEY", ""), patch.object(config, "CF_API_TOKEN", ""):
+            res_rain = await generate_concierge_response("có nhạc nào phù hợp với trời mưa hong á", "u1", "Kiro", "12", guild=guild, bot=bot)
+            self.assertNotIn("Cửa Hàng", res_rain.embed.title)
+            self.assertIsInstance(res_rain.view, MusicSuggestView)
+
+            res_dk = await generate_concierge_response("tớ muốn nghe nhạc của Đạt Ka", "u1", "Kiro", "12", guild=guild, bot=bot)
+            self.assertIn("Hạ Còn Vương Nắng", res_dk.embed.description)
+            self.assertIsInstance(res_dk.view, MusicSuggestView)
+
+    async def test_natural_alarm_one_time_and_recurring(self):
+        guild = _make_small_guild()
+        now_vn = datetime.datetime(2026, 12, 28, 23, 35, tzinfo=VN_TZ)
+
+        parsed = parse_natural_alarm(
+            "giúp tôi báo thức 10 giờ sáng mai nha vào kênh chat bot_test giúp mình",
+            guild,
+            default_channel_id=11,
+            now_vn=now_vn,
+        )
+        self.assertIsNotNone(parsed)
+        self.assertFalse(parsed.recurring)
+        self.assertEqual(parsed.time_str, "10:00")
+        self.assertEqual(parsed.channel_id, 12)  # #bot_test
+        target_dt = datetime.datetime.fromtimestamp(parsed.trigger_at, tz=VN_TZ)
+        self.assertEqual((target_dt.day, target_dt.hour, target_dt.minute), (29, 10, 0))
+
+        parsed_rec = parse_natural_alarm(
+            "đặt báo thức 7 giờ sáng mỗi ngày vào kênh bản tin chào buổi sáng",
+            guild,
+            default_channel_id=12,
+            now_vn=now_vn,
+        )
+        self.assertIsNotNone(parsed_rec)
+        self.assertTrue(parsed_rec.recurring)
+        self.assertEqual(parsed_rec.time_str, "07:00")
+        self.assertEqual(parsed_rec.channel_id, 10)  # #bản-tin-hiệp-hội-yashiro
+
+        db = FakeDB()
+        res_once = await generate_concierge_response(
+            "giúp tôi báo thức 10 giờ sáng mai nha vào kênh chat bot_test giúp mình",
+            "747787863910907944",
+            "Kiro",
+            "11",
+            guild=guild,
+            bot=FakeBot(guild, 2, 13),
+            db=db,
+        )
+        self.assertEqual(len(db.reminders), 1)
+        self.assertEqual(db.reminders[0]["channel_id"], "12")
+        self.assertIsInstance(res_once.view, AlarmCancelView)
+
+        res_rec = await generate_concierge_response(
+            "đặt báo thức 7 giờ sáng mỗi ngày vào kênh bản tin chào buổi sáng",
+            "747787863910907944",
+            "Kiro",
+            "12",
+            guild=guild,
+            bot=FakeBot(guild, 2, 13),
+            db=db,
+        )
+        self.assertEqual(len(db.schedules), 1)
+        self.assertEqual(db.schedules[0]["time_str"], "07:00")
+        self.assertEqual(db.schedules[0]["channel_id"], "10")
+        self.assertIsInstance(res_rec.view, AlarmCancelView)
 
 
 if __name__ == "__main__":

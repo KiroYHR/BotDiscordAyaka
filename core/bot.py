@@ -107,8 +107,8 @@ async def on_message(message: discord.Message):
                 db=getattr(bot, "db", None),
             )
 
-        view = None
-        if result.show_dashboard_btn:
+        view = result.view
+        if view is None and result.show_dashboard_btn:
             view = discord.ui.View()
             view.add_item(discord.ui.Button(label="Mở Web Dashboard", url=config.WEB_BASE_URL, emoji="🌐"))
 

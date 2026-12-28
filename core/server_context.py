@@ -250,6 +250,10 @@ def format_context_for_prompt(snapshot: dict[str, Any]) -> str:
 
 def _find_matching_channels(norm_text: str, snapshot: dict[str, Any]) -> list[dict[str, str]]:
     channels = snapshot.get("channels") or []
+    exact_matches = [ch for ch in channels if ch["norm_name"] and has_phrase(norm_text, ch["norm_name"])]
+    if exact_matches:
+        return exact_matches
+
     hints: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
         (("gacha", "roll", "cau nguyen"), ("gacha", "roll", "wish")),
         (("code", "giftcode", "redeem"), ("code", "giftcode", "redeem")),
@@ -261,9 +265,6 @@ def _find_matching_channels(norm_text: str, snapshot: dict[str, Any]) -> list[di
     ]
     matched: list[dict[str, str]] = []
     for ch in channels:
-        if ch["norm_name"] and has_phrase(norm_text, ch["norm_name"]):
-            matched.append(ch)
-            continue
         for query_kws, ch_kws in hints:
             if any(has_phrase(norm_text, qk) for qk in query_kws) and any(ck in ch["norm_name"] for ck in ch_kws):
                 matched.append(ch)
