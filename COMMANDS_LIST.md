@@ -8,7 +8,7 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!reminders`** (hoặc `!dsnhac`) & **`!delremind <id>`** (hoặc `!xoanhac`): Xem danh sách hoặc hủy nhắc hẹn cá nhân.
 - **`!tempvoice [setup|off|status]`** (hoặc `!voicehub`): Quản lý kênh Hub tự tạo phòng thoại riêng (tự xóa khi trống).
 - **`!vname <tên>`**, **`!vlimit <số>`**, **`!vlock`**, **`!vunlock`**: Chủ phòng thoại tạm tự đổi tên, giới hạn người hoặc khóa/mở phòng.
-- **Tag `@Kamisato Ayaka <câu hỏi>`** / DM: Trợ lý hỏi đáp nhanh về dịch vụ Server & kiến thức game HoYoverse (tra cứu 275 nhân vật, cơ chế Nhựa/Pity/Reset, cốt truyện) — không dùng API AI.
+- **Tag `@Kamisato Ayaka <câu hỏi>`** / DM: Trợ lý Hybrid Kamisato Ayaka (có lá chắn an toàn Priority-0, đọc live ngữ cảnh đa server, trả lời tự nhiên về Server & HoYoverse bằng Groq/Cloudflare miễn phí + nhớ lịch sử `chat_history` và tự fallback về bộ NLP nội bộ khi chưa gắn key).
 
 ## 🎵 2. Trình Phát Nhạc (Music)
 - **`!join`** (hoặc `!j`): Gọi Ayaka tham gia vào kênh thoại (Voice Channel) mà cậu đang có mặt.

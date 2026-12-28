@@ -1,11 +1,11 @@
-import discord
-from discord.ext import commands, tasks
 import asyncio
 import datetime
 import logging
 import platform
+import time
 import unicodedata
 from typing import Any, Optional
+from urllib.parse import quote
 
 import aiohttp
 import discord
@@ -18,6 +18,8 @@ from data.database import db_manager, normalize_schedule_time
 
 logger = logging.getLogger("SysCog")
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+WEATHER_CACHE_TTL_SEC = 10800.0  # 3 giờ
+MET_NO_USER_AGENT = f"AyakaDiscordBot/1.0 ({config.WEB_BASE_URL})"
 
 
 def find_news_channel(guild: Optional[discord.Guild]) -> Optional[discord.TextChannel]:
@@ -68,10 +70,36 @@ WMO_CODES_VI = {
     95: "dông", 96: "dông kèm mưa đá", 99: "dông mạnh kèm mưa đá",
 }
 
+# Mã thời tiết MET Norway (api.met.no)
+MET_NO_CODES_VI = (
+    ("thunder", "dông"),
+    ("heavyrainshowers", "mưa rào to"),
+    ("lightrainshowers", "mưa rào nhẹ"),
+    ("rainshowers", "mưa rào"),
+    ("heavyrain", "mưa to"),
+    ("lightrain", "mưa nhẹ"),
+    ("rain", "mưa"),
+    ("partlycloudy", "mây rải rác"),
+    ("cloudy", "nhiều mây"),
+    ("fair", "ít mây"),
+    ("clearsky", "trời quang"),
+    ("fog", "sương mù"),
+)
+
+
+def _map_met_no_symbol(symbol_code: str) -> str:
+    code = (symbol_code or "").lower()
+    for key, label in MET_NO_CODES_VI:
+        if key in code:
+            return label
+    return "không rõ"
+
+
 class SysCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self._last_checked_key = ""
+        self._weather_cache: dict[str, tuple[float, str]] = {}
         self.daily_greeting.start()
         
     def cog_unload(self):
@@ -128,9 +156,7 @@ class SysCog(commands.Cog):
         return results
 
     async def _run_6am_greeting(self, date_str: str) -> list[dict[str, Any]]:
-        results = await asyncio.gather(*[
-            self.fetch_weather(name, lat=lat, lon=lon) for name, lat, lon in HCM_LOCATIONS
-        ])
+        results = await self.fetch_weather_batch(HCM_LOCATIONS)
         weather_info = "\n".join(
             f"• **{name}:** {res or NO_WEATHER_TEXT}" for (name, _, _), res in zip(HCM_LOCATIONS, results)
         )
@@ -191,59 +217,214 @@ class SysCog(commands.Cog):
             ],
         }
 
-    async def _get_json(self, session: aiohttp.ClientSession, url: str, params: Optional[dict[str, Any]] = None, retries: int = 2):
+    def _get_cached_weather(self, cache_key: str) -> str:
+        entry = self._weather_cache.get(cache_key)
+        if entry and (time.time() - entry[0]) < WEATHER_CACHE_TTL_SEC:
+            return entry[1]
+        return ""
+
+    def _set_cached_weather(self, cache_key: str, value: str) -> None:
+        if value:
+            self._weather_cache[cache_key] = (time.time(), value)
+
+    async def _get_json(
+        self,
+        session: aiohttp.ClientSession,
+        url: str,
+        params: Optional[dict[str, Any]] = None,
+        headers: Optional[dict[str, str]] = None,
+        retries: int = 2,
+    ):
         """GET JSON có timeout + thử lại, trả về None nếu thất bại."""
         for attempt in range(retries):
             try:
-                async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                async with session.get(
+                    url,
+                    params=params,
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=10),
+                ) as resp:
                     if resp.status == 200:
                         return await resp.json()
                     logger.warning(f"Weather API {url} trả về HTTP {resp.status} (lần {attempt + 1})")
             except Exception as e:
                 logger.warning(f"Weather API {url} lỗi (lần {attempt + 1}): {e}")
-            await asyncio.sleep(1)
+            if attempt + 1 < retries:
+                await asyncio.sleep(1)
         return None
 
+    async def _fetch_open_meteo_batch(
+        self,
+        session: aiohttp.ClientSession,
+        locations: list[tuple[str, float, float]],
+    ) -> list[str]:
+        lats = ",".join(f"{lat:.4f}" for _, lat, _ in locations)
+        lons = ",".join(f"{lon:.4f}" for _, _, lon in locations)
+        data = await self._get_json(session, "https://api.open-meteo.com/v1/forecast", {
+            "latitude": lats,
+            "longitude": lons,
+            "current": "temperature_2m,relative_humidity_2m,weather_code",
+            "timezone": "Asia/Ho_Chi_Minh",
+        })
+        if not data:
+            return [""] * len(locations)
+        items = data if isinstance(data, list) else [data]
+        results: list[str] = []
+        for idx in range(len(locations)):
+            if idx < len(items) and isinstance(items[idx], dict) and "current" in items[idx]:
+                cur = items[idx]["current"]
+                desc = WMO_CODES_VI.get(cur.get("weather_code"), "không rõ")
+                results.append(f"{desc}, {round(cur['temperature_2m'])}°C, độ ẩm {cur['relative_humidity_2m']}%")
+            else:
+                results.append("")
+        return results
+
+    async def _fetch_openweather(
+        self,
+        session: aiohttp.ClientSession,
+        location: str,
+        lat: Optional[float],
+        lon: Optional[float],
+    ) -> str:
+        if not config.WEATHER_API_KEY:
+            return ""
+        params: dict[str, Any] = {"appid": config.WEATHER_API_KEY, "units": "metric", "lang": "vi"}
+        if lat is not None and lon is not None:
+            params.update(lat=lat, lon=lon)
+        else:
+            params["q"] = location
+        data = await self._get_json(session, "https://api.openweathermap.org/data/2.5/weather", params)
+        if not data:
+            return ""
+        try:
+            desc = data["weather"][0]["description"]
+            temp = round(data["main"]["temp"])
+            humidity = data["main"]["humidity"]
+            return f"{desc}, {temp}°C, độ ẩm {humidity}%"
+        except (KeyError, IndexError, TypeError) as e:
+            logger.warning(f"Dữ liệu OpenWeatherMap không hợp lệ: {e}")
+            return ""
+
+    async def _fetch_met_no(self, session: aiohttp.ClientSession, lat: float, lon: float) -> str:
+        data = await self._get_json(
+            session,
+            "https://api.met.no/weatherapi/locationforecast/2.0/compact",
+            params={"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"},
+            headers={"User-Agent": MET_NO_USER_AGENT},
+        )
+        if not data:
+            return ""
+        try:
+            first = data["properties"]["timeseries"][0]["data"]
+            details = first["instant"]["details"]
+            temp = round(details["air_temperature"])
+            humidity = round(details["relative_humidity"])
+            sym = first.get("next_1_hours", {}).get("summary", {}).get("symbol_code", "")
+            if not sym:
+                sym = first.get("next_6_hours", {}).get("summary", {}).get("symbol_code", "")
+            return f"{_map_met_no_symbol(sym)}, {temp}°C, độ ẩm {humidity}%"
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            logger.warning(f"Dữ liệu MET Norway không hợp lệ: {e}")
+            return ""
+
+    async def _fetch_wttr_in(self, session: aiohttp.ClientSession, target: str) -> str:
+        safe_target = quote(target.strip(), safe=",.")
+        data = await self._get_json(
+            session,
+            f"https://wttr.in/{safe_target}",
+            params={"format": "j1", "lang": "vi"},
+            headers={"User-Agent": MET_NO_USER_AGENT},
+        )
+        if not data:
+            return ""
+        try:
+            cur = data["current_condition"][0]
+            temp = round(float(cur["temp_C"]))
+            humidity = int(cur["humidity"])
+            lang_vi = cur.get("lang_vi") or []
+            desc = (lang_vi[0].get("value") if lang_vi else "") or (cur.get("weatherDesc") or [{}])[0].get("value", "không rõ")
+            return f"{desc.strip().lower()}, {temp}°C, độ ẩm {humidity}%"
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            logger.warning(f"Dữ liệu wttr.in không hợp lệ: {e}")
+            return ""
+
+    async def _fetch_weather_single(
+        self,
+        session: aiohttp.ClientSession,
+        location: str,
+        lat: Optional[float] = None,
+        lon: Optional[float] = None,
+        skip_open_meteo: bool = False,
+    ) -> str:
+        cache_key = f"{lat:.3f},{lon:.3f}" if (lat is not None and lon is not None) else strip_accents(location)
+
+        # 1) OpenWeatherMap (nếu có key)
+        res = await self._fetch_openweather(session, location, lat, lon)
+        if res:
+            self._set_cached_weather(cache_key, res)
+            return res
+
+        # 2) Open-Meteo (không cần key)
+        if not skip_open_meteo:
+            if lat is None or lon is None:
+                city = location.split(",")[0].strip()
+                geo = await self._get_json(
+                    session,
+                    "https://geocoding-api.open-meteo.com/v1/search",
+                    {"name": city, "count": 1, "language": "vi"},
+                )
+                if geo and geo.get("results"):
+                    lat, lon = geo["results"][0]["latitude"], geo["results"][0]["longitude"]
+            if lat is not None and lon is not None:
+                batch_res = await self._fetch_open_meteo_batch(session, [(location, lat, lon)])
+                if batch_res and batch_res[0]:
+                    self._set_cached_weather(cache_key, batch_res[0])
+                    return batch_res[0]
+
+        # 3) MET Norway (api.met.no — miễn phí, độ ổn định rất cao)
+        if lat is not None and lon is not None:
+            res = await self._fetch_met_no(session, lat, lon)
+            if res:
+                self._set_cached_weather(cache_key, res)
+                return res
+
+        # 4) wttr.in (dự phòng thứ 4 không cần key)
+        wttr_target = f"{lat:.4f},{lon:.4f}" if (lat is not None and lon is not None) else location.split(",")[0].strip()
+        if wttr_target:
+            res = await self._fetch_wttr_in(session, wttr_target)
+            if res:
+                self._set_cached_weather(cache_key, res)
+                return res
+
+        # 5) Cache gần nhất (3 giờ) nếu toàn bộ API tạm thời lỗi
+        cached = self._get_cached_weather(cache_key)
+        if cached:
+            return f"{cached} *(bản lưu gần nhất)*"
+        return ""
+
+    async def fetch_weather_batch(self, locations: list[tuple[str, float, float]]) -> list[str]:
+        """Lấy thời tiết hàng loạt qua 1 request Open-Meteo chung, tự fallback sang các nguồn khác nếu thiếu."""
+        if not locations:
+            return []
+        async with aiohttp.ClientSession() as session:
+            results = await self._fetch_open_meteo_batch(session, locations)
+            final_results: list[str] = []
+            for (name, lat, lon), item in zip(locations, results):
+                cache_key = f"{lat:.3f},{lon:.3f}"
+                if item:
+                    self._set_cached_weather(cache_key, item)
+                    final_results.append(item)
+                else:
+                    fallback = await self._fetch_weather_single(session, name, lat=lat, lon=lon, skip_open_meteo=True)
+                    final_results.append(fallback)
+            return final_results
+
     async def fetch_weather(self, location: str, lat: Optional[float] = None, lon: Optional[float] = None) -> str:
-        """Lấy thời tiết hiện tại. Ưu tiên OpenWeatherMap, dự phòng Open-Meteo (không cần key). Trả "" nếu thất bại."""
+        """Lấy thời tiết hiện tại với chuỗi dự phòng: OpenWeatherMap -> Open-Meteo -> MET Norway -> wttr.in -> cache."""
         if not location and (lat is None or lon is None):
             return ""
         async with aiohttp.ClientSession() as session:
-            # 1) OpenWeatherMap
-            if config.WEATHER_API_KEY:
-                params = {"appid": config.WEATHER_API_KEY, "units": "metric", "lang": "vi"}
-                if lat is not None and lon is not None:
-                    params.update(lat=lat, lon=lon)
-                else:
-                    params["q"] = location
-                data = await self._get_json(session, "https://api.openweathermap.org/data/2.5/weather", params)
-                if data:
-                    try:
-                        desc = data['weather'][0]['description']
-                        temp = round(data['main']['temp'])
-                        humidity = data['main']['humidity']
-                        return f"{desc}, {temp}°C, độ ẩm {humidity}%"
-                    except (KeyError, IndexError, TypeError) as e:
-                        logger.warning(f"Dữ liệu OpenWeatherMap không hợp lệ: {e}")
-
-            # 2) Open-Meteo (dự phòng) - cần toạ độ, nếu chỉ có tên thì geocode trước
-            if lat is None or lon is None:
-                city = location.split(",")[0].strip()
-                geo = await self._get_json(session, "https://geocoding-api.open-meteo.com/v1/search",
-                                           {"name": city, "count": 1, "language": "vi"})
-                if not geo or not geo.get("results"):
-                    return ""
-                lat, lon = geo["results"][0]["latitude"], geo["results"][0]["longitude"]
-            data = await self._get_json(session, "https://api.open-meteo.com/v1/forecast", {
-                "latitude": lat, "longitude": lon,
-                "current": "temperature_2m,relative_humidity_2m,weather_code",
-                "timezone": "Asia/Ho_Chi_Minh",
-            })
-            if data and "current" in data:
-                cur = data["current"]
-                desc = WMO_CODES_VI.get(cur.get("weather_code"), "không rõ")
-                return f"{desc}, {round(cur['temperature_2m'])}°C, độ ẩm {cur['relative_humidity_2m']}%"
-        return ""
+            return await self._fetch_weather_single(session, location, lat=lat, lon=lon)
 
     async def _process_single_schedule(self, schedule: dict) -> dict[str, Any]:
         guild_id = schedule['guild_id']

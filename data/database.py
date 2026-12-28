@@ -44,6 +44,7 @@ class AyakaDatabase:
         # Lấy DATABASE_URL từ biến môi trường (Lấy từ Supabase/Neon)
         self.db_url = os.getenv("DATABASE_URL")
         self.pool = None
+        self._ram_chat_history: dict[str, list[dict[str, str]]] = {}
 
     async def init_db(self):
         """Khởi tạo database và các bảng nếu chưa có."""
@@ -204,6 +205,76 @@ class AyakaDatabase:
             logger.info("Đã kết nối và khởi tạo Database PostgreSQL thành công!")
         except Exception as e:
             logger.error(f"Lỗi khởi tạo Database PostgreSQL: {e}")
+
+    # --- Các hàm Lịch Sử Trò Chuyện (tái sử dụng bảng chat_history đã bật RLS) ---
+    @staticmethod
+    def _sanitize_chat_messages(raw: Any, limit: int = 12) -> list[dict[str, str]]:
+        if not isinstance(raw, list):
+            return []
+        cleaned: list[dict[str, str]] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role") or "").strip().lower()
+            content = str(item.get("content") or "").strip()
+            if role in ("user", "assistant") and content:
+                cleaned.append({"role": role, "content": content[:1200]})
+        return cleaned[-limit:] if limit > 0 else cleaned
+
+    async def get_chat_history(self, session_key: str, limit: int = 12) -> list[dict[str, str]]:
+        """Lấy lịch sử hội thoại gần nhất của cặp channel/user từ PostgreSQL (fallback RAM)."""
+        key = str(session_key)
+        if not self.pool:
+            return list(self._ram_chat_history.get(key, [])[-limit:])
+        try:
+            async with self.pool.acquire() as db:
+                raw_json = await db.fetchval(
+                    'SELECT history_json FROM chat_history WHERE channel_id = $1',
+                    key,
+                )
+                if not raw_json:
+                    return []
+                return self._sanitize_chat_messages(json.loads(raw_json), limit=limit)
+        except Exception as e:
+            logger.error(f"Lỗi get_chat_history: {e}")
+            return list(self._ram_chat_history.get(key, [])[-limit:])
+
+    async def save_chat_history(self, session_key: str, messages: list[dict[str, str]], max_messages: int = 12) -> None:
+        """Lưu lịch sử hội thoại gần nhất vào bảng chat_history (giới hạn dung lượng gọn nhẹ)."""
+        key = str(session_key)
+        trimmed = self._sanitize_chat_messages(messages, limit=max_messages)
+        if key not in self._ram_chat_history and len(self._ram_chat_history) >= 100:
+            oldest_key = next(iter(self._ram_chat_history))
+            self._ram_chat_history.pop(oldest_key, None)
+        self._ram_chat_history[key] = trimmed
+        if not self.pool:
+            return
+        try:
+            payload = json.dumps(trimmed, ensure_ascii=False)
+            async with self.pool.acquire() as db:
+                await db.execute(
+                    '''
+                    INSERT INTO chat_history (channel_id, history_json)
+                    VALUES ($1, $2)
+                    ON CONFLICT (channel_id) DO UPDATE SET history_json = EXCLUDED.history_json
+                    ''',
+                    key,
+                    payload,
+                )
+        except Exception as e:
+            logger.error(f"Lỗi save_chat_history: {e}")
+
+    async def clear_chat_history(self, session_key: str) -> None:
+        """Xóa lịch sử hội thoại của một phiên."""
+        key = str(session_key)
+        self._ram_chat_history.pop(key, None)
+        if not self.pool:
+            return
+        try:
+            async with self.pool.acquire() as db:
+                await db.execute('DELETE FROM chat_history WHERE channel_id = $1', key)
+        except Exception as e:
+            logger.error(f"Lỗi clear_chat_history: {e}")
 
     # --- Các hàm Nhắc Hẹn (!remind) & Temp Voice Hub (!tempvoice) ---
     async def add_reminder(

@@ -11,6 +11,7 @@ import discord
 import psutil
 
 from core import config
+from core.llm_client import get_active_ai_mode_label
 from data.database import db_manager, normalize_character_id, normalize_schedule_time
 from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_PETS, WEB_CHARACTER_THEMES
 
@@ -336,7 +337,7 @@ class WebDashboard:
             "latency": latency,
             "guilds": guild_count,
             "users": user_count,
-            "model_name": "Dịch Vụ Server ⚡ (No-AI)",
+            "model_name": get_active_ai_mode_label(),
             "db_connected": bool(db_manager.pool),
             "cogs_count": len(getattr(self.bot, "cogs", {})),
             "uptime_seconds": max(0, int(time.time() - self.started_at)),

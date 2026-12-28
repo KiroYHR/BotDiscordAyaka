@@ -1,14 +1,33 @@
-"""Trợ lý thông minh không cần API AI: hỗ trợ dịch vụ Server & tra cứu HoYoverse."""
+"""Trợ lý Hybrid Kamisato Ayaka: Priority-0 Guardrail -> Live Context -> Free LLM -> Local Fallback."""
 
+from dataclasses import dataclass
 import json
 import os
-import re
-import unicodedata
+import random
 from typing import Any, Optional
 
 import discord
 
 from core import config
+from core.guardrails import (
+    build_refusal_reply,
+    check_safety_and_scope,
+    has_phrase,
+    strip_accents,
+)
+from core.llm_client import generate_ayaka_ai_reply, has_any_llm_key
+from core.server_context import (
+    answer_natural_server_question,
+    collect_server_snapshot,
+    format_context_for_prompt,
+)
+
+__all__ = [
+    "ConciergeResult",
+    "build_concierge_embed",
+    "generate_concierge_response",
+    "strip_accents",
+]
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHARACTERS_FILE = os.path.join(ROOT_DIR, "data", "characters.json")
@@ -54,13 +73,11 @@ STOPWORDS = {
     "hoi", "ve", "co", "duoc", "khong", "nhu", "the", "sao", "thi", "va", "voi", "hay",
     "nhe", "nha", "a", "ayaka", "kamisato", "bot", "em", "anh", "chi", "nhung", "cac",
     "mot", "hai", "trong", "ngoai", "tren", "duoi", "khi", "luc", "bao", "nhieu", "may",
-    "ten", "game", "trong", "nay", "kia", "do", "bi", "mat", "lam", "cach", "dung", "lenh",
-    "muon", "biet", "xem", "thu", "tim", "giup", "toi", "voi", "tai", "sao", "vi",
+    "ten", "game", "nay", "kia", "do", "bi", "mat", "lam", "cach", "dung", "lenh",
+    "muon", "biet", "xem", "thu", "tim", "giup", "toi", "tai", "vi",
 }
 
 QUESTION_MARKERS = ("ai", "la gi", "ten gi", "o dau", "bao nhieu", "nhu the nao", "nao", "khi nao", "may gio", "tai sao")
-
-# Các từ tiếng Việt trùng tên ngắn tiếng Anh (vd: "ben" = "bên") cần ngữ cảnh rõ hơn
 AMBIGUOUS_SHORT_NAMES = {"ben", "an", "ei", "lu", "mei", "xi"}
 
 GREETING_WORDS = {
@@ -266,20 +283,79 @@ HOYO_MECHANICS_FAQ: list[tuple[tuple[str, ...], str, str, int]] = [
     ),
 ]
 
+SMALLTALK_INTENTS: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
+    (
+        ("met", "buon", "chan", "ap luc", "stress", "oai"),
+        (
+            "🍵 Cậu vất vả rồi… ngồi lại nghỉ một chút nhé. Ayaka pha sẵn tách trà hoa anh đào ấm cho cậu nè, xong rồi nghe một bản nhạc `!ytm` cho nhẹ lòng nha! 🌸",
+            "❄️ Đừng tự ép mình quá nha Nhà Lữ Hành. Hôm nay cậu đã cố gắng rất nhiều rồi — nghỉ ngơi sớm một chút, ngày mai gió Inazuma sẽ lại dịu dàng thôi!",
+            "🌸 Nghe cậu nói vậy tớ hơi lo đó… Cậu thử rời màn hình vài phút, vươn vai rồi hít thở sâu nhé. Tớ luôn ở đây nếu cậu muốn trò chuyện nhẹ nhàng!",
+        ),
+    ),
+    (
+        ("ngu ngon", "chuc ngu ngon", "di ngu", "di nghi"),
+        (
+            "🌙 Chúc cậu ngủ thật ngon nhé! Gác lại hết âu lo hôm nay nha, sáng mai 06:00 Ayaka lại gửi bản tin thời tiết chào cậu! ❄️",
+            "🌸 Ngủ ngon nha Nhà Lữ Hành~ Mơ thấy hoa anh đào rơi thật êm dịu ở Inazuma nhé! 🍵",
+            "❄️ Nghỉ ngơi cho thật khỏe nha! Đừng thức khuya quá đó, hẹn gặp lại cậu vào ngày mai~",
+        ),
+    ),
+    (
+        ("cam on", "thanks", "thank you", "tks", "arigato"),
+        (
+            "🌸 Không có chi đâu cậu! Giúp được cậu là niềm vui của Hiệp Hội Yashiro mà~ 🍵",
+            "❄️ Cậu khách sáo quá rồi nè! Khi nào cần hỗ trợ chuyện server hay muốn nói chuyện về HoYoverse cứ gọi Ayaka nhé.",
+            "🍵 Hihi, thấy cậu vui là tớ cũng ấm lòng theo rồi~ Chúc cậu có những giờ phút thư giãn thật đẹp!",
+        ),
+    ),
+    (
+        ("khoe khong", "dang lam gi", "an com chua", "uong tra", "sakura mochi", "ban khong"),
+        (
+            "🍵 Tớ đang sắp xếp lại sổ sách của Hiệp Hội Yashiro và nhâm nhi chút trà ấm thôi~ Cậu hôm nay thế nào rồi?",
+            "🌸 Tớ khỏe lắm! Vừa ngắm tuyết rơi vừa chờ cậu ghé Phòng Trà Inazuma nè. Cậu ăn uống đầy đủ chưa đó?",
+            "❄️ Nhắc tới Sakura Mochi làm tớ cũng thèm một miếng quá… Cậu rảnh thì ghé nghe nhạc hoặc làm ván `!caro` cùng tớ nhé!",
+        ),
+    ),
+    (
+        ("yeu ayaka", "thuong ayaka", "de thuong", "xinh dep", "waifu", "thich ayaka"),
+        (
+            "🌸 Ơ… cậu làm tớ hơi ngượng rồi đó! Cảm ơn cậu vì luôn dịu dàng với Ayaka nhé. Dù ở Teyvat hay tại server này, tớ vẫn luôn trân trọng tình bạn với cậu! ❄️",
+            "❄️ *Khẽ mỉm cười* — Nghe cậu nói vậy tớ thấy ấm áp hơn cả mùa xuân Inazuma luôn đó. Mình cùng giữ server thật vui nhé~",
+        ),
+    ),
+    (
+        ("chao buoi sang", "good morning", "buoi sang vui ve"),
+        (
+            "☀️ Chào buổi sáng Nhà Lữ Hành! Chúc cậu một ngày mới tràn đầy năng lượng — nhớ `!daily` nhận **160 💎** nha! 🌸",
+            "🍵 Sáng tốt lành nhé cậu! Tớ đã chuẩn bị tách trà sáng rồi, hôm nay cậu dự định làm gì nè?",
+        ),
+    ),
+    (
+        ("chao buoi toi", "good evening", "buoi toi vui ve"),
+        (
+            "🌙 Chào buổi tối cậu nhé! Hôm nay của cậu có nhiều niềm vui không? Nhớ xả nốt Nhựa trước khi nghỉ ngơi nha~",
+            "🌸 Tối an lành nha Nhà Lữ Hành! Tớ luôn ở đây nếu cậu muốn tra thông tin server hay mở nhạc thư giãn.",
+        ),
+    ),
+]
+
+OUT_OF_SCOPE_VARIANTS: tuple[str, ...] = (
+    "🌸 Xin lỗi cậu nhé, chủ đề này hơi nằm ngoài công việc của Hiệp Hội Yashiro rồi. Cậu có muốn hỏi về **kênh/lệnh trong server**, **vũ trụ HoYoverse**, hay ngồi nghỉ uống trà trò chuyện nhẹ nhàng với Ayaka không? 🍵",
+    "❄️ Tớ chưa hiểu rõ lắm hoặc câu hỏi này nằm ngoài phạm vi hỗ trợ của tớ. Cậu thử hỏi kiểu tự nhiên như `mình mới vào làm gì trước?`, `kênh gacha ở đâu?`, `Furina`, hoặc `mấy giờ reset` nhé!",
+    "🍵 Ayaka chỉ rành chuyện **Server Discord này** và **game HoYoverse** (Genshin, HSR, ZZZ, HI3) thôi nè~ Gõ **`!help`** nếu cậu muốn xem toàn bộ lệnh nhé!",
+)
+
 _CHAR_CACHE: Optional[list[dict[str, Any]]] = None
 _LORE_CACHE: Optional[list[dict[str, Any]]] = None
 
 
-def strip_accents(text: str) -> str:
-    """Chuẩn hóa chuỗi tiếng Việt: bỏ dấu, chuyển đ->d, chữ thường, gọn khoảng trắng."""
-    if not text:
-        return ""
-    text = text.replace("đ", "d").replace("Đ", "D")
-    nfd = unicodedata.normalize("NFD", text)
-    plain = "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
-    plain = plain.lower()
-    plain = re.sub(r"[^\w\s]", " ", plain)
-    return re.sub(r"\s+", " ", plain).strip()
+@dataclass
+class ConciergeResult:
+    content: Optional[str] = None
+    embed: Optional[discord.Embed] = None
+    show_dashboard_btn: bool = False
+    blocked_category: Optional[str] = None
+    used_llm: bool = False
 
 
 def _extract_tokens(norm_text: str, drop_stopwords: bool = True) -> set[str]:
@@ -287,10 +363,6 @@ def _extract_tokens(norm_text: str, drop_stopwords: bool = True) -> set[str]:
     if drop_stopwords:
         tokens -= STOPWORDS
     return tokens
-
-
-def _has_phrase(haystack: str, phrase: str) -> bool:
-    return bool(re.search(rf"(?<![\w]){re.escape(phrase)}(?![\w])", haystack))
 
 
 def _load_characters() -> list[dict[str, Any]]:
@@ -355,63 +427,20 @@ def _build_welcome_embed() -> discord.Embed:
     embed = discord.Embed(
         title="🌸 Kamisato Ayaka — Trợ Lý Server & HoYoverse",
         description=(
-            "Xin chào Nhà Lữ Hành! Cậu có thể **`@tag` Ayaka** để hỏi trực tiếp 2 nhóm nội dung (không tốn API, phản hồi tức thì):\n\n"
-            "**1. 🛠️ Hướng Dẫn & Dịch Vụ Server:**\n"
-            "• `@Ayaka thông tin server` — Xem trạng thái server, kênh bản tin & voice hub\n"
-            "• `@Ayaka cách kiếm nguyên thạch` / `thú cưng hiển thị ở đâu`\n"
-            "• `@Ayaka cách dùng ytm` / `lịch trình 22h` / `gacha`\n\n"
-            "**2. 🎮 Kiến Thức HoYoverse (Genshin, HSR, ZZZ, HI3):**\n"
-            "• Hỏi nhân vật: `@Ayaka Furina`, `@Ayaka Firefly`, `@Ayaka Hoshimi Miyabi`\n"
-            "• Hỏi cơ chế: `@Ayaka mấy giờ reset`, `@Ayaka nhựa hồi bao lâu`, `@Ayaka pity 50/50`\n"
-            "• Hỏi cốt truyện: `@Ayaka chủ quán trà Komore tên gì`, `@Ayaka Aeon Hủy Diệt là ai`\n\n"
-            "*Với các câu hỏi ngoài phạm vi Server & HoYoverse, tớ xin phép từ chối nhé! Gõ **`!help`** để mở sổ tay đầy đủ.* 🍵"
+            "Chào cậu! Tớ là **Kamisato Ayaka** ở Phòng Trà Inazuma~ Cậu cứ `@tag` tớ trò chuyện tự nhiên nhé:\n\n"
+            "**1. 🛠️ Server & Bot:**\n"
+            "• `mình mới vào server làm gì trước?`, `kênh gacha ở đâu?`\n"
+            "• `ai là chủ server này?`, `hôm nay có bao nhiêu người online?`\n"
+            "• `cách kiếm nguyên thạch`, `thú cưng hiển thị ở đâu`, `cách dùng ytm`\n\n"
+            "**2. 🎮 Vũ Trụ HoYoverse (Genshin, HSR, ZZZ, HI3):**\n"
+            "• Hỏi nhân vật: `Furina`, `Firefly`, `Hoshimi Miyabi`\n"
+            "• Hỏi cơ chế: `mấy giờ reset`, `nhựa hồi bao lâu`, `pity 50/50`\n"
+            "• Hỏi cốt truyện: `chủ quán trà Komore tên gì`, `Aeon Hủy Diệt là ai`\n\n"
+            "*Gõ **`!help`** để mở sổ tay lệnh đầy đủ nha!* 🍵"
         ),
         color=0xFFB7C5,
     )
-    embed.set_footer(text="Hiệp Hội Yashiro • Trợ lý nội bộ siêu tốc")
-    return embed
-
-
-def _build_live_server_embed(guild: Optional[discord.Guild], bot: Optional[Any]) -> discord.Embed:
-    if not guild:
-        return discord.Embed(
-            title="🏯 Hướng Dẫn Dịch Vụ Server",
-            description=(
-                "Cậu đang nhắn riêng cho Ayaka nên tớ chưa thấy dữ liệu kênh của một máy chủ cụ thể.\n"
-                "Hãy tag Ayaka ngay trong kênh của server để xem thông tin chi tiết, hoặc gõ **`!help`** để xem toàn bộ lệnh nhé!"
-            ),
-            color=0x8ACBEB,
-        )
-
-    from cogs.sys_cog import find_news_channel
-
-    news_ch = find_news_channel(guild)
-    news_line = news_ch.mention if news_ch else "⚠️ Chưa tìm thấy kênh `#bản-tin-hiệp-hội-yashiro`"
-
-    hub_line = "Chưa bật (`!tempvoice setup` để mở)"
-    if bot:
-        srv_cog = bot.get_cog("ServerCog")
-        hub_id = srv_cog.hub_channels.get(str(guild.id), "") if srv_cog else ""
-        if hub_id:
-            hub_ch = guild.get_channel(int(hub_id))
-            hub_line = hub_ch.mention if hub_ch else f"Kênh ID `{hub_id}`"
-
-    member_total = guild.member_count or len(guild.members)
-    embed = discord.Embed(
-        title=f"🏯 Thông Tin Server — {guild.name}",
-        description=(
-            f"• **Thành viên:** **{member_total:,}** Nhà Lữ Hành\n"
-            f"• **Số kênh:** **{len(guild.text_channels)}** kênh chat • **{len(guild.voice_channels)}** kênh thoại\n"
-            f"• **Kênh Bản Tin (06:00 & 22:00):** {news_line}\n"
-            f"• **Phòng Thoại Tự Động:** {hub_line}\n"
-            f"• **Web Dashboard:** {config.WEB_BASE_URL}\n\n"
-            "💡 *Gõ `!help` để mở sổ tay, hoặc `@Ayaka <tính năng>` để xem hướng dẫn chi tiết!*"
-        ),
-        color=0x8ACBEB,
-    )
-    if guild.icon:
-        embed.set_thumbnail(url=guild.icon.url)
-    embed.set_footer(text="Server không chia Role — mọi thành viên đều dùng tự do các tính năng giải trí!")
+    embed.set_footer(text="Hiệp Hội Yashiro • Luôn giữ không gian an toàn & lịch sự")
     return embed
 
 
@@ -437,7 +466,7 @@ def _match_lore_entry(norm_query: str) -> Optional[dict[str, Any]]:
     q_tokens = _extract_tokens(norm_query)
     if not q_tokens:
         return None
-    has_question_intent = any(_has_phrase(norm_query, m) for m in QUESTION_MARKERS)
+    has_question_intent = any(has_phrase(norm_query, m) for m in QUESTION_MARKERS)
 
     best_entry: Optional[dict[str, Any]] = None
     best_score = 0.0
@@ -448,12 +477,10 @@ def _match_lore_entry(norm_query: str) -> Optional[dict[str, Any]]:
             continue
         score = overlap_q * 2.0 + (overlap_all - overlap_q) * 0.5
         coverage = overlap_q / max(1, len(q_tokens))
-        min_hits = 2 if not has_question_intent else 2
-        if overlap_q >= min_hits and coverage >= 0.4 and score > best_score:
+        if overlap_q >= 2 and coverage >= 0.4 and score > best_score:
             best_score = score
             best_entry = entry
         elif has_question_intent and overlap_q >= 1 and len(q_tokens) <= 2 and coverage >= 0.5 and score > best_score:
-            # Cho phép câu rất ngắn dạng "Aeon Hủy Diệt" khớp chính xác
             if overlap_q / max(1, len(entry["q_tokens"])) >= 0.35:
                 best_score = score
                 best_entry = entry
@@ -462,17 +489,15 @@ def _match_lore_entry(norm_query: str) -> Optional[dict[str, Any]]:
 
 def _match_character(norm_query: str) -> Optional[dict[str, Any]]:
     chars = _load_characters()
-    has_hoyo_hint = any(_has_phrase(norm_query, h) for h in ("genshin", "hsr", "star rail", "zzz", "zenless", "nhan vat", "ai la", "choi he", "nguyen to", "van menh", "vai tro"))
+    has_hoyo_hint = any(has_phrase(norm_query, h) for h in ("genshin", "hsr", "star rail", "zzz", "zenless", "nhan vat", "ai la", "choi he", "nguyen to", "van menh", "vai tro"))
 
-    # 1) Kiểm tra alias phổ biến trước
     for alias, target_name in CHAR_ALIASES.items():
-        if _has_phrase(norm_query, alias):
+        if has_phrase(norm_query, alias):
             target_norm = strip_accents(target_name)
             for ch in chars:
                 if ch["norm_name"] == target_norm:
                     return ch
 
-    # 2) Khớp trực tiếp tên nhân vật trong data/characters.json (ưu tiên tên dài nhất trước)
     best_char: Optional[dict[str, Any]] = None
     best_len = 0
     for ch in chars:
@@ -481,7 +506,7 @@ def _match_character(norm_query: str) -> Optional[dict[str, Any]]:
             continue
         if cname in AMBIGUOUS_SHORT_NAMES and not has_hoyo_hint and norm_query != cname:
             continue
-        if _has_phrase(norm_query, cname) and len(cname) > best_len:
+        if has_phrase(norm_query, cname) and len(cname) > best_len:
             best_char = ch
             best_len = len(cname)
     return best_char
@@ -493,7 +518,7 @@ def _find_related_lore(char_name: str, limit: int = 2) -> list[str]:
         return []
     facts: list[str] = []
     for entry in _load_lore_entries():
-        if _has_phrase(entry["norm_ans"], target) or _has_phrase(strip_accents(entry["q"]), target):
+        if has_phrase(entry["norm_ans"], target) or has_phrase(strip_accents(entry["q"]), target):
             facts.append(f"• {entry['q']} → **{entry['ans']}**")
             if len(facts) >= limit:
                 break
@@ -527,64 +552,154 @@ def _build_character_embed(ch: dict[str, Any]) -> discord.Embed:
     return embed
 
 
-def _build_out_of_scope_embed() -> discord.Embed:
+def _match_smalltalk(norm: str) -> Optional[str]:
+    for keywords, variants in SMALLTALK_INTENTS:
+        if any(has_phrase(norm, kw) for kw in keywords):
+            return random.choice(variants)
+    return None
+
+
+def _build_live_server_embed_sync(guild: Optional[discord.Guild], bot: Optional[Any]) -> discord.Embed:
+    if not guild:
+        return discord.Embed(
+            title="🏯 Hướng Dẫn Dịch Vụ Server",
+            description=(
+                "Cậu đang nhắn riêng cho Ayaka nên tớ chưa thấy dữ liệu kênh của một máy chủ cụ thể.\n"
+                "Hãy tag Ayaka ngay trong kênh của server để xem thông tin chi tiết, hoặc gõ **`!help`** để xem toàn bộ lệnh nhé!"
+            ),
+            color=0x8ACBEB,
+        )
+
+    from cogs.sys_cog import find_news_channel
+
+    news_ch = find_news_channel(guild)
+    news_line = news_ch.mention if news_ch else "⚠️ Chưa tìm thấy kênh `#bản-tin-hiệp-hội-yashiro`"
+    owner = getattr(guild, "owner", None)
+    owner_txt = getattr(owner, "display_name", None) or getattr(owner, "name", "") or "Chưa rõ"
+
+    hub_line = "Chưa bật (`!tempvoice setup` để mở)"
+    if bot:
+        srv_cog = bot.get_cog("ServerCog")
+        hub_id = srv_cog.hub_channels.get(str(guild.id), "") if srv_cog else ""
+        if hub_id and callable(getattr(guild, "get_channel", None)):
+            hub_ch = guild.get_channel(int(hub_id))
+            hub_line = getattr(hub_ch, "mention", f"Kênh ID `{hub_id}`") if hub_ch else f"Kênh ID `{hub_id}`"
+
+    member_total = getattr(guild, "member_count", 0) or len(getattr(guild, "members", None) or [])
     embed = discord.Embed(
-        title="❄️ Câu Hỏi Ngoài Phạm Vi Hỗ Trợ",
+        title=f"🏯 Thông Tin Server — {guild.name}",
         description=(
-            "Xin lỗi Nhà Lữ Hành nhé, Ayaka hiện **không sử dụng AI chat tự do** nên chỉ trả lời các nội dung:\n"
-            "• 🛠️ **Tính năng & Hướng dẫn Server** (`!play`, `!ytm`, `!gacha`, `!shop`, `!poll`, `!remind`, thông tin kênh/bản tin...)\n"
-            "• 🎮 **Kiến thức game HoYoverse** (nhân vật, cốt truyện, cơ chế Nhựa/Pity/Reset của Genshin Impact, HSR, ZZZ, HI3)\n\n"
-            "Ví dụ cậu có thể hỏi: `@Ayaka thông tin server`, `@Ayaka thú cưng ở đâu`, `@Ayaka Raiden Shogun`, `@Ayaka mấy giờ reset`."
+            f"• **Chủ server:** **{owner_txt}**\n"
+            f"• **Thành viên:** **{member_total:,}** Nhà Lữ Hành\n"
+            f"• **Số kênh:** **{len(guild.text_channels)}** kênh chat • **{len(guild.voice_channels)}** kênh thoại\n"
+            f"• **Kênh Bản Tin (06:00 & 22:00):** {news_line}\n"
+            f"• **Phòng Thoại Tự Động:** {hub_line}\n"
+            f"• **Web Dashboard:** {config.WEB_BASE_URL}\n\n"
+            "💡 *Gõ `!help` để mở sổ tay, hoặc `@Ayaka <tính năng>` để xem hướng dẫn chi tiết!*"
         ),
-        color=0x94A3B8,
+        color=0x8ACBEB,
     )
-    embed.set_footer(text="Gõ !help để mở sổ tay lệnh đầy đủ")
+    if getattr(guild, "icon", None):
+        embed.set_thumbnail(url=guild.icon.url)
+    embed.set_footer(text="Server không chia Role — mọi thành viên đều dùng tự do các tính năng giải trí!")
     return embed
 
 
-def build_concierge_embed(
-    text: str,
-    guild: Optional[discord.Guild] = None,
-    bot: Optional[Any] = None,
-) -> discord.Embed:
-    """Phân giải câu hỏi khi @tag Ayaka: ưu tiên Server/Bot & HoYoverse, từ chối ngoài phạm vi."""
-    norm = strip_accents(text)
+def _extract_grounding_facts(
+    norm: str,
+    server_answer: Optional[tuple[str, str]],
+) -> tuple[str, Optional[discord.Embed], bool]:
+    """Thu thập fact xác thực (nhân vật, reset, lore, hướng dẫn) để bơm cho LLM không bịa."""
+    parts: list[str] = []
+    companion_embed: Optional[discord.Embed] = None
+    is_server_topic = bool(server_answer)
 
+    if server_answer:
+        parts.append(f"[{server_answer[0]}]\n{server_answer[1]}")
+
+    if any(has_phrase(norm, kw) for kw in ("reset", "may gio reset", "gio reset", "lich reset", "hoyoreset")):
+        companion_embed = _build_reset_faq_embed()
+        parts.append("Reset server Asia HoYoverse luôn là 03:00 sáng UTC+7 (hàng ngày, thứ Hai hàng tuần, mùng 1 hàng tháng).")
+        is_server_topic = True
+
+    if any(has_phrase(norm, kw) for kw in ("50 50", "lech rate", "soft pity", "hard pity", "pity genshin", "pity hsr", "pity zzz", "non anh sang", "banner vu khi", "w engine")):
+        _, title, desc, _ = HOYO_MECHANICS_FAQ[3]
+        parts.append(f"[{title}]\n{desc}")
+
+    for keywords, title, desc, _ in SERVER_GUIDES:
+        if any(has_phrase(norm, kw) for kw in keywords):
+            parts.append(f"[{title}]\n{desc}")
+            is_server_topic = True
+            break
+
+    for keywords, title, desc, _ in HOYO_MECHANICS_FAQ:
+        if any(has_phrase(norm, kw) for kw in keywords):
+            parts.append(f"[{title}]\n{desc}")
+            break
+
+    matched_char = _match_character(norm)
+    if matched_char:
+        companion_embed = companion_embed or _build_character_embed(matched_char)
+        facts = _find_related_lore(matched_char["name"])
+        parts.append(
+            f"[Nhân vật {matched_char['name']} — {matched_char['game_title']}] "
+            f"Bậc: {matched_char['rarity']}, Nguyên tố: {matched_char['element']}, "
+            f"Bio: {matched_char['bio']} {' '.join(facts)}"
+        )
+
+    lore = _match_lore_entry(norm)
+    if lore:
+        parts.append(f"[Lore {lore['game']}] Hỏi: {lore['q']} -> Đáp án chuẩn: {lore['ans']}")
+
+    return "\n\n".join(parts)[:1800], companion_embed, is_server_topic
+
+
+def _build_local_fallback_result(
+    norm: str,
+    server_answer: Optional[tuple[str, str]],
+) -> ConciergeResult:
     if norm in GREETING_WORDS or len(norm) <= 1:
-        return _build_welcome_embed()
+        return ConciergeResult(embed=_build_welcome_embed(), show_dashboard_btn=True)
 
-    # 1) Thông tin Server trực tiếp
-    if any(_has_phrase(norm, kw) for kw in ("thong tin server", "server nay", "may chu", "kenh ban tin", "kenh nao", "thanh vien", "luat server", "gioi thieu server")):
-        return _build_live_server_embed(guild, bot)
+    # 1) Smalltalk thân thiện (đáp lời ấm áp ngay cả khi không có LLM)
+    smalltalk = _match_smalltalk(norm)
+    if smalltalk:
+        return ConciergeResult(content=smalltalk, show_dashboard_btn=False)
 
-    # 2) Hỏi giờ reset (ưu tiên trước để đính kèm đếm ngược trực tiếp)
-    if any(_has_phrase(norm, kw) for kw in ("reset", "may gio reset", "gio reset", "lich reset", "hoyoreset")):
-        return _build_reset_faq_embed()
+    # 2) Câu hỏi tự nhiên về server (onboarding, tìm kênh, chủ server, online, tổng quan)
+    if server_answer:
+        title, desc = server_answer
+        embed = discord.Embed(title=title, description=desc, color=0x8ACBEB)
+        embed.set_footer(text="Dữ liệu thời gian thực từ Server • Gõ !help để xem toàn bộ lệnh")
+        return ConciergeResult(embed=embed, show_dashboard_btn=True)
 
-    # 3) Hỏi về Pity trong game HoYoverse vs Gacha bot
-    if any(_has_phrase(norm, kw) for kw in ("50 50", "lech rate", "soft pity", "hard pity", "pity genshin", "pity hsr", "pity zzz", "non anh sang", "banner vu khi", "w engine")):
+    # 3) Reset Asia live countdown
+    if any(has_phrase(norm, kw) for kw in ("reset", "may gio reset", "gio reset", "lich reset", "hoyoreset")):
+        return ConciergeResult(embed=_build_reset_faq_embed(), show_dashboard_btn=True)
+
+    # 4) Pity trong game HoYoverse (ưu tiên trước từ khóa bot gacha)
+    if any(has_phrase(norm, kw) for kw in ("50 50", "lech rate", "soft pity", "hard pity", "pity genshin", "pity hsr", "pity zzz", "non anh sang", "banner vu khi", "w engine")):
         _, title, desc, color = HOYO_MECHANICS_FAQ[3]
         embed = discord.Embed(title=title, description=desc, color=color)
         embed.set_footer(text="Kiến thức HoYoverse • Muốn kiểm tra pity bot hãy mở Bộ Sưu Tập Gacha")
-        return embed
+        return ConciergeResult(embed=embed, show_dashboard_btn=True)
 
-    # 4) Hướng dẫn dịch vụ & lệnh Bot trên Server
+    # 5) Hướng dẫn dịch vụ & lệnh bot
     for keywords, title, desc, color in SERVER_GUIDES:
-        if any(_has_phrase(norm, kw) for kw in keywords):
+        if any(has_phrase(norm, kw) for kw in keywords):
             embed = discord.Embed(title=title, description=desc, color=color)
             embed.set_footer(text="Hướng dẫn Server • Gõ !help để xem toàn bộ danh mục")
-            return embed
+            return ConciergeResult(embed=embed, show_dashboard_btn=True)
 
-    # 5) Cơ chế game HoYoverse
+    # 6) Cơ chế game HoYoverse
     for keywords, title, desc, color in HOYO_MECHANICS_FAQ:
-        if any(_has_phrase(norm, kw) for kw in keywords):
+        if any(has_phrase(norm, kw) for kw in keywords):
             embed = discord.Embed(title=title, description=desc, color=color)
             embed.set_footer(text="Kiến thức HoYoverse (Genshin • HSR • ZZZ)")
-            return embed
+            return ConciergeResult(embed=embed, show_dashboard_btn=False)
 
-    # 6) Nếu câu mang dạng hỏi cốt truyện / trivia HoYoverse thì ưu tiên tra bộ Lore trước
-    is_question = any(_has_phrase(norm, m) for m in QUESTION_MARKERS)
-    if is_question:
+    # 7) Câu hỏi dạng cốt truyện HoYoverse
+    if any(has_phrase(norm, m) for m in QUESTION_MARKERS):
         lore = _match_lore_entry(norm)
         if lore:
             embed = discord.Embed(
@@ -593,14 +708,14 @@ def build_concierge_embed(
                 color=0x8ACBEB,
             )
             embed.set_footer(text="Thư viện nguyên tác HoYoverse • Thử tài với !trivia")
-            return embed
+            return ConciergeResult(embed=embed, show_dashboard_btn=False)
 
-    # 7) Tra cứu 275 nhân vật HoYoverse
+    # 8) Tra cứu 275 nhân vật HoYoverse
     matched_char = _match_character(norm)
     if matched_char:
-        return _build_character_embed(matched_char)
+        return ConciergeResult(embed=_build_character_embed(matched_char), show_dashboard_btn=True)
 
-    # 8) Fallback Lore nếu không khớp tên nhân vật trực tiếp
+    # 9) Fallback Lore
     lore_fallback = _match_lore_entry(norm)
     if lore_fallback:
         embed = discord.Embed(
@@ -609,7 +724,101 @@ def build_concierge_embed(
             color=0x8ACBEB,
         )
         embed.set_footer(text="Thư viện nguyên tác HoYoverse • Thử tài với !trivia")
+        return ConciergeResult(embed=embed, show_dashboard_btn=False)
+
+    # 10) Từ chối nhẹ nhàng đa biến thể
+    embed = discord.Embed(
+        title="🌸 Ngoài Phạm Vi Hỗ Trợ",
+        description=random.choice(OUT_OF_SCOPE_VARIANTS),
+        color=0x94A3B8,
+    )
+    embed.set_footer(text="Gõ !help để mở sổ tay lệnh đầy đủ")
+    return ConciergeResult(embed=embed, show_dashboard_btn=True)
+
+
+def build_concierge_embed(
+    text: str,
+    guild: Optional[discord.Guild] = None,
+    bot: Optional[Any] = None,
+) -> discord.Embed:
+    """Hàm đồng bộ tương thích ngược: chạy Lá chắn Priority-0 đầu tiên rồi tra cứu nội bộ."""
+    block = check_safety_and_scope(text)
+    if block:
+        title, body = build_refusal_reply(block.category)
+        embed = discord.Embed(title=title, description=body, color=0xE2A4B8)
+        embed.set_footer(text="Hiệp Hội Yashiro • Giữ không gian trò chuyện an toàn & lành mạnh")
         return embed
 
-    # 9) Ngoài phạm vi Server & HoYoverse -> từ chối lịch sự
-    return _build_out_of_scope_embed()
+    norm = strip_accents(text)
+    if norm in GREETING_WORDS or len(norm) <= 1:
+        return _build_welcome_embed()
+
+    if any(has_phrase(norm, kw) for kw in ("thong tin server", "server nay", "may chu", "kenh ban tin", "kenh nao", "thanh vien", "luat server", "gioi thieu server")):
+        return _build_live_server_embed_sync(guild, bot)
+
+    result = _build_local_fallback_result(norm, server_answer=None)
+    if result.embed:
+        return result.embed
+    return discord.Embed(title="🌸 Kamisato Ayaka", description=result.content or "", color=0xFFB7C5)
+
+
+async def generate_concierge_response(
+    text: str,
+    user_id: str,
+    user_name: str,
+    channel_id: str,
+    guild: Optional[discord.Guild] = None,
+    bot: Optional[Any] = None,
+    db: Optional[Any] = None,
+) -> ConciergeResult:
+    """Pipeline Giai đoạn 14: Guardrail Priority-0 -> Live Context -> Free Hybrid LLM -> Local Fallback."""
+    # TẦNG 0: Lá chắn An toàn & Phạm vi (chạy ĐẦU TIÊN trước mọi từ khóa và trước AI)
+    block = check_safety_and_scope(text)
+    if block:
+        _, refusal_body = build_refusal_reply(block.category)
+        return ConciergeResult(
+            content=refusal_body,
+            embed=None,
+            show_dashboard_btn=False,
+            blocked_category=block.category,
+            used_llm=False,
+        )
+
+    norm = strip_accents(text)
+
+    # TẦNG 1: Đọc ngữ cảnh live của server & chuẩn bị fact xác thực
+    snapshot = await collect_server_snapshot(guild, bot)
+    server_answer = answer_natural_server_question(norm, snapshot)
+
+    # TẦNG 2: Hybrid LLM miễn phí (Groq -> Cloudflare) + nhớ 5–6 lượt trong bảng chat_history
+    if has_any_llm_key() and norm:
+        fact_context, companion_embed, is_server_topic = _extract_grounding_facts(norm, server_answer)
+        session_key = f"ayaka:{channel_id}:{user_id}"
+        history: list[dict[str, str]] = []
+        if db and hasattr(db, "get_chat_history"):
+            history = await db.get_chat_history(session_key, limit=10)
+
+        ai_reply = await generate_ayaka_ai_reply(
+            user_text=text.strip() or "Xin chào Ayaka!",
+            history=history,
+            server_context_text=format_context_for_prompt(snapshot),
+            fact_context=fact_context,
+            user_name=user_name,
+        )
+        if ai_reply:
+            if db and hasattr(db, "save_chat_history"):
+                updated = history + [
+                    {"role": "user", "content": text.strip() or "Xin chào Ayaka!"},
+                    {"role": "assistant", "content": ai_reply},
+                ]
+                await db.save_chat_history(session_key, updated, max_messages=12)
+            return ConciergeResult(
+                content=ai_reply,
+                embed=companion_embed,
+                show_dashboard_btn=is_server_topic,
+                blocked_category=None,
+                used_llm=True,
+            )
+
+    # TẦNG 3: Local Fallback mượt mà khi chưa gắn key hoặc API gặp sự cố
+    return _build_local_fallback_result(norm, server_answer)

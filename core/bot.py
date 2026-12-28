@@ -5,7 +5,7 @@ import sys
 import discord
 from discord.ext import commands
 from core import config
-from core.concierge import build_concierge_embed
+from core.concierge import generate_concierge_response
 from web.web_dashboard import start_web_server
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
@@ -96,10 +96,30 @@ async def on_message(message: discord.Message):
             clean_content = re.sub(rf"<@!?{bot.user.id}>", "", clean_content).strip()
             clean_content = clean_content.replace(f"@{bot.user.display_name}", "").strip()
 
-        embed = build_concierge_embed(clean_content, guild=message.guild, bot=bot)
-        view = discord.ui.View()
-        view.add_item(discord.ui.Button(label="Mở Web Dashboard", url=config.WEB_BASE_URL, emoji="🌐"))
-        await message.reply(embed=embed, view=view)
+        async with message.channel.typing():
+            result = await generate_concierge_response(
+                text=clean_content,
+                user_id=str(message.author.id),
+                user_name=message.author.display_name,
+                channel_id=str(message.channel.id),
+                guild=message.guild,
+                bot=bot,
+                db=getattr(bot, "db", None),
+            )
+
+        view = None
+        if result.show_dashboard_btn:
+            view = discord.ui.View()
+            view.add_item(discord.ui.Button(label="Mở Web Dashboard", url=config.WEB_BASE_URL, emoji="🌐"))
+
+        reply_kwargs = {}
+        if result.content:
+            reply_kwargs["content"] = result.content
+        if result.embed:
+            reply_kwargs["embed"] = result.embed
+        if view is not None:
+            reply_kwargs["view"] = view
+        await message.reply(**reply_kwargs)
 
 
 @bot.command(name="ping")

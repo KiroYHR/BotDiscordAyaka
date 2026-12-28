@@ -201,14 +201,35 @@
 
 ---
 
-## 📁 Kiến Trúc Thư Mục Hiện Tại
+## 🌸 Giai Đoạn 14: Hiện Thực Hóa Nhân Vật Kamisato Ayaka (Hybrid AI + Lá Chắn Priority-0 + Multi-Fallback Weather) (Hoàn Thành)
+*Khôi phục cảm giác nhân vật sống động kiểu Petit Planet trên Render 512MB RAM với 0 đồng, không dùng lại Gemini API.*
 
-- `main.py`: Điểm khởi chạy Bot Discord.
-- `core/`: `bot.py` (khởi tạo Bot & Cogs), `concierge.py` (trợ lý Server & HoYoverse không API), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
-- `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức 06:00 & 22:00, lịch trình, `!help`, `!sysinfo`, `!testalarm`), `server_cog.py` (`!poll`, `!remind`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
-- `data/`: `database.py` (Supabase PostgreSQL pool + RLS + transactions + reminders), `shop_items.py` (danh mục theme/pet/buff/web themes), `characters.json` (275 nhân vật HoYoverse).
-- `web/`: `web_dashboard.py` (aiohttp API & OAuth2) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`).
+- **Lá Chắn An Toàn & Phạm Vi Priority-0 (`core/guardrails.py`)**:
+  - Chạy **đầu tiên** trước mọi bộ dò từ khóa và trước AI; chặn 7 nhóm cấm: `prompt_injection`, `politics_war`, `religion`, `nsfw_18`, `violence_selfharm`, `gambling_scam`, `homework_coding` (gồm cả bẫy từ khóa `vote`/`mua`/`quay`/`code` và từ có dấu tiếng Việt).
+  - Trả lời từ chối nhẹ nhàng theo nhiều biến thể lời thoại đúng chất Tiểu thư Hiệp Hội Yashiro + hậu kiểm đầu ra LLM chống rò rỉ chỉ thị hệ thống.
+- **Ngữ Cảnh Live Đa Máy Chủ (`core/server_context.py`)**:
+  - Tự động thu thập tên server, chủ server/admin, số người online thực tế qua `fetch_guild(with_counts=True)` (cache 60s, không cần Presence Intent), danh sách kênh kèm mục đích (`#gacha`, `#code-game`, `#bản-tin-...`), voice hub & nhạc đang phát.
+  - Trả lời tự nhiên các câu hỏi người mới (`mình mới vào làm gì trước?`), tìm kênh, chủ server, người online — sẵn sàng mở rộng đa server.
+- **Hybrid Free LLM + Trí Nhớ `chat_history` (`core/llm_client.py`, `data/database.py`, `core/concierge.py`)**:
+  - Gọi thẳng REST qua `aiohttp` (+0 MB RAM cài đặt mới): ưu tiên **Groq Free Tier** (`llama-3.3-70b-versatile`, tự đổi `llama-3.1-8b-instant` khi `429`), dự phòng **Cloudflare Workers AI**, và tự fallback mượt về **Local NLP nâng cấp** (có smalltalk thân thiện).
+  - Tái sử dụng bảng `chat_history` (PostgreSQL + RLS) nhớ 5–6 lượt gần nhất theo cặp channel/user.
+  - Trang Web Dashboard (`/api/status`) hiển thị động chế độ AI đang chạy.
+- **Thời Tiết Đa Nguồn Dự Phòng (`cogs/sys_cog.py`)**:
+  - Gom 4 điểm TP.HCM thành **1 batch request Open-Meteo**, bổ sung chuỗi dự phòng **OpenWeatherMap → Open-Meteo → MET Norway (`api.met.no`) → `wttr.in` → cache 3 giờ**.
+- **Unit Test Tự Động (`tests/test_phase14.py`)**:
+  - Bao phủ đủ 4 nhóm: hỏi tự nhiên đa server, HoYoverse & Hybrid LLM failover, chặn 100% Priority-0 & chống false-positive, và chuỗi fallback thời tiết.
 
 ---
 
-> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **13 Giai đoạn** thành một hệ thống **Dịch Vụ Server + Âm nhạc Hi-Fi + HoYoverse Gacha/Giftcode/Reset + Kinh tế & Minigame + Web Dashboard** chạy 24/7 trên Render và PostgreSQL Supabase, không còn phụ thuộc vào bất kỳ API AI trả phí hay giới hạn quota nào! 🌸❄️
+## 📁 Kiến Trúc Thư Mục Hiện Tại
+
+- `main.py`: Điểm khởi chạy Bot Discord.
+- `core/`: `bot.py` (khởi tạo Bot & Cogs), `guardrails.py` (lá chắn Priority-0 & hậu kiểm đầu ra), `server_context.py` (ngữ cảnh live đa server), `llm_client.py` (Groq/Cloudflare REST client), `concierge.py` (pipeline Hybrid Ayaka + fallback nội bộ), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
+- `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức 06:00 & 22:00, thời tiết đa nguồn, lịch trình, `!help`, `!sysinfo`, `!testalarm`), `server_cog.py` (`!poll`, `!remind`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
+- `data/`: `database.py` (Supabase PostgreSQL pool + RLS + `chat_history` + transactions + reminders), `shop_items.py` (danh mục theme/pet/buff/web themes), `characters.json` (275 nhân vật HoYoverse).
+- `web/`: `web_dashboard.py` (aiohttp API & OAuth2) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`).
+- `tests/`: `test_phase14.py` (unit test tự động cho Giai đoạn 14).
+
+---
+
+> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **14 Giai đoạn** thành một hệ thống **Trợ lý Hybrid có kiểm soát phạm vi chặt + Dịch Vụ Server + Âm nhạc Hi-Fi + HoYoverse Gacha/Giftcode/Reset + Kinh tế & Minigame + Web Dashboard** chạy 24/7 trên Render (512MB RAM) và PostgreSQL Supabase! 🌸❄️
