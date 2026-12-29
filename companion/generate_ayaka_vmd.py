@@ -3,7 +3,7 @@
 Đầu ra lưu vào `companion/models/` (dùng tên _v3 để AIRI không nạp nhầm cache cũ trong IndexedDB):
 1. Ayaka_Thinking_v3.vmd  — Tư thế suy tư chuẩn Ảnh 2, 0% xuyên nơ/áo, đủ 30 khớp ngón tay `１/２/３` (8s lặp kín).
 2. Ayaka_Gentle_v3.vmd    — Đứng nghỉ tự nhiên, hạ tay ngoài giáp hông, lắc người số 8 & nhịp thở rõ (8s lặp kín).
-3. Ayaka_LadyPose_v3.vmd  — Hai tay chắp nhẹ trước eo (đã sửa hoàn toàn lỗi chĩa tay ra trước), 0% xuyên nơ (8s lặp kín).
+3. Ayaka_LadyPose_v4.vmd  — Hai tay đặt so le kiểu trà đạo trước eo (tay phải trên, tay trái dưới), 0% đan/dính tay & 0% xuyên nơ (8s lặp kín).
 4. Ayaka_Wave_v3.vmd      — Tay phải giơ cao ngang đầu, lòng bàn tay hướng ra trước vẫy chào dịu dàng (3s cử chỉ 1 lần).
 
 Quy ước hệ tọa độ MMD trái tay (+X = trái nhân vật 左, +Y = lên, -Z = phía trước):
@@ -259,8 +259,12 @@ def build_idle_gentle_v3() -> bytes:
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
 
-def build_idle_lady_pose_v3() -> bytes:
-    """8 giây @ 30fps (240 frames) — chắp nhẹ 2 tay trước eo (FK sạch nơ: mid clr=+0.33, wrist clr=+0.86)."""
+def build_idle_lady_pose_v4() -> bytes:
+    """8 giây @ 30fps (240 frames) — hai tay so le kiểu trà đạo trước eo (tay phải trên, tay trái dưới), không dính/chéo tay & sạch nơ.
+
+    - Tay trái (dưới): elbow=[2.0,13.13,1.65] | mid=[1.36,13.22,2.58] (clr=+0.70) | wrist=[0.73,13.30,3.50] (clr=+1.62) | finger=[0.13,13.31,4.13]
+    - Tay phải (trên): elbow=[-1.94,13.32,1.85] | mid=[-1.21,13.55,2.68] (clr=+0.80) | wrist=[-0.49,13.78,3.51] (clr=+1.71) | finger=[0.21,13.88,4.02]
+    """
     total = 240
     step = 15
     bone_frames: list = []
@@ -285,12 +289,12 @@ def build_idle_lady_pose_v3() -> bytes:
         sh_b = 1.5 * s2
         bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -2.0 + sh_b)))
         bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0 - sh_b)))
-        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(20.0 + 1.4 * s2, 40.0, -15.0 - 1.2 * s2)))
-        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(20.0 + 1.4 * s2, -40.0, 15.0 + 1.2 * s2)))
-        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(20.0 + 1.6 * s2, 110.0, 20.0)))
-        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(20.0 + 1.6 * s2, -110.0, -20.0)))
-        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0 + 1.5 * s1, 10.0, -8.0)))
-        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0 + 1.5 * s1, -10.0, 8.0)))
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(22.0 + 1.2 * s2, 38.0, -20.0 - 1.0 * s2)))
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(30.0 + 1.2 * s2, -40.0, 18.0 + 1.0 * s2)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(16.0 + 1.4 * s2, 98.0, 16.0)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(24.0 + 1.4 * s2, -104.0, -18.0)))
+        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0 + 1.2 * s1, 10.0, -8.0)))
+        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0 + 1.2 * s1, -10.0, 10.0)))
         if f in (0, 120, 240):
             _add_finger_curl(bone_frames, f, extra_deg=2.0)
 
@@ -335,12 +339,13 @@ def build_wave_v3() -> bytes:
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    # Xóa 4 file cũ không có hậu tố _v3 để người dùng không chọn nhầm bản lỗi/cache cũ
+    # Xóa các file cũ để người dùng không chọn nhầm bản lỗi/cache cũ
     for old_name in (
         "Ayaka_Idle_Thinking.vmd",
         "Ayaka_Idle_Gentle.vmd",
         "Ayaka_Idle_LadyPose.vmd",
         "Ayaka_Wave_Hello.vmd",
+        "Ayaka_LadyPose_v3.vmd",
     ):
         old_path = OUT_DIR / old_name
         if old_path.exists():
@@ -350,7 +355,7 @@ def main() -> None:
     outputs = {
         "Ayaka_Thinking_v3.vmd": build_idle_thinking_v3(),
         "Ayaka_Gentle_v3.vmd": build_idle_gentle_v3(),
-        "Ayaka_LadyPose_v3.vmd": build_idle_lady_pose_v3(),
+        "Ayaka_LadyPose_v4.vmd": build_idle_lady_pose_v4(),
         "Ayaka_Wave_v3.vmd": build_wave_v3(),
     }
     for fname, blob in outputs.items():
