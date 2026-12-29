@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import time
+from urllib.parse import quote
 import uuid
 from typing import Any, Optional
 
@@ -47,6 +48,7 @@ CORS_HEADERS: dict[str, str] = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Title, HTTP-Referer, X-Ayaka-User",
+    "Access-Control-Expose-Headers": "X-TTS-Provider",
 }
 
 AIRI_MODELS: list[dict[str, Any]] = [
@@ -434,6 +436,75 @@ async def _synthesize_edge_tts(text: str, lang: str) -> bytes:
     return bytes(buf)
 
 
+def _split_tts_chunks(text: str, max_len: int = 180) -> list[str]:
+    """Chia văn bản dài thành các đoạn nhỏ vừa giới hạn URL của Google TTS."""
+    clean = (text or "").strip()
+    if not clean:
+        return []
+    if len(clean) <= max_len:
+        return [clean]
+    chunks: list[str] = []
+    cur = ""
+    for sentence in _SSE_SPLIT_RE.split(clean):
+        part = sentence.strip()
+        if not part:
+            continue
+        if len(part) > max_len:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            words = part.split(" ")
+            buf = ""
+            for w in words:
+                cand = f"{buf} {w}".strip()
+                if buf and len(cand) > max_len:
+                    chunks.append(buf)
+                    buf = w
+                else:
+                    buf = cand
+            if buf:
+                cur = buf
+        elif not cur:
+            cur = part
+        elif len(cur) + 1 + len(part) <= max_len:
+            cur = f"{cur} {part}"
+        else:
+            chunks.append(cur)
+            cur = part
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+async def _synthesize_google_tts(text: str, lang: str, timeout_sec: float = 12.0) -> Optional[bytes]:
+    """Tầng 3 dự phòng miễn phí (Google Translate TTS tw-ob) khi IP cloud bị Edge-TTS chặn."""
+    chunks = _split_tts_chunks(text, max_len=180)
+    if not chunks:
+        return None
+    tl = "ja" if lang == "ja" else "vi"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    buf = bytearray()
+    try:
+        async with aiohttp.ClientSession() as session:
+            for chunk in chunks:
+                url = f"https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl={tl}&q={quote(chunk)}"
+                async with session.get(
+                    url,
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=timeout_sec),
+                ) as resp:
+                    if resp.status != 200:
+                        logger.warning(f"Google TTS ({tl}) trả về HTTP {resp.status}")
+                        return None
+                    data = await resp.read()
+                    if data:
+                        buf.extend(data)
+    except Exception as exc:
+        logger.warning(f"Lỗi kết nối Google TTS ({tl}): {exc}")
+        return None
+    return bytes(buf) if buf else None
+
+
 def register_airi_routes(app: web.Application, bot: Any) -> None:
     """Đăng ký 4 route OpenAI-compatible (+ OPTIONS CORS) cho Project AIRI trên aiohttp App."""
 
@@ -591,28 +662,37 @@ def register_airi_routes(app: web.Application, bot: Any) -> None:
             return web.Response(
                 body=audio_bytes,
                 content_type="audio/mpeg",
-                headers=CORS_HEADERS,
+                headers={**CORS_HEADERS, "X-TTS-Provider": "fish-audio"},
             )
 
         # Tầng 2: Edge-TTS miễn phí không giới hạn (tự phân biệt Việt / Nhật)
         lang = detect_tts_language(cleaned, voice_hint)
+        edge_audio = b""
         try:
             edge_audio = await _synthesize_edge_tts(cleaned, lang)
         except Exception as exc:
             logger.warning(f"Lỗi Edge-TTS ({lang}): {exc}")
-            return _openai_error_response(
-                "Không thể tạo giọng nói lúc này.",
-                status=502,
-                err_type="tts_error",
+
+        if edge_audio:
+            return web.Response(
+                body=edge_audio,
+                content_type="audio/mpeg",
+                headers={**CORS_HEADERS, "X-TTS-Provider": "edge-tts"},
             )
 
-        if not edge_audio:
-            return _openai_error_response("TTS trả về luồng âm thanh rỗng.", status=502, err_type="tts_error")
+        # Tầng 3: Google TTS fallback khi Render datacenter IP bị Edge-TTS chặn
+        google_audio = await _synthesize_google_tts(cleaned, lang)
+        if google_audio:
+            return web.Response(
+                body=google_audio,
+                content_type="audio/mpeg",
+                headers={**CORS_HEADERS, "X-TTS-Provider": "google-tts"},
+            )
 
-        return web.Response(
-            body=edge_audio,
-            content_type="audio/mpeg",
-            headers=CORS_HEADERS,
+        return _openai_error_response(
+            "Không thể tạo giọng nói lúc này.",
+            status=502,
+            err_type="tts_error",
         )
 
     async def handle_audio_transcriptions(request: web.Request) -> web.Response:

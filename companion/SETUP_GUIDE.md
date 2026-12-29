@@ -39,6 +39,17 @@ Kiểm tra nhanh sau khi Render deploy xong: mở `https://botdiscordayaka.onren
 
 ## 3. Chuẩn bị Model 3D VRM & 2D Live2D Kamisato Ayaka
 
+### Link tải Model Kamisato Ayaka đã xác minh (29/12/2026)
+- **VRoid Hub `.vrm` tải trực tiếp (VRM 0.0, cần đăng nhập pixiv ID):**
+  - *Kamisato Ayaka* bởi **Madoka-Senpai** (1,146 likes, 2,014 lượt dùng, cho phép dùng Avatar/chỉnh sửa, cấm tái phân phối):
+    `https://hub.vroid.com/en/characters/5655583429329289333/models/6815724219876931242`
+- **APlayBox chính chủ (HoYoverse / 观海子, MMD `.pmx`):**
+  - Bản gốc: `https://www.aplaybox.com/details/model/4Df5bmpQvE78`
+  - Bản *Springbloom Missive*: `https://www.aplaybox.com/details/model/QNJd4qIUf1iL`
+- **Mirror cộng đồng MediaFire đã xác minh nút Download (`.pmx` chuyển sang `.vrm` qua Blender):**
+  - Bản gốc (`5.59 MB`, `.rar`): `https://www.mediafire.com/file/3trrzt6u2cjoqy2/Kamisato_Ayaka_by_%25E8%25A7%2582%25E6%25B5%25B7%25E5%25AD%2590.rar/file` *(bài gốc: `https://www.deviantart.com/mmddistributionisle/art/MMD-Genshin-Impact---Kamisato-Ayaka-MMD-Download-916209842`)*
+  - Bản *Springbloom Missive* (`5.77 MB`, `.zip`): `https://www.mediafire.com/file/9q6biyi9cyze22l/Kamisato_Ayaka_-_Springbloom_Missive.zip/file` *(bài gốc: `https://www.deviantart.com/mifsfantasy/art/MMD-Ayaka-Springbloom-Missive-Model-DL-945798906`)*
+
 ### Cách A: Model 3D `.vrm` (khuyên dùng cho AIRI — biểu cảm & nhép miệng đẹp nhất)
 Vì bản quyền HoYoverse không cho phép phân phối lại file `.vrm` chính thức, cậu hãy tự tải và chuyển đổi từ model MMD chính thức (miễn phí, hợp lệ cho mục đích cá nhân phi thương mại):
 1. Tìm & tải model **Kamisato Ayaka MMD** (bản gốc hoặc trang phục *Springbloom Missive*, định dạng `.pmx`) trên DeviantArt / BowlRoll / kênh MMD chính thức của cộng đồng Genshin.
@@ -60,15 +71,20 @@ Vì bản quyền HoYoverse không cho phép phân phối lại file `.vrm` chí
 
 ## 4. Nâng cấp giọng nói giống Kamisato Ayaka (Hayami Saori) nhất có thể
 
-Cầu nối `/v1/audio/speech` hỗ trợ sẵn **2 tầng tự động**:
+Cầu nối `/v1/audio/speech` hỗ trợ sẵn **3 tầng tự động**:
 
-1. **Tầng 1 — Fish Audio Ayaka Clone (Khuyên dùng, 0% GPU, giống Hayami Saori nhất):**
-   - Đăng ký tài khoản miễn phí tại [fish.audio](https://fish.audio).
-   - Tìm model giọng **Kamisato Ayaka** do cộng đồng chia sẻ → copy **Reference ID** trên URL.
-   - Tạo API Key trong phần tài khoản → điền `FISH_AUDIO_API_KEY` và `FISH_AUDIO_AYAKA_REF_ID` vào Render Environment.
-   - Fish Audio đọc rất chuẩn tiếng Nhật đúng chất Ayaka và giữ được âm sắc mềm mại khi đọc tiếng Việt!
-2. **Tầng 2 — Edge-TTS (Mặc định sẵn có, miễn phí không giới hạn):**
-   - Tự động nhận diện ngôn ngữ: câu tiếng Việt dùng `vi-VN-HoaiMyNeural` (nữ nhẹ nhàng, tinh chỉnh pitch/rate dịu dàng), câu tiếng Nhật dùng `ja-JP-NanamiNeural`.
+1. **Tầng 1 — Fish Audio Ayaka Clone (giống Hayami Saori nhất, 0% GPU):**
+   - Model tiếng Nhật tốt nhất đã xác minh: **`神里綾華`** (1,502+ creators) — `reference_id`: **`28f7be0f887044ae8921fb47f3b71aa6`** (`https://fish.audio/m/28f7be0f887044ae8921fb47f3b71aa6/`)
+   - Model tiếng Anh nhiều lượt dùng nhất: `reference_id`: **`2c32246692bd454d891585c85233bc72`**
+   - *Lưu ý chi phí:* Fish Audio giao diện web miễn phí 8,000 credits/tháng, nhưng **API `/v1/tts` tính phí Pay-as-you-go riêng** (\$15 / 1M UTF-8 bytes). Nếu muốn dùng, đăng nhập Fish Audio → lấy `FISH_AUDIO_API_KEY` + điền 2 biến lên Render Environment.
+2. **Tầng 2 — Edge-TTS (Microsoft Neural `vi-VN-HoaiMyNeural` / `ja-JP-NanamiNeural`, miễn phí vô hạn):**
+   - Vì IP datacenter đám mây của Render đôi khi bị Microsoft chặn WebSocket, tớ đã kèm sẵn **[local_tts_proxy.py](./local_tts_proxy.py)** chạy ngay từ IP nhà trên Windows (0% GPU):
+     ```powershell
+     .venv\Scripts\python.exe .\companion\local_tts_proxy.py
+     ```
+     Trong **AIRI Desktop → Text-to-Speech (OpenAI Compatible)**, điền `http://127.0.0.1:5055/v1` (API Key tùy ý, Voice `ayaka-vi` hoặc `ayaka-ja`) là có ngay giọng Neural mượt 100%!
+3. **Tầng 3 — Google TTS Fallback trên Render:**
+   - Tự động kích hoạt nếu gọi thẳng `https://botdiscordayaka.onrender.com/v1/audio/speech` mà Edge-TTS trên Render bị chặn.
 
 ---
 

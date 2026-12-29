@@ -318,6 +318,27 @@ class TestPhase15AiriBridge(unittest.IsolatedAsyncioTestCase):
             mock_fish.assert_awaited_once()
             mock_edge.assert_awaited_once_with("こんにちは！", "ja")
 
+    async def test_audio_speech_falls_back_to_google_tts_when_edge_fails(self):
+        fake_google_mp3 = b"ID3GOOGLE_TTS_FALLBACK_MP3"
+        with (
+            patch.object(config, "AIRI_API_KEY", "test-airi-secret"),
+            patch.object(config, "FISH_AUDIO_API_KEY", ""),
+            patch.object(config, "FISH_AUDIO_AYAKA_REF_ID", ""),
+            patch("core.airi_bridge._synthesize_edge_tts", new_callable=AsyncMock, side_effect=RuntimeError("Edge blocked on cloud IP")) as mock_edge,
+            patch("core.airi_bridge._synthesize_google_tts", new_callable=AsyncMock, return_value=fake_google_mp3) as mock_google,
+        ):
+            resp = await self.client.post(
+                "/v1/audio/speech",
+                headers=self._auth_headers(),
+                json={"input": "Xin chào Nhà Lữ Hành!", "voice": "ayaka-vi"},
+            )
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.content_type, "audio/mpeg")
+            self.assertEqual(resp.headers.get("X-TTS-Provider"), "google-tts")
+            self.assertEqual(await resp.read(), fake_google_mp3)
+            mock_edge.assert_awaited_once()
+            mock_google.assert_awaited_once_with("Xin chào Nhà Lữ Hành!", "vi")
+
     async def test_audio_transcriptions_proxies_whisper(self):
         with (
             patch.object(config, "AIRI_API_KEY", "test-airi-secret"),

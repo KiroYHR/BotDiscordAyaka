@@ -42,6 +42,7 @@ DEFAULT_VISION_PROMPT = os.getenv(
     "Hãy quan sát màn hình game hiện tại (nhân vật, đội hình, quái, câu đố hoặc giao diện) và gợi ý ngắn gọn hữu ích cho tớ nhé!",
 ).strip()
 MIC_RECORD_SECONDS = float(os.getenv("MIC_RECORD_SECONDS", "5"))
+PREFER_LOCAL_EDGE_TTS = os.getenv("PREFER_LOCAL_EDGE_TTS", "true").strip().lower() in ("1", "true", "yes")
 
 
 def _auth_headers() -> dict[str, str]:
@@ -182,7 +183,40 @@ async def ask_ayaka_vision(question: str, image_b64: str) -> str:
             return str((choices[0].get("message") or {}).get("content") or "").strip()
 
 
-async def synthesize_speech(text: str) -> bytes:
+async def _synthesize_local_edge_tts(text: str) -> bytes:
+    """Tổng hợp giọng Microsoft Neural mượt trực tiếp từ IP nhà (không bị chặn datacenter)."""
+    import re
+    import edge_tts
+
+    cleaned = re.sub(r"https?://\S+", "", text or "")
+    cleaned = re.sub(r"[*_`~#>]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()[:800]
+    if not cleaned:
+        return b""
+
+    hint = VOICE_NAME.lower()
+    is_ja = any(tok in hint for tok in ("-ja", "_ja", "jp", "nanami")) or (
+        "vi" not in hint and bool(re.search(r"[\u3040-\u30ff\u4e00-\u9faf]", cleaned))
+    )
+    voice, pitch, rate = (
+        ("ja-JP-NanamiNeural", "+3Hz", "+0%") if is_ja else ("vi-VN-HoaiMyNeural", "+4Hz", "+3%")
+    )
+    buf = bytearray()
+    async for ch in edge_tts.Communicate(cleaned, voice=voice, rate=rate, pitch=pitch).stream():
+        if ch.get("type") == "audio" and ch.get("data"):
+            buf.extend(ch["data"])
+    return bytes(buf)
+
+
+async def synthesize_speech(text: str, remote_only: bool = False) -> tuple[bytes, str]:
+    if not remote_only and PREFER_LOCAL_EDGE_TTS:
+        try:
+            local_audio = await _synthesize_local_edge_tts(text)
+            if local_audio:
+                return local_audio, "local-edge-tts"
+        except Exception as exc:
+            print(f"[Local TTS Lỗi] {exc} -> chuyển sang Render /v1/audio/speech...")
+
     url = f"{API_BASE}/audio/speech"
     payload = {"input": text, "voice": VOICE_NAME, "response_format": "mp3"}
     headers = {**_auth_headers(), "Content-Type": "application/json"}
@@ -195,8 +229,9 @@ async def synthesize_speech(text: str) -> bytes:
         ) as resp:
             if resp.status != 200:
                 print(f"[TTS Lỗi] HTTP {resp.status}: {(await resp.text())[:200]}")
-                return b""
-            return await resp.read()
+                return b"", "error"
+            provider = resp.headers.get("X-TTS-Provider", "remote")
+            return await resp.read(), provider
 
 
 async def run_screen_assist(question: Optional[str], use_mic: bool = False, play_audio: bool = True) -> None:
@@ -226,8 +261,9 @@ async def run_screen_assist(question: Optional[str], use_mic: bool = False, play
     print(f"\n🌸 Kamisato Ayaka: {reply}\n")
 
     if play_audio:
-        mp3_bytes = await synthesize_speech(reply)
+        mp3_bytes, provider = await synthesize_speech(reply)
         if mp3_bytes:
+            print(f"[TTS] Nguồn: {provider} ({len(mp3_bytes)} bytes)")
             play_mp3_windows(mp3_bytes)
 
 
@@ -276,17 +312,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Kamisato Ayaka PC Gaming Vision & Voice Hotkey")
     parser.add_argument("--test-screen", type=str, default=None, help="Chụp màn hình 1 lần và hỏi câu chỉ định")
     parser.add_argument("--speak", type=str, default=None, help="Thử phát giọng đọc Ayaka 1 câu")
+    parser.add_argument("--remote-tts", action="store_true", help="Ép gọi thẳng endpoint Render /v1/audio/speech")
     parser.add_argument("--no-audio", action="store_true", help="Chỉ in văn bản, không phát âm thanh")
     args = parser.parse_args()
 
     if args.speak:
-        if not API_KEY:
+        if args.remote_tts and not API_KEY:
             print("[Cảnh báo] Chưa đặt AIRI_API_KEY!")
             sys.exit(1)
-        audio = asyncio.run(synthesize_speech(args.speak))
+        audio, provider = asyncio.run(synthesize_speech(args.speak, remote_only=args.remote_tts))
         if audio and not args.no_audio:
             play_mp3_windows(audio)
-        print(f"[TTS] Đã nhận {len(audio)} bytes audio/mpeg.")
+        print(f"[TTS] Nguồn: {provider} | Đã nhận {len(audio)} bytes audio/mpeg.")
         return
 
     if args.test_screen is not None:

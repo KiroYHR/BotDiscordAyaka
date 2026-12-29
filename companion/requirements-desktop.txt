@@ -4,3 +4,4 @@ keyboard>=0.13.5
 sounddevice>=0.4.6
 numpy>=1.26.0
 python-dotenv>=1.0.1
+edge-tts>=7.0.0
