@@ -10,3 +10,4 @@ genshin
 Pillow
 pytz
 ytmusicapi>=1.8.0
+edge-tts>=7.0.0

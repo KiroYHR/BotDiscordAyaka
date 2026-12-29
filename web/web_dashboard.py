@@ -11,6 +11,7 @@ import discord
 import psutil
 
 from core import config
+from core.airi_bridge import register_airi_routes
 from core.llm_client import get_active_ai_mode_label
 from data.database import db_manager, normalize_character_id, normalize_schedule_time
 from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_PETS, WEB_CHARACTER_THEMES
@@ -25,7 +26,7 @@ class WebDashboard:
         self.bot = bot
         self.started_at = time.time()
         self._schedule_test_cooldowns: dict[str, float] = {}
-        self.app = web.Application()
+        self.app = web.Application(client_max_size=12 * 1024 * 1024)
         self.setup_routes()
 
     def setup_routes(self):
@@ -43,6 +44,9 @@ class WebDashboard:
         self.app.router.add_post("/api/gacha/roll", self.api_gacha_roll)
         self.app.router.add_get("/api/music", self.api_music)
         self.app.router.add_get("/api/channels", self.api_channels)
+
+        # Project AIRI OpenAI-Compatible Bridge (Phase 15)
+        register_airi_routes(self.app, self.bot)
 
         # OAuth2 Routes
         self.app.router.add_get("/login", self.login)
@@ -345,6 +349,12 @@ class WebDashboard:
             "ram_percent": psutil.virtual_memory().percent,
             "ram_used_mb": round(psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024), 1),
             "opus_loaded": discord.opus.is_loaded(),
+            "airi_bridge_enabled": bool(config.AIRI_API_KEY),
+            "airi_voice_mode": (
+                "Fish Audio (Ayaka Clone) + Edge-TTS"
+                if (config.FISH_AUDIO_API_KEY and config.FISH_AUDIO_AYAKA_REF_ID)
+                else "Edge-TTS (HoaiMy / Nanami)"
+            ),
         })
 
     async def api_music(self, request):

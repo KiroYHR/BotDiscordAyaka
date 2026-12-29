@@ -1,6 +1,6 @@
 # 🌸 Báo Cáo Tổng Kết Dự Án: Kamisato Ayaka Bot
 
-Đây là tài liệu tóm tắt chi tiết toàn bộ các tính năng và hệ thống mà chúng ta đã dày công xây dựng từ những viên gạch đầu tiên cho đến nay (Hoàn tất Giai đoạn 13).
+Đây là tài liệu tóm tắt chi tiết toàn bộ các tính năng và hệ thống mà chúng ta đã dày công xây dựng từ những viên gạch đầu tiên cho đến nay (Hoàn tất Giai đoạn 15).
 
 ---
 
@@ -221,15 +221,34 @@
 
 ---
 
-## 📁 Kiến Trúc Thư Mục Hiện Tại
+## 🎀 Giai Đoạn 15: Hồi Sinh Project AIRI (`v0.16.2`) + Cầu Nối Bộ Não & Giọng Nói Ayaka (Hoàn Thành)
+*Hợp nhất 1 nhân vật Kamisato Ayaka duy nhất giữa Discord và overlay 2D/3D lúc chơi game trên Windows mà vẫn giữ an toàn tuyệt đối cho Render 512MB RAM.*
 
-- `main.py`: Điểm khởi chạy Bot Discord.
-- `core/`: `bot.py` (khởi tạo Bot & Cogs), `guardrails.py` (lá chắn Priority-0 & hậu kiểm đầu ra), `server_context.py` (ngữ cảnh live đa server), `llm_client.py` (Groq/Cloudflare REST client), `concierge.py` (pipeline Hybrid Ayaka + fallback nội bộ), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
-- `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức 06:00 & 22:00, thời tiết đa nguồn, lịch trình, `!help`, `!sysinfo`, `!testalarm`), `server_cog.py` (`!poll`, `!remind`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
-- `data/`: `database.py` (Supabase PostgreSQL pool + RLS + `chat_history` + transactions + reminders), `shop_items.py` (danh mục theme/pet/buff/web themes), `characters.json` (275 nhân vật HoYoverse).
-- `web/`: `web_dashboard.py` (aiohttp API & OAuth2) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`).
-- `tests/`: `test_phase14.py` (unit test tự động cho Giai đoạn 14).
+- **Cầu Nối OpenAI-Compatible (`core/airi_bridge.py`, `core/llm_client.py`, `web/web_dashboard.py`)**:
+  - `GET /v1/models` & `POST /v1/chat/completions` (hỗ trợ cả JSON lẫn SSE streaming): chạy **Lá chắn Priority-0** trước tiên, định tuyến **Multimodal Screen Vision** (`meta-llama/llama-4-scout-17b-16e-instruct` / `maverick` / `qwen3.8-27b`), **Tools pass-through** (AIRI recipe cards / Minecraft Mineflayer), hoặc **Unified Ayaka Brain** (dùng chung ký ức `chat_history`, Wiki live `Danica`/`Anastasya`, phiên bản game `getGameBranches`, Giftcode sống).
+  - `POST /v1/audio/speech`: tầng 1 **Fish Audio Ayaka Clone** (0% GPU) → tầng 2 **`edge-tts`** (`vi-VN-HoaiMyNeural` / `ja-JP-NanamiNeural`, tự nhận diện ngôn ngữ và làm sạch markdown/URL/tag Discord).
+  - `POST /v1/audio/transcriptions`: proxy **Groq Whisper** (`whisper-large-v3-turbo`).
+  - Bảo mật **fail-closed** (`AIRI_API_KEY` trống trả `HTTP 503`, sai token trả `HTTP 401`) kèm CORS chuẩn cho Electron/WebView và tăng giới hạn upload `client_max_size=12 MB` cho ảnh màn hình.
+- **Bộ Công Cụ PC Gaming Companion (`companion/`, đã loại trừ khỏi `.dockerignore`)**:
+  - [install_airi.ps1](file:///e:/DuAnCaNhan/AIDiscordBuild/companion/install_airi.ps1): tải trình cài chính chủ `AIRI-0.16.2-windows-x64-setup.exe`.
+  - [game_vision_hotkey.py](file:///e:/DuAnCaNhan/AIDiscordBuild/companion/game_vision_hotkey.py): phím tắt nền siêu nhẹ (`Ctrl+Alt+S` chụp màn hình hỏi nhanh, `Ctrl+Alt+V` chụp màn hình + micro 5s → Whisper → Vision → phát giọng nói Ayaka qua Windows WPF MediaPlayer).
+  - [minecraft_setup.ps1](file:///e:/DuAnCaNhan/AIDiscordBuild/companion/minecraft_setup.ps1): cài `moeru-ai/airi-minecraft` vào `E:\DuAnCaNhan\Minecraft\airi-minecraft` kết nối thẳng vào cổng `/v1` của Ayaka.
+  - [ayaka_character_card.json](file:///e:/DuAnCaNhan/AIDiscordBuild/companion/ayaka_character_card.json) & [SETUP_GUIDE.md](file:///e:/DuAnCaNhan/AIDiscordBuild/companion/SETUP_GUIDE.md): thẻ nhân vật đồng bộ, hướng dẫn chuyển MMD `.pmx` → `.vrm` / Live2D tối ưu cho Intel Iris Xe và kích hoạt Fish Audio voice clone.
+- **Unit Test Tự Động (`tests/test_phase15_airi.py`)**:
+  - Tổng cộng **33/33 test PASS** (19 Phase 14 + 14 Phase 15), bao phủ auth fail-closed, CORS preflight, guardrail cả khi đính kèm ảnh, SSE streaming, Vision routing, Tools pass-through, TTS cleanup/fallback và Whisper proxy.
 
 ---
 
-> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **14 Giai đoạn** thành một hệ thống **Trợ lý Hybrid có kiểm soát phạm vi chặt + Dịch Vụ Server + Âm nhạc Hi-Fi + HoYoverse Gacha/Giftcode/Reset + Kinh tế & Minigame + Web Dashboard** chạy 24/7 trên Render (512MB RAM) và PostgreSQL Supabase! 🌸❄️
+## 📁 Kiến Trúc Thư Mục Hiện Tại
+
+- `main.py`: Điểm khởi chạy Bot Discord.
+- `core/`: `bot.py` (khởi tạo Bot & Cogs), `guardrails.py` (lá chắn Priority-0 & hậu kiểm đầu ra), `server_context.py` (ngữ cảnh live đa server), `llm_client.py` (Groq/Cloudflare + Vision + Tools + Whisper), `airi_bridge.py` (cầu nối OpenAI-compatible `/v1/*` cho Project AIRI), `concierge.py` (pipeline Hybrid Ayaka + fallback nội bộ), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
+- `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức 06:00 & 22:00, thời tiết đa nguồn, lịch trình, `!help`, `!sysinfo`, `!testalarm`), `server_cog.py` (`!poll`, `!remind`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
+- `data/`: `database.py` (Supabase PostgreSQL pool + RLS + `chat_history` + transactions + reminders), `shop_items.py` (danh mục theme/pet/buff/web themes), `characters.json` (275 nhân vật HoYoverse).
+- `web/`: `web_dashboard.py` (aiohttp API & OAuth2 + mount `/v1/*` AIRI bridge) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`).
+- `companion/`: Công cụ desktop Windows cho Project AIRI (`install_airi.ps1`, `game_vision_hotkey.py`, `minecraft_setup.ps1`, `ayaka_character_card.json`, `SETUP_GUIDE.md` — loại trừ khỏi Docker Render).
+- `tests/`: `test_phase14.py` & `test_phase15_airi.py` (33 unit test tự động cho Giai đoạn 14–15).
+
+---
+
+> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **15 Giai đoạn** thành một hệ thống **Trợ lý Hybrid + Cầu Nối Project AIRI (Vision/STT/TTS) + Dịch Vụ Server + Âm nhạc Hi-Fi + HoYoverse Gacha/Giftcode/Reset + Kinh tế & Minigame + Web Dashboard** chạy 24/7 trên Render (512MB RAM) và PostgreSQL Supabase! 🌸❄️

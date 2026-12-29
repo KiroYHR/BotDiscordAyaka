@@ -16,3 +16,11 @@ temp_docs/
 ayaka_data.db
 data/ayaka_data.db
 ffmpeg.exe
+
+# Project AIRI PC companion local assets & secrets
+companion/downloads/
+companion/models/
+companion/*.env
+*.vrm
+*.pmx
+*.exe

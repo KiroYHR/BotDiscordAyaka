@@ -1,3 +1,7 @@
+> **🌸 Giai Đoạn 15 (Hoàn Thành): Hồi Sinh Project AIRI (`v0.16.2`) + Cầu Nối Bộ Não & Giọng Nói Ayaka**
+> - [x] **Cầu nối OpenAI-compatible (`/v1/*`) trên `BotDiscordAyaka` (`core/airi_bridge.py`):** Tích hợp `/v1/models`, `/v1/chat/completions` (SSE streaming + unified Ayaka Brain + Priority-0 Guardrail + Groq Llama 4 Vision + Tools pass-through cho Minecraft), `/v1/audio/speech` (Fish Audio Ayaka Clone → fallback `edge-tts` `vi-VN-HoaiMyNeural` / `ja-JP-NanamiNeural`) và `/v1/audio/transcriptions` (Groq Whisper `whisper-large-v3-turbo`), bảo vệ bằng `AIRI_API_KEY` fail-closed.
+> - [x] **Bộ công cụ PC Gaming Companion (`companion/`, loại trừ khỏi Docker Render):** Script tải `AIRI-0.16.2-windows-x64-setup.exe`, phím tắt Vision + Voice (`Ctrl+Alt+S` / `Ctrl+Alt+V`), script cài `moeru-ai/airi-minecraft`, thẻ nhân vật Ayaka và hướng dẫn chuẩn bị model `.vrm` / Live2D tối ưu cho Intel Iris Xe.
+>
 > **🚀 Giai Đoạn 13 (Hoàn Thành): Chuyển Sang Bot Dịch Vụ Server (100% Không Dùng Gemini API)**
 > - [x] **Gỡ bỏ hoàn toàn Gemini AI (`google-genai`, `ai_brain.py`, `prompts.py`, `rag_cog.py`):** Loại bỏ tình trạng Timeout/503/quota, thay bằng bộ hướng dẫn từ khóa siêu tốc khi tag `@Kamisato Ayaka` và báo thức thời tiết trực tiếp.
 > - [x] **Bộ Tiện Ích Server không cần Role (`server_cog.py`):** `!poll` (bình chọn nút bấm), `!remind`/`!reminders`/`!delremind` (nhắc hẹn bền vững DB), `!tempvoice` + `!vname`/`!vlimit`/`!vlock`/`!vunlock` (phòng thoại tạm tự động), `!giftcode [gs|hsr|zzz]` & `!hoyoreset` (code & lịch reset HoYoverse).

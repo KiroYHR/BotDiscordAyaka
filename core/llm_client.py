@@ -3,7 +3,7 @@
 import logging
 import re
 import time
-from typing import Optional
+from typing import Any, Optional
 
 import aiohttp
 
@@ -14,10 +14,20 @@ logger = logging.getLogger("AyakaLLM")
 
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
+GROQ_TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 DEFAULT_GROQ_CHAT_MODELS = (
     "openai/gpt-oss-120b",
     "qwen/qwen3.8-27b",
     "openai/gpt-oss-20b",
+)
+DEFAULT_GROQ_VISION_MODELS = (
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "qwen/qwen3.8-27b",
+)
+DEFAULT_WHISPER_PROMPT = (
+    "Kamisato Ayaka, Genshin Impact, Honkai Star Rail, Zenless Zone Zero, "
+    "Nguyên Thạch, Giftcode, Minecraft, Nhà Lữ Hành"
 )
 _NON_CHAT_TOKENS = ("whisper", "orpheus", "prompt-guard", "safeguard", "tts", "embed")
 _MODEL_CACHE_TTL_SEC = 21600.0  # 6 giờ
@@ -281,3 +291,212 @@ async def generate_ayaka_ai_reply(
         logger.warning("Đã chặn đầu ra LLM không vượt qua hậu kiểm an toàn.")
         return None
     return raw_reply
+
+
+def _get_candidate_groq_vision_models() -> list[str]:
+    now = time.time()
+    seen: set[str] = set()
+    candidates: list[str] = []
+    for raw_model in (
+        config.GROQ_VISION_MODEL,
+        config.GROQ_VISION_FALLBACK_MODEL,
+        *DEFAULT_GROQ_VISION_MODELS,
+    ):
+        model = (raw_model or "").strip()
+        if not model or model in seen:
+            continue
+        seen.add(model)
+        dead_at = _DEAD_GROQ_MODELS.get(model)
+        if dead_at and (now - dead_at) < _MODEL_CACHE_TTL_SEC:
+            continue
+        candidates.append(model)
+    return candidates
+
+
+async def _call_groq_vision_once(
+    session: aiohttp.ClientSession,
+    model: str,
+    messages: list[dict[str, Any]],
+    timeout_sec: float,
+    max_tokens: int,
+) -> tuple[int, Optional[str]]:
+    headers = {
+        "Authorization": f"Bearer {config.GROQ_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.55,
+        "max_tokens": max_tokens,
+    }
+    async with session.post(
+        GROQ_API_URL,
+        headers=headers,
+        json=payload,
+        timeout=aiohttp.ClientTimeout(total=timeout_sec),
+    ) as resp:
+        status = resp.status
+        if status != 200:
+            body_preview = (await resp.text())[:220]
+            logger.warning(f"Groq Vision ({model}) trả về HTTP {status}: {body_preview}")
+            return status, None
+        data = await resp.json()
+        choices = data.get("choices") or []
+        if not choices:
+            return status, None
+        raw_text = str((choices[0].get("message") or {}).get("content") or "")
+        text = _clean_llm_text(raw_text)
+        return status, text or None
+
+
+async def call_groq_vision(
+    messages: list[dict[str, Any]],
+    timeout_sec: float = 22.0,
+    max_tokens: int = 700,
+) -> Optional[str]:
+    """Gọi Groq Multimodal Vision (Llama 4 Scout / Maverick / Qwen) cho phân tích ảnh chụp màn hình game."""
+    if not config.GROQ_API_KEY:
+        return None
+    tried: set[str] = set()
+    all_404 = True
+    try:
+        async with aiohttp.ClientSession() as session:
+            for model in _get_candidate_groq_vision_models():
+                tried.add(model)
+                status, text = await _call_groq_vision_once(session, model, messages, timeout_sec, max_tokens)
+                if text:
+                    return text
+                if status == 404:
+                    _DEAD_GROQ_MODELS[model] = time.time()
+                else:
+                    all_404 = False
+
+            if all_404 or not tried:
+                for model in await _discover_groq_chat_models(session):
+                    low = model.lower()
+                    if model in tried or not any(tok in low for tok in ("llama-4", "vision", "qwen")):
+                        continue
+                    tried.add(model)
+                    status, text = await _call_groq_vision_once(session, model, messages, timeout_sec, max_tokens)
+                    if text:
+                        return text
+                    if status == 404:
+                        _DEAD_GROQ_MODELS[model] = time.time()
+    except Exception as exc:
+        logger.warning(f"Lỗi kết nối Groq Vision: {exc}")
+    return None
+
+
+async def call_groq_tools_passthrough(
+    payload: dict[str, Any],
+    timeout_sec: float = 22.0,
+) -> Optional[dict[str, Any]]:
+    """Chuyển tiếp payload OpenAI có kèm tools (AIRI recipe cards / Minecraft Mineflayer) qua Groq."""
+    if not config.GROQ_API_KEY:
+        return None
+    headers = {
+        "Authorization": f"Bearer {config.GROQ_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    base_payload: dict[str, Any] = {
+        "messages": payload.get("messages") or [],
+        "stream": False,
+    }
+    for key in ("tools", "tool_choice", "parallel_tool_calls", "temperature", "max_tokens", "top_p"):
+        if key in payload and payload[key] is not None:
+            base_payload[key] = payload[key]
+
+    tried: set[str] = set()
+    all_404 = True
+    try:
+        async with aiohttp.ClientSession() as session:
+            async def _try_model(model: str) -> tuple[int, Optional[dict[str, Any]]]:
+                req_body = dict(base_payload)
+                req_body["model"] = model
+                async with session.post(
+                    GROQ_API_URL,
+                    headers=headers,
+                    json=req_body,
+                    timeout=aiohttp.ClientTimeout(total=timeout_sec),
+                ) as resp:
+                    status = resp.status
+                    if status != 200:
+                        body_preview = (await resp.text())[:220]
+                        logger.warning(f"Groq Tools ({model}) trả về HTTP {status}: {body_preview}")
+                        return status, None
+                    data = await resp.json()
+                    choices = data.get("choices") or []
+                    if choices and isinstance(choices[0].get("message"), dict):
+                        msg = choices[0]["message"]
+                        if isinstance(msg.get("content"), str):
+                            msg["content"] = _clean_llm_text(msg["content"])
+                    return status, data
+
+            for model in _get_candidate_groq_models():
+                tried.add(model)
+                status, data = await _try_model(model)
+                if data:
+                    return data
+                if status == 404:
+                    _DEAD_GROQ_MODELS[model] = time.time()
+                else:
+                    all_404 = False
+
+            if all_404 or not tried:
+                for model in await _discover_groq_chat_models(session):
+                    if model in tried:
+                        continue
+                    tried.add(model)
+                    status, data = await _try_model(model)
+                    if data:
+                        return data
+                    if status == 404:
+                        _DEAD_GROQ_MODELS[model] = time.time()
+    except Exception as exc:
+        logger.warning(f"Lỗi kết nối Groq Tools passthrough: {exc}")
+    return None
+
+
+async def transcribe_groq_whisper(
+    audio_bytes: bytes,
+    filename: str = "audio.wav",
+    content_type: str = "audio/wav",
+    language: str = "",
+    prompt: str = "",
+    timeout_sec: float = 25.0,
+) -> Optional[dict[str, Any]]:
+    """Chuyển giọng nói thành văn bản qua Groq Whisper miễn phí (whisper-large-v3-turbo)."""
+    if not config.GROQ_API_KEY or not audio_bytes:
+        return None
+    headers = {"Authorization": f"Bearer {config.GROQ_API_KEY}"}
+    form = aiohttp.FormData()
+    form.add_field(
+        "file",
+        audio_bytes,
+        filename=filename or "audio.wav",
+        content_type=content_type or "audio/wav",
+    )
+    form.add_field("model", config.GROQ_WHISPER_MODEL or "whisper-large-v3-turbo")
+    form.add_field("response_format", "json")
+    if language and language.strip():
+        form.add_field("language", language.strip())
+    form.add_field("prompt", (prompt or "").strip() or DEFAULT_WHISPER_PROMPT)
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                GROQ_TRANSCRIPTIONS_URL,
+                headers=headers,
+                data=form,
+                timeout=aiohttp.ClientTimeout(total=timeout_sec),
+            ) as resp:
+                if resp.status != 200:
+                    body_preview = (await resp.text())[:220]
+                    logger.warning(f"Groq Whisper trả về HTTP {resp.status}: {body_preview}")
+                    return None
+                data = await resp.json()
+                return {"text": str(data.get("text") or "").strip()}
+    except Exception as exc:
+        logger.warning(f"Lỗi kết nối Groq Whisper: {exc}")
+        return None
