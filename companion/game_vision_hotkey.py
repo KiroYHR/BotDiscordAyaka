@@ -35,7 +35,7 @@ else:
 
 API_BASE = os.getenv("AYAKA_API_BASE", "https://botdiscordayaka.onrender.com/v1").strip().rstrip("/")
 API_KEY = os.getenv("AIRI_API_KEY", "").strip()
-VOICE_NAME = os.getenv("AYAKA_VOICE", "ayaka-vi").strip()
+VOICE_NAME = os.getenv("AYAKA_VOICE", "ayaka-anime-jp").strip()
 AYAKA_USER = os.getenv("AYAKA_USER", "Kiro").strip()
 DEFAULT_VISION_PROMPT = os.getenv(
     "VISION_DEFAULT_PROMPT",
@@ -227,7 +227,7 @@ async def synthesize_speech(text: str, remote_only: bool = False) -> tuple[bytes
                     if resp.status == 200:
                         remote_audio = await resp.read()
                         remote_provider = resp.headers.get("X-TTS-Provider", "remote")
-                        if remote_audio and (remote_only or remote_provider in ("fish-audio", "edge-tts")):
+                        if remote_audio and (remote_only or remote_provider.startswith("fish-audio") or remote_provider == "edge-tts"):
                             return remote_audio, remote_provider
                     else:
                         print(f"[TTS Lỗi] HTTP {resp.status}: {(await resp.text())[:200]}")

@@ -9,6 +9,7 @@
     "chat_model": "ayaka-companion",
     "gaming_fast_model": "ayaka-gaming-fast",
     "stt_model": "whisper-large-v3-turbo",
+    "tts_voice_anime_vietsub": "ayaka-anime-jp",
     "tts_voice_vi": "ayaka-vi",
     "tts_voice_ja": "ayaka-ja"
   },

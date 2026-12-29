@@ -500,3 +500,83 @@ async def transcribe_groq_whisper(
     except Exception as exc:
         logger.warning(f"Lỗi kết nối Groq Whisper: {exc}")
         return None
+
+
+_JP_CHAR_CHECK_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9faf]")
+_FAST_TRANSLATE_MODELS = (
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
+)
+_AYAKA_JP_TRANSLATE_PROMPT = (
+    "Bạn là biên dịch thoại anime cho nhân vật Kamisato Ayaka (神里綾華) trong Genshin Impact. "
+    "Hãy dịch câu tiếng Việt sang lời thoại tiếng Nhật tự nhiên, dịu dàng, thanh lịch đúng nhân vật Ayaka "
+    "(xưng 私 hoặc 綾華, gọi người nghe là 旅人さん hoặc あなた, đuôi câu lịch sự nhẹ nhàng). "
+    "Giữ tự nhiên các tên riêng game bằng katakana/kanji. "
+    "CHỈ trả về duy nhất câu tiếng Nhật thuần túy để đọc thành tiếng, không ngoặc kép, không romaji, không giải thích, không emoji."
+)
+
+
+async def translate_to_ayaka_japanese(
+    vietnamese_text: str,
+    timeout_sec: float = 8.0,
+) -> Optional[str]:
+    """Dịch nhanh câu tiếng Việt sang lời thoại anime tiếng Nhật đúng phong cách Kamisato Ayaka."""
+    text = (vietnamese_text or "").strip()
+    if not text or not config.GROQ_API_KEY:
+        return None
+
+    messages = [
+        {"role": "system", "content": _AYAKA_JP_TRANSLATE_PROMPT},
+        {"role": "user", "content": text},
+    ]
+    headers = {
+        "Authorization": f"Bearer {config.GROQ_API_KEY}",
+        "Content-Type": "application/json",
+    }
+
+    now = time.time()
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for raw_model in (*_FAST_TRANSLATE_MODELS, config.GROQ_FALLBACK_MODEL, config.GROQ_MODEL):
+        m = (raw_model or "").strip()
+        if not m or m in seen:
+            continue
+        seen.add(m)
+        dead_at = _DEAD_GROQ_MODELS.get(m)
+        if dead_at and (now - dead_at) < _MODEL_CACHE_TTL_SEC:
+            continue
+        candidates.append(m)
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            for model in candidates:
+                payload = {
+                    "model": model,
+                    "messages": messages,
+                    "temperature": 0.35,
+                    "max_tokens": 260,
+                }
+                async with session.post(
+                    GROQ_API_URL,
+                    headers=headers,
+                    json=payload,
+                    timeout=aiohttp.ClientTimeout(total=timeout_sec),
+                ) as resp:
+                    if resp.status != 200:
+                        body_preview = (await resp.text())[:180]
+                        logger.warning(f"Groq JP dub ({model}) trả về HTTP {resp.status}: {body_preview}")
+                        if resp.status == 404:
+                            _DEAD_GROQ_MODELS[model] = time.time()
+                        continue
+                    data = await resp.json()
+                    choices = data.get("choices") or []
+                    if not choices:
+                        continue
+                    raw_out = str((choices[0].get("message") or {}).get("content") or "")
+                    cleaned = _clean_llm_text(raw_out).strip().strip('「」『』"\'“”')
+                    if cleaned and _JP_CHAR_CHECK_RE.search(cleaned):
+                        return cleaned
+    except Exception as exc:
+        logger.warning(f"Lỗi dịch thoại Anime JP qua Groq: {exc}")
+    return None

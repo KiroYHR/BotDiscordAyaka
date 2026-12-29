@@ -37,24 +37,30 @@ from core.llm_client import (
     call_groq_tools_passthrough,
     call_groq_vision,
     transcribe_groq_whisper,
+    translate_to_ayaka_japanese,
 )
 from data.database import db_manager
 
 logger = logging.getLogger("AyakaAIRI")
 
 FISH_AUDIO_TTS_URL = "https://api.fish.audio/v1/tts"
-DEFAULT_FISH_AUDIO_MODELS = ("s2.1-pro-free", "s3-pro-free", "s2.1-pro", "s3-pro", "")
+DEFAULT_FISH_AUDIO_MODELS = ("s3-pro-free", "s2.1-pro-free", "s3-pro", "s2.1-pro", "")
+_FISH_MODEL_TTL_SEC = 21600.0  # 6 giờ
+_DEAD_FISH_MODELS: dict[str, float] = {}
+_JP_DUB_CACHE_MAX = 128
+_JP_DUB_CACHE: dict[str, str] = {}
 
 CORS_HEADERS: dict[str, str] = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Title, HTTP-Referer, X-Ayaka-User",
-    "Access-Control-Expose-Headers": "X-TTS-Provider",
+    "Access-Control-Expose-Headers": "X-TTS-Provider, X-TTS-Mode",
 }
 
 AIRI_MODELS: list[dict[str, Any]] = [
     {"id": "ayaka-companion", "object": "model", "created": 1735689600, "owned_by": "kamisato-ayaka"},
     {"id": "ayaka-gaming-fast", "object": "model", "created": 1735689600, "owned_by": "kamisato-ayaka"},
+    {"id": "ayaka-anime-jp", "object": "model", "created": 1735689600, "owned_by": "kamisato-ayaka"},
     {"id": "ayaka-voice-vi", "object": "model", "created": 1735689600, "owned_by": "kamisato-ayaka"},
     {"id": "ayaka-voice-ja", "object": "model", "created": 1735689600, "owned_by": "kamisato-ayaka"},
     {"id": "whisper-large-v3-turbo", "object": "model", "created": 1735689600, "owned_by": "groq"},
@@ -385,17 +391,29 @@ async def _stream_openai_completion(request: web.Request, model: str, data: dict
     return response
 
 
+def _is_mostly_japanese(text: str) -> bool:
+    letters = [ch for ch in (text or "") if ch.isalpha()]
+    if not letters:
+        return False
+    jp_count = sum(1 for ch in letters if _JP_CHAR_RE.match(ch))
+    return (jp_count / len(letters)) >= 0.30
+
+
 async def _synthesize_fish_audio(text: str, timeout_sec: float = 18.0) -> Optional[bytes]:
     if not (config.FISH_AUDIO_API_KEY and config.FISH_AUDIO_AYAKA_REF_ID):
         return None
 
+    now = time.time()
     candidates: list[str] = []
     seen: set[str] = set()
-    for raw in (getattr(config, "FISH_AUDIO_MODEL", "s2.1-pro-free"), *DEFAULT_FISH_AUDIO_MODELS):
+    for raw in (*DEFAULT_FISH_AUDIO_MODELS[:1], getattr(config, "FISH_AUDIO_MODEL", "s3-pro-free"), *DEFAULT_FISH_AUDIO_MODELS):
         model_name = (raw or "").strip()
         if model_name in seen:
             continue
         seen.add(model_name)
+        dead_at = _DEAD_FISH_MODELS.get(model_name)
+        if dead_at and (now - dead_at) < _FISH_MODEL_TTL_SEC:
+            continue
         candidates.append(model_name)
 
     payload = {
@@ -430,7 +448,10 @@ async def _synthesize_fish_audio(text: str, timeout_sec: float = 18.0) -> Option
                     )
                     if resp.status == 401:
                         return None
-                    if resp.status not in (400, 402, 404):
+                    if resp.status in (400, 404):
+                        _DEAD_FISH_MODELS[model_name] = time.time()
+                        continue
+                    if resp.status != 402:
                         return None
     except Exception as exc:
         logger.warning(f"Lỗi kết nối Fish Audio TTS: {exc}")
@@ -677,16 +698,48 @@ def register_airi_routes(app: web.Application, bot: Any) -> None:
         if not cleaned:
             return _openai_error_response("Nội dung đọc (input) trống sau khi làm sạch.", status=400)
 
-        # Tầng 1: Fish Audio Ayaka Clone (giống Hayami Saori nhất, 0% GPU)
-        audio_bytes = await _synthesize_fish_audio(cleaned)
-        if audio_bytes:
-            return web.Response(
-                body=audio_bytes,
-                content_type="audio/mpeg",
-                headers={**CORS_HEADERS, "X-TTS-Provider": "fish-audio"},
-            )
+        hint_low = voice_hint.lower()
+        force_vi_only = any(tok in hint_low for tok in ("edge-vi", "vi-only", "hoaimy"))
 
-        # Tầng 2: Edge-TTS miễn phí không giới hạn (tự phân biệt Việt / Nhật)
+        # Tầng 1: Fish Audio Ayaka Clone (Chế độ Anime Vietsub: tự dịch Vi -> Nhật Ayaka rồi đọc)
+        if not force_vi_only and config.FISH_AUDIO_API_KEY and config.FISH_AUDIO_AYAKA_REF_ID:
+            wants_jp_dub = bool(getattr(config, "AIRI_ANIME_JP_DUB", True)) or any(
+                tok in hint_low for tok in ("anime", "jp", "ja")
+            )
+            fish_text = cleaned
+            tts_provider = "fish-audio"
+            tts_mode = "direct"
+
+            if wants_jp_dub and not _is_mostly_japanese(cleaned):
+                cached_jp = _JP_DUB_CACHE.get(cleaned)
+                if cached_jp:
+                    fish_text = cached_jp
+                    tts_provider = "fish-audio-jp-dub"
+                    tts_mode = "anime-vietsub"
+                else:
+                    jp_line = await translate_to_ayaka_japanese(cleaned)
+                    if jp_line:
+                        if len(_JP_DUB_CACHE) >= _JP_DUB_CACHE_MAX:
+                            oldest_key = next(iter(_JP_DUB_CACHE))
+                            _JP_DUB_CACHE.pop(oldest_key, None)
+                        _JP_DUB_CACHE[cleaned] = jp_line
+                        fish_text = jp_line
+                        tts_provider = "fish-audio-jp-dub"
+                        tts_mode = "anime-vietsub"
+
+            audio_bytes = await _synthesize_fish_audio(fish_text)
+            if audio_bytes:
+                return web.Response(
+                    body=audio_bytes,
+                    content_type="audio/mpeg",
+                    headers={
+                        **CORS_HEADERS,
+                        "X-TTS-Provider": tts_provider,
+                        "X-TTS-Mode": tts_mode,
+                    },
+                )
+
+        # Tầng 2: Edge-TTS miễn phí không giới hạn (dùng nguyên bản gốc để không mất tiếng)
         lang = detect_tts_language(cleaned, voice_hint)
         edge_audio = b""
         try:
@@ -698,7 +751,7 @@ def register_airi_routes(app: web.Application, bot: Any) -> None:
             return web.Response(
                 body=edge_audio,
                 content_type="audio/mpeg",
-                headers={**CORS_HEADERS, "X-TTS-Provider": "edge-tts"},
+                headers={**CORS_HEADERS, "X-TTS-Provider": "edge-tts", "X-TTS-Mode": "direct"},
             )
 
         # Tầng 3: Google TTS fallback khi Render datacenter IP bị Edge-TTS chặn
@@ -707,7 +760,7 @@ def register_airi_routes(app: web.Application, bot: Any) -> None:
             return web.Response(
                 body=google_audio,
                 content_type="audio/mpeg",
-                headers={**CORS_HEADERS, "X-TTS-Provider": "google-tts"},
+                headers={**CORS_HEADERS, "X-TTS-Provider": "google-tts", "X-TTS-Mode": "direct"},
             )
 
         return _openai_error_response(

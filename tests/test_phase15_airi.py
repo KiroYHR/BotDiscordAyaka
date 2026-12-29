@@ -277,14 +277,18 @@ class TestPhase15AiriBridge(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(sraw.strip().endswith("data: [DONE]"))
 
     async def test_audio_speech_fish_audio_priority_and_edge_tts_fallback(self):
+        from core.airi_bridge import _JP_DUB_CACHE
+        _JP_DUB_CACHE.clear()
         fake_fish_mp3 = b"ID3FISH_AUDIO_FAKE_MP3"
         fake_edge_mp3 = b"ID3EDGE_TTS_FAKE_MP3"
 
-        # Ưu tiên Fish Audio khi có key + reference_id
+        # Ưu tiên Fish Audio khi có key + reference_id (Anime Vietsub tự dịch Vi -> Nhật)
         with (
             patch.object(config, "AIRI_API_KEY", "test-airi-secret"),
             patch.object(config, "FISH_AUDIO_API_KEY", "fish-key"),
             patch.object(config, "FISH_AUDIO_AYAKA_REF_ID", "ayaka-ref-123"),
+            patch.object(config, "AIRI_ANIME_JP_DUB", True),
+            patch("core.airi_bridge.translate_to_ayaka_japanese", new_callable=AsyncMock, return_value="こんにちは、旅人さん！"),
             patch("core.airi_bridge._synthesize_fish_audio", new_callable=AsyncMock, return_value=fake_fish_mp3) as mock_fish,
             patch("core.airi_bridge._synthesize_edge_tts", new_callable=AsyncMock, return_value=fake_edge_mp3) as mock_edge,
         ):
@@ -295,8 +299,10 @@ class TestPhase15AiriBridge(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(resp.status, 200)
             self.assertEqual(resp.content_type, "audio/mpeg")
+            self.assertEqual(resp.headers.get("X-TTS-Provider"), "fish-audio-jp-dub")
+            self.assertEqual(resp.headers.get("X-TTS-Mode"), "anime-vietsub")
             self.assertEqual(await resp.read(), fake_fish_mp3)
-            mock_fish.assert_awaited_once()
+            mock_fish.assert_awaited_once_with("こんにちは、旅人さん！")
             mock_edge.assert_not_called()
 
         # Tự fallback về edge-tts khi Fish Audio lỗi / trả None
@@ -317,6 +323,70 @@ class TestPhase15AiriBridge(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await resp.read(), fake_edge_mp3)
             mock_fish.assert_awaited_once()
             mock_edge.assert_awaited_once_with("こんにちは！", "ja")
+
+    async def test_anime_vietsub_translates_vi_to_ayaka_japanese_before_fish_audio(self):
+        from core.airi_bridge import _JP_DUB_CACHE
+        _JP_DUB_CACHE.clear()
+        fake_mp3 = b"ID3ANIME_DUB_MP3"
+
+        # Lần 1: dịch Việt -> Nhật và lưu cache
+        with (
+            patch.object(config, "AIRI_API_KEY", "test-airi-secret"),
+            patch.object(config, "FISH_AUDIO_API_KEY", "fish-key"),
+            patch.object(config, "FISH_AUDIO_AYAKA_REF_ID", "ayaka-ref-123"),
+            patch.object(config, "AIRI_ANIME_JP_DUB", True),
+            patch("core.airi_bridge.translate_to_ayaka_japanese", new_callable=AsyncMock, return_value="旅人さん、今日はどこへ行きますか？") as mock_tr,
+            patch("core.airi_bridge._synthesize_fish_audio", new_callable=AsyncMock, return_value=fake_mp3) as mock_fish,
+        ):
+            r1 = await self.client.post(
+                "/v1/audio/speech",
+                headers=self._auth_headers(),
+                json={"input": "Nhà Lữ Hành ơi, hôm nay cậu muốn đi đâu?", "voice": "ayaka-anime-jp"},
+            )
+            self.assertEqual(r1.status, 200)
+            self.assertEqual(r1.headers.get("X-TTS-Provider"), "fish-audio-jp-dub")
+            self.assertEqual(r1.headers.get("X-TTS-Mode"), "anime-vietsub")
+            mock_tr.assert_awaited_once()
+            mock_fish.assert_awaited_once_with("旅人さん、今日はどこへ行きますか？")
+
+            # Lần 2: cùng câu -> dùng cache, không dịch lại
+            r2 = await self.client.post(
+                "/v1/audio/speech",
+                headers=self._auth_headers(),
+                json={"input": "Nhà Lữ Hành ơi, hôm nay cậu muốn đi đâu?", "voice": "ayaka-anime-jp"},
+            )
+            self.assertEqual(r2.status, 200)
+            self.assertEqual(r2.headers.get("X-TTS-Provider"), "fish-audio-jp-dub")
+            self.assertEqual(mock_tr.await_count, 1)
+
+            # Câu đã là tiếng Nhật -> bỏ qua dịch
+            r3 = await self.client.post(
+                "/v1/audio/speech",
+                headers=self._auth_headers(),
+                json={"input": "こんばんは、旅人さん。", "voice": "ayaka-anime-jp"},
+            )
+            self.assertEqual(r3.status, 200)
+            self.assertEqual(r3.headers.get("X-TTS-Provider"), "fish-audio")
+            self.assertEqual(r3.headers.get("X-TTS-Mode"), "direct")
+            self.assertEqual(mock_tr.await_count, 1)
+
+        # voice="edge-vi" -> bỏ qua Fish Audio & đi thẳng Edge-TTS tiếng Việt
+        with (
+            patch.object(config, "AIRI_API_KEY", "test-airi-secret"),
+            patch.object(config, "FISH_AUDIO_API_KEY", "fish-key"),
+            patch.object(config, "FISH_AUDIO_AYAKA_REF_ID", "ayaka-ref-123"),
+            patch("core.airi_bridge._synthesize_fish_audio", new_callable=AsyncMock) as mock_fish,
+            patch("core.airi_bridge._synthesize_edge_tts", new_callable=AsyncMock, return_value=b"EDGE_VI") as mock_edge,
+        ):
+            r4 = await self.client.post(
+                "/v1/audio/speech",
+                headers=self._auth_headers(),
+                json={"input": "Xin chào cậu!", "voice": "edge-vi"},
+            )
+            self.assertEqual(r4.status, 200)
+            self.assertEqual(r4.headers.get("X-TTS-Provider"), "edge-tts")
+            mock_fish.assert_not_called()
+            mock_edge.assert_awaited_once_with("Xin chào cậu!", "vi")
 
     async def test_audio_speech_falls_back_to_google_tts_when_edge_fails(self):
         fake_google_mp3 = b"ID3GOOGLE_TTS_FALLBACK_MP3"
@@ -340,7 +410,8 @@ class TestPhase15AiriBridge(unittest.IsolatedAsyncioTestCase):
             mock_google.assert_awaited_once_with("Xin chào Nhà Lữ Hành!", "vi")
 
     async def test_fish_audio_model_header_failover(self):
-        from core.airi_bridge import _synthesize_fish_audio
+        from core.airi_bridge import _DEAD_FISH_MODELS, _synthesize_fish_audio
+        _DEAD_FISH_MODELS.clear()
 
         calls: list[tuple[str, dict]] = []
 
@@ -375,22 +446,22 @@ class TestPhase15AiriBridge(unittest.IsolatedAsyncioTestCase):
                 calls.append((url, dict(headers or {})))
                 return self._responses.pop(0)
 
-        # Failover khi model đầu trả 402/404 và thành công ở s3-pro-free
+        # Failover khi model đầu trả 402/404 và thành công ở model kế tiếp
         with (
             patch.object(config, "FISH_AUDIO_API_KEY", "fish-secret"),
             patch.object(config, "FISH_AUDIO_AYAKA_REF_ID", "28f7be0f887044ae8921fb47f3b71aa6"),
-            patch.object(config, "FISH_AUDIO_MODEL", "s2.1-pro-free"),
+            patch.object(config, "FISH_AUDIO_MODEL", "s3-pro-free"),
             patch(
                 "core.airi_bridge.aiohttp.ClientSession",
                 return_value=FakeSession([
                     FakeResp(402, b"model requires credit"),
-                    FakeResp(200, b"ID3FISH_S3_FREE"),
+                    FakeResp(200, b"ID3FISH_S21_FREE"),
                 ]),
             ),
         ):
             audio = await _synthesize_fish_audio("Xin chào Nhà Lữ Hành!")
-            self.assertEqual(audio, b"ID3FISH_S3_FREE")
-            self.assertEqual([h.get("model") for _, h in calls], ["s2.1-pro-free", "s3-pro-free"])
+            self.assertEqual(audio, b"ID3FISH_S21_FREE")
+            self.assertEqual([h.get("model") for _, h in calls], ["s3-pro-free", "s2.1-pro-free"])
 
         # Dừng ngay khi gặp HTTP 401 (key sai)
         calls.clear()
