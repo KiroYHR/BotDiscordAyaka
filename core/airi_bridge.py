@@ -44,7 +44,7 @@ from data.database import db_manager
 logger = logging.getLogger("AyakaAIRI")
 
 FISH_AUDIO_TTS_URL = "https://api.fish.audio/v1/tts"
-DEFAULT_FISH_AUDIO_MODELS = ("s3-pro-free", "s2.1-pro-free", "s3-pro", "s2.1-pro", "")
+DEFAULT_FISH_AUDIO_MODELS = ("s2.1-pro-free", "s3-pro-free", "s2.1-pro", "s3-pro", "")
 _FISH_MODEL_TTL_SEC = 21600.0  # 6 giờ
 _DEAD_FISH_MODELS: dict[str, float] = {}
 _JP_DUB_CACHE_MAX = 128
@@ -399,14 +399,14 @@ def _is_mostly_japanese(text: str) -> bool:
     return (jp_count / len(letters)) >= 0.30
 
 
-async def _synthesize_fish_audio(text: str, timeout_sec: float = 18.0) -> Optional[bytes]:
+async def _synthesize_fish_audio(text: str, timeout_sec: float = 10.0) -> Optional[bytes]:
     if not (config.FISH_AUDIO_API_KEY and config.FISH_AUDIO_AYAKA_REF_ID):
         return None
 
     now = time.time()
     candidates: list[str] = []
     seen: set[str] = set()
-    for raw in (*DEFAULT_FISH_AUDIO_MODELS[:1], getattr(config, "FISH_AUDIO_MODEL", "s3-pro-free"), *DEFAULT_FISH_AUDIO_MODELS):
+    for raw in (getattr(config, "FISH_AUDIO_MODEL", "s2.1-pro-free"), *DEFAULT_FISH_AUDIO_MODELS):
         model_name = (raw or "").strip()
         if model_name in seen:
             continue
@@ -430,31 +430,35 @@ async def _synthesize_fish_audio(text: str, timeout_sec: float = 18.0) -> Option
                 }
                 if model_name:
                     headers["model"] = model_name
-                async with session.post(
-                    FISH_AUDIO_TTS_URL,
-                    headers=headers,
-                    json=payload,
-                    timeout=aiohttp.ClientTimeout(total=timeout_sec),
-                ) as resp:
-                    if resp.status == 200:
-                        audio_data = await resp.read()
-                        if audio_data:
-                            return audio_data
-                        logger.warning(f"Fish Audio ({model_name or 'default'}) trả về audio rỗng.")
-                        continue
-                    body_preview = (await resp.text())[:200]
-                    logger.warning(
-                        f"Fish Audio ({model_name or 'default'}) trả về HTTP {resp.status}: {body_preview}"
-                    )
-                    if resp.status == 401:
-                        return None
-                    if resp.status in (400, 404):
-                        _DEAD_FISH_MODELS[model_name] = time.time()
-                        continue
-                    if resp.status != 402:
-                        return None
+                try:
+                    async with session.post(
+                        FISH_AUDIO_TTS_URL,
+                        headers=headers,
+                        json=payload,
+                        timeout=aiohttp.ClientTimeout(total=timeout_sec),
+                    ) as resp:
+                        if resp.status == 200:
+                            audio_data = await resp.read()
+                            if audio_data:
+                                return audio_data
+                            logger.warning(f"Fish Audio ({model_name or 'default'}) trả về audio rỗng.")
+                            continue
+                        body_preview = (await resp.text())[:200]
+                        logger.warning(
+                            f"Fish Audio ({model_name or 'default'}) trả về HTTP {resp.status}: {body_preview}"
+                        )
+                        if resp.status == 401:
+                            return None
+                        if resp.status in (400, 404):
+                            _DEAD_FISH_MODELS[model_name] = time.time()
+                            continue
+                        if resp.status != 402:
+                            return None
+                except Exception as inner_exc:
+                    logger.warning(f"Lỗi gọi Fish Audio ({model_name or 'default'}): {type(inner_exc).__name__}: {inner_exc}")
+                    continue
     except Exception as exc:
-        logger.warning(f"Lỗi kết nối Fish Audio TTS: {exc}")
+        logger.warning(f"Lỗi kết nối Fish Audio TTS: {type(exc).__name__}: {exc}")
     return None
 
 

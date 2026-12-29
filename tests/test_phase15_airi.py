@@ -450,18 +450,18 @@ class TestPhase15AiriBridge(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(config, "FISH_AUDIO_API_KEY", "fish-secret"),
             patch.object(config, "FISH_AUDIO_AYAKA_REF_ID", "28f7be0f887044ae8921fb47f3b71aa6"),
-            patch.object(config, "FISH_AUDIO_MODEL", "s3-pro-free"),
+            patch.object(config, "FISH_AUDIO_MODEL", "s2.1-pro-free"),
             patch(
                 "core.airi_bridge.aiohttp.ClientSession",
                 return_value=FakeSession([
                     FakeResp(402, b"model requires credit"),
-                    FakeResp(200, b"ID3FISH_S21_FREE"),
+                    FakeResp(200, b"ID3FISH_S3_FREE"),
                 ]),
             ),
         ):
             audio = await _synthesize_fish_audio("Xin chào Nhà Lữ Hành!")
-            self.assertEqual(audio, b"ID3FISH_S21_FREE")
-            self.assertEqual([h.get("model") for _, h in calls], ["s3-pro-free", "s2.1-pro-free"])
+            self.assertEqual(audio, b"ID3FISH_S3_FREE")
+            self.assertEqual([h.get("model") for _, h in calls], ["s2.1-pro-free", "s3-pro-free"])
 
         # Dừng ngay khi gặp HTTP 401 (key sai)
         calls.clear()
