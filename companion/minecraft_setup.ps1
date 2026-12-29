@@ -37,6 +37,7 @@ if (-not (Test-Path $EnvFile)) {
 OPENAI_API_KEY=$KeyValue
 OPENAI_API_BASEURL=https://botdiscordayaka.onrender.com/v1
 OPENAI_MODEL=ayaka-companion
+OPENAI_REASONING_MODEL=ayaka-companion
 
 BOT_USERNAME=KamisatoAyaka
 BOT_HOSTNAME=localhost
