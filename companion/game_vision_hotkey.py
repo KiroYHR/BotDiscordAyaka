@@ -209,29 +209,44 @@ async def _synthesize_local_edge_tts(text: str) -> bytes:
 
 
 async def synthesize_speech(text: str, remote_only: bool = False) -> tuple[bytes, str]:
-    if not remote_only and PREFER_LOCAL_EDGE_TTS:
+    remote_audio = b""
+    remote_provider = "error"
+
+    if API_KEY:
+        url = f"{API_BASE}/audio/speech"
+        payload = {"input": text, "voice": VOICE_NAME, "response_format": "mp3"}
+        headers = {**_auth_headers(), "Content-Type": "application/json"}
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    url,
+                    headers=headers,
+                    json=payload,
+                    timeout=aiohttp.ClientTimeout(total=35),
+                ) as resp:
+                    if resp.status == 200:
+                        remote_audio = await resp.read()
+                        remote_provider = resp.headers.get("X-TTS-Provider", "remote")
+                        if remote_audio and (remote_only or remote_provider in ("fish-audio", "edge-tts")):
+                            return remote_audio, remote_provider
+                    else:
+                        print(f"[TTS Lỗi] HTTP {resp.status}: {(await resp.text())[:200]}")
+        except Exception as exc:
+            print(f"[TTS Remote Lỗi] {exc}")
+
+    if remote_only:
+        return remote_audio, remote_provider
+
+    # Nếu Render rơi về google-tts (hoặc lỗi) thì nâng cấp sang edge-tts cục bộ mượt hơn
+    if PREFER_LOCAL_EDGE_TTS:
         try:
             local_audio = await _synthesize_local_edge_tts(text)
             if local_audio:
                 return local_audio, "local-edge-tts"
         except Exception as exc:
-            print(f"[Local TTS Lỗi] {exc} -> chuyển sang Render /v1/audio/speech...")
+            print(f"[Local TTS Lỗi] {exc}")
 
-    url = f"{API_BASE}/audio/speech"
-    payload = {"input": text, "voice": VOICE_NAME, "response_format": "mp3"}
-    headers = {**_auth_headers(), "Content-Type": "application/json"}
-    async with aiohttp.ClientSession() as session:
-        async with session.post(
-            url,
-            headers=headers,
-            json=payload,
-            timeout=aiohttp.ClientTimeout(total=35),
-        ) as resp:
-            if resp.status != 200:
-                print(f"[TTS Lỗi] HTTP {resp.status}: {(await resp.text())[:200]}")
-                return b"", "error"
-            provider = resp.headers.get("X-TTS-Provider", "remote")
-            return await resp.read(), provider
+    return remote_audio, remote_provider
 
 
 async def run_screen_assist(question: Optional[str], use_mic: bool = False, play_audio: bool = True) -> None:

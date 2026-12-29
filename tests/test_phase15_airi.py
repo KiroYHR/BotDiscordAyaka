@@ -339,6 +339,74 @@ class TestPhase15AiriBridge(unittest.IsolatedAsyncioTestCase):
             mock_edge.assert_awaited_once()
             mock_google.assert_awaited_once_with("Xin chào Nhà Lữ Hành!", "vi")
 
+    async def test_fish_audio_model_header_failover(self):
+        from core.airi_bridge import _synthesize_fish_audio
+
+        calls: list[tuple[str, dict]] = []
+
+        class FakeResp:
+            def __init__(self, status: int, body: bytes):
+                self.status = status
+                self._body = body
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def read(self):
+                return self._body
+
+            async def text(self):
+                return self._body.decode("utf-8", errors="ignore")
+
+        class FakeSession:
+            def __init__(self, responses: list[FakeResp]):
+                self._responses = list(responses)
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def post(self, url, headers=None, json=None, timeout=None):
+                calls.append((url, dict(headers or {})))
+                return self._responses.pop(0)
+
+        # Failover khi model đầu trả 402/404 và thành công ở s3-pro-free
+        with (
+            patch.object(config, "FISH_AUDIO_API_KEY", "fish-secret"),
+            patch.object(config, "FISH_AUDIO_AYAKA_REF_ID", "28f7be0f887044ae8921fb47f3b71aa6"),
+            patch.object(config, "FISH_AUDIO_MODEL", "s2.1-pro-free"),
+            patch(
+                "core.airi_bridge.aiohttp.ClientSession",
+                return_value=FakeSession([
+                    FakeResp(402, b"model requires credit"),
+                    FakeResp(200, b"ID3FISH_S3_FREE"),
+                ]),
+            ),
+        ):
+            audio = await _synthesize_fish_audio("Xin chào Nhà Lữ Hành!")
+            self.assertEqual(audio, b"ID3FISH_S3_FREE")
+            self.assertEqual([h.get("model") for _, h in calls], ["s2.1-pro-free", "s3-pro-free"])
+
+        # Dừng ngay khi gặp HTTP 401 (key sai)
+        calls.clear()
+        with (
+            patch.object(config, "FISH_AUDIO_API_KEY", "bad-key"),
+            patch.object(config, "FISH_AUDIO_AYAKA_REF_ID", "28f7be0f887044ae8921fb47f3b71aa6"),
+            patch.object(config, "FISH_AUDIO_MODEL", "s2.1-pro-free"),
+            patch(
+                "core.airi_bridge.aiohttp.ClientSession",
+                return_value=FakeSession([FakeResp(401, b"unauthorized")]),
+            ),
+        ):
+            audio = await _synthesize_fish_audio("Xin chào!")
+            self.assertIsNone(audio)
+            self.assertEqual(len(calls), 1)
+
     async def test_audio_transcriptions_proxies_whisper(self):
         with (
             patch.object(config, "AIRI_API_KEY", "test-airi-secret"),

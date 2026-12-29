@@ -43,6 +43,7 @@ from data.database import db_manager
 logger = logging.getLogger("AyakaAIRI")
 
 FISH_AUDIO_TTS_URL = "https://api.fish.audio/v1/tts"
+DEFAULT_FISH_AUDIO_MODELS = ("s2.1-pro-free", "s3-pro-free", "s2.1-pro", "s3-pro", "")
 
 CORS_HEADERS: dict[str, str] = {
     "Access-Control-Allow-Origin": "*",
@@ -384,36 +385,56 @@ async def _stream_openai_completion(request: web.Request, model: str, data: dict
     return response
 
 
-async def _synthesize_fish_audio(text: str, timeout_sec: float = 15.0) -> Optional[bytes]:
+async def _synthesize_fish_audio(text: str, timeout_sec: float = 18.0) -> Optional[bytes]:
     if not (config.FISH_AUDIO_API_KEY and config.FISH_AUDIO_AYAKA_REF_ID):
         return None
-    headers = {
-        "Authorization": f"Bearer {config.FISH_AUDIO_API_KEY}",
-        "Content-Type": "application/json",
-    }
+
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for raw in (getattr(config, "FISH_AUDIO_MODEL", "s2.1-pro-free"), *DEFAULT_FISH_AUDIO_MODELS):
+        model_name = (raw or "").strip()
+        if model_name in seen:
+            continue
+        seen.add(model_name)
+        candidates.append(model_name)
+
     payload = {
         "text": text,
         "reference_id": config.FISH_AUDIO_AYAKA_REF_ID,
         "format": "mp3",
-        "latency": "balanced",
     }
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.post(
-                FISH_AUDIO_TTS_URL,
-                headers=headers,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=timeout_sec),
-            ) as resp:
-                if resp.status != 200:
+            for model_name in candidates:
+                headers = {
+                    "Authorization": f"Bearer {config.FISH_AUDIO_API_KEY}",
+                    "Content-Type": "application/json",
+                }
+                if model_name:
+                    headers["model"] = model_name
+                async with session.post(
+                    FISH_AUDIO_TTS_URL,
+                    headers=headers,
+                    json=payload,
+                    timeout=aiohttp.ClientTimeout(total=timeout_sec),
+                ) as resp:
+                    if resp.status == 200:
+                        audio_data = await resp.read()
+                        if audio_data:
+                            return audio_data
+                        logger.warning(f"Fish Audio ({model_name or 'default'}) trả về audio rỗng.")
+                        continue
                     body_preview = (await resp.text())[:200]
-                    logger.warning(f"Fish Audio trả về HTTP {resp.status}: {body_preview}")
-                    return None
-                audio_data = await resp.read()
-                return audio_data if audio_data else None
+                    logger.warning(
+                        f"Fish Audio ({model_name or 'default'}) trả về HTTP {resp.status}: {body_preview}"
+                    )
+                    if resp.status == 401:
+                        return None
+                    if resp.status not in (400, 402, 404):
+                        return None
     except Exception as exc:
         logger.warning(f"Lỗi kết nối Fish Audio TTS: {exc}")
-        return None
+    return None
 
 
 async def _synthesize_edge_tts(text: str, lang: str) -> bytes:
