@@ -23,4 +23,5 @@ companion/models/
 companion/*.env
 *.vrm
 *.pmx
+*.vmd
 *.exe
