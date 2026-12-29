@@ -1,12 +1,20 @@
 param(
     [switch]$ForceRestart,
-    [int]$X = 1350,
-    [int]$Y = 310,
-    [int]$Width = 531,
-    [int]$Height = 721
+    [switch]$FullBody,
+    [int]$X = 1460,
+    [int]$Y = 490,
+    [int]$Width = 440,
+    [int]$Height = 540
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($FullBody) {
+    $X = 1350
+    $Y = 310
+    $Width = 531
+    $Height = 721
+}
 
 $ConfigPath = Join-Path $env:APPDATA "ai.moeru.airi\app-config.json"
 if (-not (Test-Path $ConfigPath)) {

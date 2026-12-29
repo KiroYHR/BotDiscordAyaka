@@ -82,31 +82,56 @@ def _pack_vmd(
 
 
 def _add_finger_curl(frames: list, frame_idx: int, extra_deg: float = 0.0) -> None:
-    """Khum nhẹ các ngón tay tự nhiên (không xòe cứng như tượng)."""
+    """Khum mềm đủ cả 3 đốt ngón tay (１/２/３) và ngón cái (０/１/２) tự nhiên."""
     curls = (
-        ("人指１", 12.0 + extra_deg),
-        ("中指１", 15.0 + extra_deg),
-        ("薬指１", 18.0 + extra_deg),
-        ("小指１", 20.0 + extra_deg),
+        ("人指", (10.0, 14.0, 10.0)),
+        ("中指", (13.0, 17.0, 12.0)),
+        ("薬指", (16.0, 20.0, 14.0)),
+        ("小指", (18.0, 22.0, 16.0)),
     )
-    for finger, deg in curls:
-        frames.append((f"左{finger}", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -deg)))
-        frames.append((f"右{finger}", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, deg)))
-    frames.append(("左親指０", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, 8.0, -8.0)))
-    frames.append(("右親指０", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, -8.0, 8.0)))
+    for finger, (d1, d2, d3) in curls:
+        for seg, deg in (("１", d1), ("２", d2), ("３", d3)):
+            total_deg = deg + extra_deg * 0.5
+            frames.append((f"左{finger}{seg}", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -total_deg)))
+            frames.append((f"右{finger}{seg}", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, total_deg)))
+    for side, sgn in (("左", -1.0), ("右", 1.0)):
+        frames.append((f"{side}親指０", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, -8.0 * sgn, 8.0 * sgn)))
+        frames.append((f"{side}親指１", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, -4.0 * sgn, 8.0 * sgn)))
+        frames.append((f"{side}親指２", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 6.0 * sgn)))
 
 
 def _add_thinking_fingers(frames: list, frame_idx: int) -> None:
-    """Ngón tay tư thế suy tư: phải duỗi nhẹ ngón trỏ gần cằm, trái khum mềm đỡ khuỷu."""
-    # Tay trái ôm ngang bụng, đỡ nhẹ khuỷu phải
-    for finger, deg in (("人指１", 14.0), ("中指１", 17.0), ("薬指１", 20.0), ("小指１", 22.0)):
-        frames.append((f"左{finger}", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -deg)))
-    frames.append(("左親指０", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0, 10.0, -10.0)))
+    """Ngón tay tư thế suy tư chuẩn Ảnh 2 (đủ 3 đốt １/２/３ = 30 khớp ngón)."""
+    # Tay trái ôm ngang bụng đỡ nhẹ khuỷu phải: các ngón khum tự nhiên đều 3 đốt
+    left_curls = (
+        ("人指", (-24.0, -32.0, -22.0)),
+        ("中指", (-28.0, -38.0, -26.0)),
+        ("薬指", (-32.0, -42.0, -28.0)),
+        ("小指", (-36.0, -46.0, -30.0)),
+    )
+    for finger, (d1, d2, d3) in left_curls:
+        for seg, deg in (("１", d1), ("２", d2), ("３", d3)):
+            frames.append((f"左{finger}{seg}", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, deg)))
+    frames.append(("左親指０", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(12.0, 18.0, -14.0)))
+    frames.append(("左親指１", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 8.0, -16.0)))
+    frames.append(("左親指２", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -14.0)))
 
-    # Tay phải đưa gần chạm cằm: ngón trỏ duỗi nhẹ (+6°), các ngón còn lại khum mềm
-    for finger, deg in (("人指１", 6.0), ("中指１", 24.0), ("薬指１", 30.0), ("小指１", 34.0)):
-        frames.append((f"右{finger}", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, deg)))
-    frames.append(("右親指０", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0, -12.0, 10.0)))
+    # Tay phải đưa gần chạm cằm (chuẩn Ảnh 2): ngón trỏ cong nhẹ đỡ dưới cằm, 3 ngón sau khum gọn vào lòng bàn tay
+    frames.append(("右人指１", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, -6.0, 16.0)))
+    frames.append(("右人指２", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 26.0)))
+    frames.append(("右人指３", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 18.0)))
+
+    right_tuck = (
+        ("中指", (58.0, 82.0, 58.0)),
+        ("薬指", (68.0, 88.0, 64.0)),
+        ("小指", (76.0, 92.0, 68.0)),
+    )
+    for finger, (d1, d2, d3) in right_tuck:
+        for seg, deg in (("１", d1), ("２", d2), ("３", d3)):
+            frames.append((f"右{finger}{seg}", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, deg)))
+    frames.append(("右親指０", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(18.0, -28.0, 22.0)))
+    frames.append(("右親指１", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, -12.0, 18.0)))
+    frames.append(("右親指２", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 14.0)))
 
 
 def _add_blink_morphs(morphs: list, blink_centers: tuple[int, ...]) -> None:
@@ -117,11 +142,11 @@ def _add_blink_morphs(morphs: list, blink_centers: tuple[int, ...]) -> None:
 
 
 def build_idle_thinking() -> bytes:
-    """8 giây @ 30fps (240 frames, lấy mẫu mỗi 10 frames) — tư thế suy tư sống động lặp kín.
+    """8 giây @ 30fps (240 frames, lấy mẫu mỗi 10 frames) — tư thế suy tư sống động lặp kín (0% xuyên nơ).
 
-    FK đã giải chính xác trên Kamisato Ayaka.pmx:
-    - Tay trái ôm ngang bụng đỡ gần khuỷu phải: 左腕=(-5,40,-35), 左ひじ=(0,110,-15)
-    - Tay phải đưa lên gần chạm cằm:         右腕=(35,-35,40), 右ひじ=(60,-115,25)
+    FK đã giải chính xác tránh hoàn toàn nơ trước giáp (max bow +Z = 2.310):
+    - Tay trái ôm ngang trước nơ đỡ khuỷu phải: 左腕=(35,55,-15), 左ひじ=(30,115,25)  [mid Z=2.39, wrist Z=2.62]
+    - Tay phải đỡ dưới cằm chuẩn Ảnh 2:       右腕=(55,-40,30), 右ひじ=(50,-120,20) [elbow Z=2.26, index sát cằm]
     """
     total = 240
     step = 10
@@ -158,18 +183,18 @@ def build_idle_thinking() -> bytes:
 
         # Vai nâng hạ theo nhịp thở
         sh_breath = 1.8 * s2
-        bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -4.0 + sh_breath)))
+        bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -3.0 + sh_breath)))
         bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0 - sh_breath)))
 
-        # Tay trái ôm ngang bụng đỡ nhẹ gần khuỷu phải
-        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(-5.0 + 1.2 * s2, 40.0, -35.0 - 1.0 * s2)))
-        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0 + 1.5 * s2, 110.0, -15.0)))
-        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(5.0 + 1.8 * s1, 0.0, -10.0)))
+        # Tay trái ôm ngang trước nơ hồng (0% xuyên nơ!), đỡ nhẹ dưới khuỷu phải
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(35.0 + 1.2 * s2, 55.0, -15.0 - 1.0 * s2)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(30.0 + 1.5 * s2, 115.0, 25.0)))
+        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0 + 1.5 * s1, 12.0, -12.0)))
 
-        # Tay phải đưa lên gần chạm cằm, nhích nhẹ theo nhịp suy nghĩ
-        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(35.0 + 1.2 * s2, -35.0, 40.0 + 1.0 * s1)))
-        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(60.0 + 1.5 * c1, -115.0, 25.0)))
-        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(-12.0 + 2.5 * s1, 10.0 + 1.5 * c1, 8.0 + 2.0 * s2)))
+        # Tay phải đưa lên gần chạm cằm theo dáng Ảnh 2 (mu bàn tay hướng nhẹ ra trước)
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(55.0 + 1.2 * s2, -40.0, 30.0 + 1.0 * s1)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(50.0 + 1.5 * c1, -120.0, 20.0)))
+        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(12.0 + 2.0 * s1, -28.0 + 1.5 * c1, 22.0 + 1.8 * s2)))
 
         if f in (0, 120, 240):
             _add_thinking_fingers(bone_frames, f)

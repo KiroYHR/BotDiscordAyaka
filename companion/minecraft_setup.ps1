@@ -2,7 +2,7 @@ param(
     [string]$TargetDir = "E:\DuAnCaNhan\Minecraft\airi-minecraft",
     [string]$AiriApiKey = "",
     [int]$ServerPort = 25565,
-    [string]$McVersion = "1.20.4"
+    [string]$McVersion = "26.1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -51,10 +51,11 @@ BOT_VERSION=$McVersion
     Write-Host "Giu nguyen file $EnvFile da co." -ForegroundColor Yellow
 }
 
-Write-Host "Dang cai dat dependencies bang pnpm..." -ForegroundColor Cyan
+Write-Host "Dang cai dat dependencies bang pnpm (nang mineflayer len 4.39.1 ho tro 26.1)..." -ForegroundColor Cyan
 Push-Location $TargetDir
 try {
     pnpm install
+    pnpm add mineflayer@4.39.1 minecraft-data@latest prismarine-block@1.23.0 prismarine-item@1.18.0
 } finally {
     Pop-Location
 }
