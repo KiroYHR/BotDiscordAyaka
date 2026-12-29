@@ -23,6 +23,12 @@ from core.guardrails import (
     has_phrase,
     strip_accents,
 )
+from core.hoyo_wiki import (
+    build_wiki_entity_embed,
+    extract_wiki_candidate,
+    fetch_hoyo_wiki_entity,
+    format_wiki_entity_fact,
+)
 from core.llm_client import generate_ayaka_ai_reply, has_any_llm_key
 from core.server_context import (
     answer_natural_server_question,
@@ -197,7 +203,6 @@ CHAR_ALIASES: dict[str, str] = {
     "phong than": "Venti",
     "barbatos": "Venti",
     "hoa than": "Mavuika",
-    "bang than": "Tsaritsa",
     "dai herta": "The Herta",
     "childe": "Tartaglia",
     "ke lang thang": "Wanderer",
@@ -215,6 +220,37 @@ CHAR_ALIASES: dict[str, str] = {
     "bac ha": "Citlali",
     "ben bigger": "Ben Bigger",
 }
+
+CORE_ARCHON_FACTS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("bang than", "tsaritsa", "anastasya"),
+        "[BĂNG THẦN — THE TSARITSA / ANASTASYA]: Băng Thần (The Tsaritsa) tên thật là **Anastasya Feodorovna Snezhnaya** — Nữ hoàng hệ **Băng (Cung 5★)** cai trị quốc gia **Snezhnaya** (ra mắt chơi được ở bản **7.3**, lãnh đạo tối cao phía sau Fatui). TUYỆT ĐỐI KHÔNG nhầm Băng Thần với Raiden Shogun (Raiden Shogun là Lôi Thần của Inazuma)!",
+    ),
+    (
+        ("loi than", "raiden ei", "raiden shogun", "beelzebul"),
+        "[LÔI THẦN — RAIDEN EI / RAIDEN SHOGUN]: Lôi Thần cai quản **Inazuma** là **Raiden Ei (Beelzebul)**, sử dụng nguyên tố **Lôi** (chị gái song sinh tiền nhiệm là Raiden Makoto / Baal).",
+    ),
+    (
+        ("nham than", "morax", "rex lapis", "zhongli"),
+        "[NHAM THẦN — ZHONGLI / MORAX]: Nham Thần sáng lập **Liyue** là **Morax (Rex Lapis)**, hiện ẩn mình dưới nhân dạng **Zhongli** (nguyên tố **Nham**).",
+    ),
+    (
+        ("phong than", "barbatos", "venti"),
+        "[PHONG THẦN — VENTI / BARBATOS]: Phong Thần của **Mondstadt** là **Barbatos**, nay du ngoạn nhân gian với tên thi sĩ **Venti** (nguyên tố **Phong**).",
+    ),
+    (
+        ("thao than", "kusanali", "buer", "nahida"),
+        "[THẢO THẦN — NAHIDA / KUSANALI]: Thảo Thần hiện tại của **Sumeru** là **Nahida (Tiểu Vương Kusanali / Buer)** (nguyên tố **Thảo**).",
+    ),
+    (
+        ("thuy than", "focalors", "furina"),
+        "[THỦY THẦN — FOCALORS / FURINA]: Thủy Thần của **Fontaine** là **Focalors** (cùng **Furina** từng đóng vai Thủy Thần suốt 500 năm; Ngai Thần Thủy đã được phá hủy để trả lại quyền năng cho Long Vương Neuvillette).",
+    ),
+    (
+        ("hoa than", "mavuika"),
+        "[HỎA THẦN — MAVUIKA]: Hỏa Thần cai quản quốc gia chiến tranh **Natlan** là **Mavuika** (nguyên tố **Hỏa**).",
+    ),
+)
 
 STOPWORDS = {
     "la", "ai", "gi", "nao", "o", "dau", "cua", "cho", "minh", "to", "tui", "ban", "cau",
@@ -400,7 +436,7 @@ HOYO_MECHANICS_FAQ: list[tuple[tuple[str, ...], str, str, int]] = [
             "4. **Sumeru** (Thảo) — Buer (*Nahida*)\n"
             "5. **Fontaine** (Thủy) — Focalors / *Furina* (Ngai Thần Thủy đã trao trả cho Long Vương Neuvillette)\n"
             "6. **Natlan** (Hỏa) — *Mavuika*\n"
-            "7. **Snezhnaya** (Băng) — *Tsaritsa*"
+            "7. **Snezhnaya** (Băng) — *Tsaritsa (Anastasya)*"
         ),
         0x8ACBEB,
     ),
@@ -766,6 +802,11 @@ def _extract_grounding_facts(
     if server_answer:
         parts.append(f"[{server_answer[0]}]\n{server_answer[1]}")
 
+    for archon_kws, archon_fact in CORE_ARCHON_FACTS:
+        if any(has_phrase(norm, kw) for kw in archon_kws):
+            parts.append(archon_fact)
+            break
+
     if any(has_phrase(norm, kw) for kw in ("reset", "may gio reset", "gio reset", "lich reset", "hoyoreset")):
         companion_embed = _build_reset_faq_embed()
         parts.append("Reset server Asia HoYoverse luôn là 03:00 sáng UTC+7 (hàng ngày, thứ Hai hàng tuần, mùng 1 hàng tháng).")
@@ -1073,10 +1114,23 @@ async def generate_concierge_response(
     # TẦNG 1D: Đọc ngữ cảnh live của server & chuẩn bị fact xác thực
     snapshot = await collect_server_snapshot(guild, bot)
     server_answer = answer_natural_server_question(norm, snapshot)
+    fact_context, companion_embed, is_server_topic = _extract_grounding_facts(norm, server_answer)
+
+    # TẦNG 1E: Nếu là nhân vật mới / Thất Thần chưa có trong data/characters.json -> tra cứu trực tiếp Fandom Wiki
+    wiki_entity = None
+    wiki_embed: Optional[discord.Embed] = None
+    wiki_fact = ""
+    skip_wiki = bool(server_answer or music_intent or asks_version or giftcode_game_key or asks_date or _match_smalltalk(norm))
+    if not skip_wiki and (companion_embed is None or any(has_phrase(norm, k) for k in ("bang than", "tsaritsa", "anastasya"))):
+        wiki_query, wiki_game = extract_wiki_candidate(text)
+        if wiki_query:
+            wiki_entity = await fetch_hoyo_wiki_entity(wiki_query, preferred_game=wiki_game)
+            if wiki_entity:
+                wiki_embed = build_wiki_entity_embed(wiki_entity)
+                wiki_fact = format_wiki_entity_fact(wiki_entity)
 
     # TẦNG 2: Hybrid LLM miễn phí (Groq -> Cloudflare) + nhớ 5–6 lượt trong bảng chat_history
     if has_any_llm_key() and norm:
-        fact_context, companion_embed, is_server_topic = _extract_grounding_facts(norm, server_answer)
         extra_facts: list[str] = []
         if version_text:
             extra_facts.append(f"[PHIÊN BẢN CHÍNH THỨC HOYOVERSE HIỆN TẠI (Global Launcher API)]:\n{version_text}")
@@ -1088,6 +1142,10 @@ async def generate_concierge_response(
         if asks_date:
             extra_facts.append(f"[NGÀY GIỜ VIỆT NAM THỰC TẾ]: {format_vietnam_datetime()}")
             companion_embed = None
+        if wiki_fact:
+            extra_facts.append(wiki_fact)
+            companion_embed = wiki_embed
+            is_server_topic = False
         if music_fact:
             extra_facts.append(music_fact)
             companion_embed = None
@@ -1168,6 +1226,9 @@ async def generate_concierge_response(
             color=0x8ACBEB,
         )
         return ConciergeResult(embed=embed, show_dashboard_btn=False)
+
+    if wiki_embed is not None:
+        return ConciergeResult(embed=wiki_embed, show_dashboard_btn=False)
 
     # TẦNG 3: Local Fallback mượt mà khi chưa gắn key hoặc API gặp sự cố
     return _build_local_fallback_result(norm, server_answer)

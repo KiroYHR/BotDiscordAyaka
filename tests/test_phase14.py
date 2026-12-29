@@ -20,6 +20,12 @@ from core.guardrails import (
     check_safety_and_scope,
     is_safe_ai_output,
 )
+from core.hoyo_wiki import (
+    WikiEntity,
+    extract_wiki_candidate,
+    parse_fandom_section0,
+    reset_wiki_cache,
+)
 from core.llm_client import _clean_llm_text, build_ayaka_system_prompt, call_groq, reset_groq_model_cache
 from core.server_context import clear_presence_cache, format_context_for_prompt, format_vietnam_datetime
 import datetime
@@ -685,6 +691,86 @@ class TestGroupFAutoGiftcodes(unittest.IsolatedAsyncioTestCase):
             res = await generate_concierge_response("có code zzz mới không?", "u1", "Kiro", "12")
             self.assertIsNotNone(res.embed)
             self.assertIn("SEASUNBRINGER", res.embed.description)
+
+
+class TestGroupGWikiAndArchons(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        reset_wiki_cache()
+
+    def test_parse_fandom_wikitext_and_extract_candidate(self):
+        sample_wt = """{{Character Tabs}}
+{{Character Infobox
+|quality = 5
+|weapon = Claymore
+|element = Electro
+|name = Danica
+|realname = Danica Postelnitskaya
+|region = Snezhnaya
+}}
+{{Lang|'''Danica Postelnitskaya'''|ru=Даника|auto_rm=1}} is a playable {{Electro}} character in ''[[Genshin Impact]]''.
+
+Head housemaid of the [[Snezhnaya]]n royal house, she is considered [[Anastasya]]'s right hand.<ref>Program</ref>
+"""
+        fields, summary = parse_fandom_section0(sample_wt)
+        self.assertEqual(fields["quality"], "5")
+        self.assertEqual(fields["element"], "Electro")
+        self.assertEqual(fields["weapon"], "Claymore")
+        self.assertEqual(fields["region"], "Snezhnaya")
+        self.assertIn("Danica Postelnitskaya", summary)
+        self.assertIn("Electro", summary)
+        self.assertNotIn("{{", summary)
+        self.assertNotIn("<ref", summary)
+
+        self.assertEqual(extract_wiki_candidate("hầu gái danica thì sao"), ("Danica", None))
+        self.assertEqual(extract_wiki_candidate("đánh giá của bạn về băng thần"), ("Anastasya", "genshin"))
+        self.assertEqual(extract_wiki_candidate("hôm nay mình hơi mệt"), ("", None))
+
+    async def test_tsaritsa_never_confused_with_raiden_and_danica_wiki_embed(self):
+        captured_facts: list[str] = []
+
+        async def fake_ai(user_text, history, server_context_text, fact_context="", user_name=""):
+            captured_facts.append(fact_context)
+            return "Băng Thần là Anastasya của Snezhnaya!"
+
+        fake_anastasya = WikiEntity(
+            game_key="genshin",
+            game_title="Genshin Impact",
+            emoji="🌍",
+            color=0x48C9B0,
+            title="Anastasya",
+            summary="The Tsaritsa, Cryo Archon of Snezhnaya.",
+            fields={"quality": "5", "element": "Cryo", "weapon": "Bow", "region": "Snezhnaya"},
+            thumbnail="https://static.wikia.nocookie.net/gensin-impact/images/a/a2/Anastasya_Card.png",
+            page_url="https://genshin-impact.fandom.com/wiki/Anastasya",
+        )
+        fake_danica = WikiEntity(
+            game_key="genshin",
+            game_title="Genshin Impact",
+            emoji="🌍",
+            color=0x48C9B0,
+            title="Danica",
+            summary="Head housemaid of the Snezhnayan royal house.",
+            fields={"quality": "5", "element": "Electro", "weapon": "Claymore", "region": "Snezhnaya"},
+            thumbnail="https://static.wikia.nocookie.net/gensin-impact/images/6/66/Danica_Card.png",
+            page_url="https://genshin-impact.fandom.com/wiki/Danica",
+        )
+
+        with patch.object(config, "GROQ_API_KEY", "test-key"), \
+             patch("core.concierge.generate_ayaka_ai_reply", new=AsyncMock(side_effect=fake_ai)), \
+             patch("core.concierge.fetch_hoyo_wiki_entity", new=AsyncMock(return_value=fake_anastasya)):
+            res_cryo = await generate_concierge_response("đánh giá của bạn về băng thần", "u1", "Kiro", "12")
+            self.assertIn("Anastasya", captured_facts[0])
+            self.assertIn("Snezhnaya", captured_facts[0])
+            self.assertIsNotNone(res_cryo.embed)
+            self.assertEqual(res_cryo.embed.title, "🌍 Anastasya (Genshin Impact)")
+
+        with patch.object(config, "GROQ_API_KEY", "test-key"), \
+             patch("core.concierge.generate_ayaka_ai_reply", new=AsyncMock(side_effect=fake_ai)), \
+             patch("core.concierge.fetch_hoyo_wiki_entity", new=AsyncMock(return_value=fake_danica)):
+            res_dan = await generate_concierge_response("hầu gái danica thì sao", "u1", "Kiro", "12")
+            self.assertIn("Head housemaid", captured_facts[1])
+            self.assertIsNotNone(res_dan.embed)
+            self.assertIn("Danica", res_dan.embed.title)
 
 
 if __name__ == "__main__":
