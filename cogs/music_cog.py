@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import logging
 import os
 import random
@@ -6,6 +7,7 @@ import re
 import shlex
 import shutil
 import sys
+import tempfile
 import time
 import urllib.parse
 from typing import Any, Optional
@@ -23,6 +25,123 @@ except ImportError:
 logger = logging.getLogger("AyakaMusic")
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+_YT_VIDEO_ID_RE = re.compile(
+    r"(?:(?:music\.)?youtube\.com/(?:watch\?.*?v=|shorts/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})"
+)
+_NOTE_ONLY_RE = re.compile(r"^[♪♫🎵🎶\s]+$")
+_LRC_TAG_RE = re.compile(r"^\[\d{2,}:\d{2}(?:\.\d{1,3})?\]\s*")
+
+
+def _extract_youtube_video_id(url: str) -> str:
+    m = _YT_VIDEO_ID_RE.search(url or "")
+    return m.group(1) if m else ""
+
+
+def _write_temp_cookies_bytes(raw_bytes: bytes) -> str:
+    target = os.path.join(tempfile.gettempdir(), "ayaka_yt_cookies.txt")
+    with open(target, "wb") as f:
+        f.write(raw_bytes)
+    if os.name != "nt":
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
+    return target
+
+
+def _resolve_youtube_cookies_file() -> str:
+    """Sao chép cookies YouTube vào file tạm có quyền ghi (tránh lỗi read-only /etc/secrets trên Render)."""
+    cookies_file = os.getenv("YOUTUBE_COOKIES_FILE", "").strip()
+    if cookies_file and os.path.exists(cookies_file):
+        try:
+            with open(cookies_file, "rb") as src:
+                raw = src.read()
+            if raw.strip():
+                return _write_temp_cookies_bytes(raw)
+        except Exception as err:
+            logger.warning(f"Không thể đọc YOUTUBE_COOKIES_FILE: {err}")
+
+    cookies_b64 = os.getenv("YOUTUBE_COOKIES_B64", "").strip()
+    if cookies_b64:
+        try:
+            compact = re.sub(r"\s+", "", cookies_b64)
+            decoded = base64.b64decode(compact, validate=True)
+            if decoded.strip():
+                return _write_temp_cookies_bytes(decoded)
+        except Exception as err:
+            logger.warning(f"YOUTUBE_COOKIES_B64 không hợp lệ: {err}")
+            return ""
+
+    cookies_text = os.getenv("YOUTUBE_COOKIES_CONTENT", "")
+    if cookies_text and cookies_text.strip():
+        if "\n" not in cookies_text and "\\n" in cookies_text:
+            cookies_text = cookies_text.replace("\\r\\n", "\n").replace("\\n", "\n")
+        try:
+            return _write_temp_cookies_bytes(cookies_text.encode("utf-8"))
+        except Exception as err:
+            logger.warning(f"Không thể ghi YOUTUBE_COOKIES_CONTENT: {err}")
+
+    return ""
+
+
+def format_lrc_timestamp(ms: int) -> str:
+    total_cs = max(0, int(round(max(0, ms) / 10.0)))
+    minutes, rem_cs = divmod(total_cs, 6000)
+    seconds, centi = divmod(rem_cs, 100)
+    return f"[{minutes:02d}:{seconds:02d}.{centi:02d}]"
+
+
+def ytmusic_lyrics_to_lrc(lyrics_payload: Optional[dict]) -> str:
+    """Chuyển kết quả ytmusicapi.get_lyrics(timestamps=True) sang chuẩn LRC [MM:SS.xx]."""
+    if not isinstance(lyrics_payload, dict) or not lyrics_payload.get("hasTimestamps"):
+        return ""
+    raw_lines = lyrics_payload.get("lyrics") or []
+    if not raw_lines:
+        return ""
+
+    out: list[str] = []
+    text_lines = 0
+    for entry in raw_lines:
+        if isinstance(entry, dict):
+            start_raw = entry.get("start_time")
+            text_raw = entry.get("text")
+        else:
+            start_raw = getattr(entry, "start_time", None)
+            text_raw = getattr(entry, "text", None)
+
+        if start_raw is None:
+            continue
+        try:
+            start_ms = int(start_raw)
+        except (TypeError, ValueError):
+            continue
+        if start_ms < 0:
+            continue
+
+        text = str(text_raw or "").strip()
+        ts = format_lrc_timestamp(start_ms)
+        if not text or _NOTE_ONLY_RE.match(text):
+            if start_ms == 0:
+                continue
+            out.append(ts)
+            continue
+
+        out.append(f"{ts} {text}")
+        text_lines += 1
+
+    return "\n".join(out) if text_lines >= 3 else ""
+
+
+def strip_lrc_timestamps(lrc_text: str) -> str:
+    """Bỏ thẻ [MM:SS.xx] để hiển thị lời thường gọn gàng trên Discord."""
+    lines: list[str] = []
+    for raw in (lrc_text or "").splitlines():
+        cleaned = _LRC_TAG_RE.sub("", raw).strip()
+        if cleaned:
+            lines.append(cleaned)
+    return "\n".join(lines)
 
 
 def build_ytdl_options(default_search: str) -> dict:
@@ -45,11 +164,13 @@ def build_ytdl_options(default_search: str) -> dict:
             'bestaudio[ext=webm]/bestaudio[ext=m4a]/'
             'bestaudio[protocol^=http][protocol!=m3u8_native]/bestaudio/best'
         )
-        # Ưu tiên client tv/web thay vì android để giảm yêu cầu PO token & lỗi 403
-        opts['extractor_args'] = {'youtube': {'player_client': ['tv', 'web']}}
-        cookies_file = os.getenv('YOUTUBE_COOKIES_FILE', '').strip()
-        if cookies_file and os.path.exists(cookies_file):
-            opts['cookiefile'] = cookies_file
+        cookies_path = _resolve_youtube_cookies_file()
+        if cookies_path:
+            opts['cookiefile'] = cookies_path
+            opts['extractor_args'] = {'youtube': {'player_client': ['web', 'tv']}}
+        else:
+            # Ưu tiên client tv/web thay vì android để giảm yêu cầu PO token & lỗi 403
+            opts['extractor_args'] = {'youtube': {'player_client': ['tv', 'web']}}
     else:
         opts['format'] = (
             'bestaudio[protocol=http]/'
@@ -291,7 +412,12 @@ class MusicPlayerView(discord.ui.View):
             return
 
         await interaction.response.defer(ephemeral=True)
-        lyrics_text = await self.cog.fetch_lyrics(current.get('clean_title') or current['title'], current.get('artist', ''))
+        synced_lrc = str(current.get('synced_lrc') or '').strip()
+        lyrics_text = (
+            strip_lrc_timestamps(synced_lrc)
+            if synced_lrc
+            else await self.cog.fetch_lyrics(current.get('clean_title') or current['title'], current.get('artist', ''))
+        )
         if not lyrics_text:
             await interaction.followup.send("Tớ không tìm thấy lời bài hát chuẩn cho bản remix/cover này! 😥", ephemeral=True)
             return
@@ -319,6 +445,9 @@ class MusicCog(commands.Cog):
                 self.ytmusic = YTMusic()
             except Exception as e:
                 logger.warning(f"Không thể khởi tạo YTMusic: {e}")
+
+        self.youtube_cookies_path: str = _resolve_youtube_cookies_file()
+        self._ytm_lrc_cache: dict[str, tuple[str, str]] = {}
 
         self._ensure_opus_loaded()
 
@@ -374,9 +503,11 @@ class MusicCog(commands.Cog):
             davey_status = "MISSING (Discord Voice E2EE/DAVE yêu cầu gói davey)"
 
         ytm_status = "OK" if self.ytmusic else "UNAVAILABLE"
+        cookies_status = "OK" if getattr(self, "youtube_cookies_path", "") else "NONE"
         audio_summary = (
             f"Audio init -> FFmpeg: {self.ffmpeg_path} | Opus: {opus_status} | davey: {davey_status} "
-            f"| Bitrate: {self.music_bitrate} kbps | Passthrough: {self.opus_passthrough} | YTMusic: {ytm_status}"
+            f"| Bitrate: {self.music_bitrate} kbps | Passthrough: {self.opus_passthrough} "
+            f"| YTMusic: {ytm_status} | Cookies: {cookies_status}"
         )
         if opus_status == "MISSING" or davey_status.startswith("MISSING"):
             logger.warning(audio_summary)
@@ -768,6 +899,75 @@ class MusicCog(commands.Cog):
             'fallback_tried': fallback_tried,
         }
 
+    async def _fetch_ytmusic_synced_lrc(self, video_id: str) -> tuple[str, str]:
+        """Lấy lời đồng bộ LRC trực tiếp từ chính videoId YouTube Music (1 nguồn duy nhất)."""
+        vid = (video_id or "").strip()
+        if not vid or not getattr(self, "ytmusic", None):
+            return "", ""
+
+        cache = getattr(self, "_ytm_lrc_cache", None)
+        if isinstance(cache, dict) and vid in cache:
+            return cache[vid]
+
+        loop = asyncio.get_running_loop()
+
+        def _do_fetch() -> tuple[str, str]:
+            wp = self.ytmusic.get_watch_playlist(vid) or {}
+            lyrics_id = wp.get("lyrics")
+            if not lyrics_id:
+                return "", ""
+            payload = self.ytmusic.get_lyrics(lyrics_id, timestamps=True)
+            lrc = ytmusic_lyrics_to_lrc(payload)
+            if not lrc:
+                return "", ""
+            raw_src = str((payload or {}).get("source") or "").lower()
+            src = "ytmusic-lyricfind" if "lyricfind" in raw_src else "ytmusic"
+            return lrc, src
+
+        try:
+            lrc, src = await asyncio.wait_for(loop.run_in_executor(None, _do_fetch), timeout=6.0)
+        except Exception as err:
+            logger.debug(f"Không lấy được lời đồng bộ YTMusic ({vid}): {err}")
+            return "", ""
+
+        if lrc and isinstance(cache, dict):
+            if len(cache) >= 100:
+                oldest_key = next(iter(cache))
+                cache.pop(oldest_key, None)
+            cache[vid] = (lrc, src)
+        return lrc, src
+
+    async def _attach_synced_lrc(
+        self,
+        song: dict,
+        lrc_task: Optional[asyncio.Task],
+        ytm_meta: Optional[dict],
+        ytm_video_id: str,
+    ) -> dict:
+        lrc, src = "", ""
+        if lrc_task is not None:
+            try:
+                lrc, src = await lrc_task
+            except Exception:
+                lrc, src = "", ""
+
+        song['video_id'] = ytm_video_id or str(song.get('video_id') or '')
+        expected_dur = int((ytm_meta or {}).get('duration_sec') or 0)
+        song_dur = float(song.get('duration') or 0)
+        dur_matches = (
+            song.get('source') in ('youtube', 'ytmusic')
+            or expected_dur <= 0
+            or song_dur <= 0
+            or abs(song_dur - expected_dur) <= 15
+        )
+        if lrc and dur_matches:
+            song['synced_lrc'] = lrc
+            song['lyrics_source'] = src
+        else:
+            song.setdefault('synced_lrc', '')
+            song.setdefault('lyrics_source', '')
+        return song
+
     async def extract_info(
         self,
         url: str,
@@ -785,8 +985,7 @@ class MusicCog(commands.Cog):
             data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(clean_url, download=False))
             return self._parse_ytdl_data(data, clean_url, requester, fallback_tried=prefer_soundcloud)
 
-        cookies_file = os.getenv('YOUTUBE_COOKIES_FILE', '').strip()
-        has_cookies = bool(cookies_file and os.path.exists(cookies_file))
+        has_cookies = bool(getattr(self, "youtube_cookies_path", "") or _resolve_youtube_cookies_file())
 
         ytm_meta = None
         target_query = clean_url
@@ -797,11 +996,19 @@ class MusicCog(commands.Cog):
             elif prefer_ytmusic:
                 target_query = f"{clean_url} official audio"
 
+        ytm_video_id = str((ytm_meta or {}).get('video_id') or '') or _extract_youtube_video_id(target_query)
+        lrc_task: Optional[asyncio.Task] = (
+            asyncio.create_task(self._fetch_ytmusic_synced_lrc(ytm_video_id))
+            if ytm_video_id
+            else None
+        )
+
         if not is_direct_url and not has_cookies and time.monotonic() < self._yt_bot_blocked_until:
             search_term = (ytm_meta or {}).get('title') or clean_url
             logger.info(f"YouTube đang chặn bot (tạm bỏ qua) — tìm thẳng SoundCloud bản gốc cho '{search_term}'")
             fb_data = await self._extract_soundcloud_best(search_term, clean_url, ytm_meta=ytm_meta)
-            return self._parse_ytdl_data(fb_data, clean_url, requester, fallback_tried=True, ytm_meta=ytm_meta)
+            song = self._parse_ytdl_data(fb_data, clean_url, requester, fallback_tried=True, ytm_meta=ytm_meta)
+            return await self._attach_synced_lrc(song, lrc_task, ytm_meta, ytm_video_id)
 
         use_ytmusic = prefer_ytmusic or is_ytm_url
 
@@ -822,9 +1029,14 @@ class MusicCog(commands.Cog):
                     logger.warning(f"Stream {song['source']} bị từ chối cho '{song['title']}'. Thử fallback sang SoundCloud...")
                     fb_term = (ytm_meta or {}).get('title') or song['title']
                     fb_data = await self._extract_soundcloud_best(fb_term, clean_url, ytm_meta=ytm_meta)
-                    return self._parse_ytdl_data(fb_data, clean_url, requester, fallback_tried=True, ytm_meta=ytm_meta)
+                    fb_song = self._parse_ytdl_data(fb_data, clean_url, requester, fallback_tried=True, ytm_meta=ytm_meta)
+                    return await self._attach_synced_lrc(fb_song, lrc_task, ytm_meta, ytm_video_id)
 
-            return song
+            if not ytm_video_id:
+                ytm_video_id = _extract_youtube_video_id(str(song.get('webpage_url') or ''))
+                if ytm_video_id:
+                    lrc_task = asyncio.create_task(self._fetch_ytmusic_synced_lrc(ytm_video_id))
+            return await self._attach_synced_lrc(song, lrc_task, ytm_meta, ytm_video_id)
         except Exception as e:
             err_low = str(e).lower()
             if not has_cookies and any(tok in err_low for tok in ("sign in to confirm", "not a bot")):
@@ -832,13 +1044,17 @@ class MusicCog(commands.Cog):
             logger.warning(f"Lỗi nguồn chính ({target_query}): {e}. Thử SoundCloud...")
             if ytm_meta is None and not is_direct_url:
                 ytm_meta = await self._search_ytmusic(clean_url)
+                if not ytm_video_id and ytm_meta and ytm_meta.get('video_id'):
+                    ytm_video_id = str(ytm_meta['video_id'])
+                    lrc_task = asyncio.create_task(self._fetch_ytmusic_synced_lrc(ytm_video_id))
             search_term = (ytm_meta or {}).get('title') or clean_url
             if 'youtube.com/' in search_term.lower() or 'youtu.be/' in search_term.lower():
                 resolved_title = await self._resolve_youtube_title(search_term)
                 if resolved_title:
                     search_term = resolved_title
             data = await self._extract_soundcloud_best(search_term, clean_url, ytm_meta=ytm_meta)
-            return self._parse_ytdl_data(data, clean_url, requester, fallback_tried=True, ytm_meta=ytm_meta)
+            fb_song = self._parse_ytdl_data(data, clean_url, requester, fallback_tried=True, ytm_meta=ytm_meta)
+            return await self._attach_synced_lrc(fb_song, lrc_task, ytm_meta, ytm_video_id)
 
     async def get_suggestions(self, title: str):
         """Lấy danh sách bài hát gợi ý từ SoundCloud để tránh Rate Limit."""
@@ -1052,6 +1268,9 @@ class MusicCog(commands.Cog):
                 "source": "",
                 "audio_mode": "",
                 "queue_len": queue_len,
+                "video_id": "",
+                "synced_lrc": "",
+                "lyrics_source": "",
             }
 
         is_paused = bool(vc.is_paused()) if vc is not None else (guild_id in self.track_paused_at)
@@ -1094,6 +1313,9 @@ class MusicCog(commands.Cog):
             "source": str(song.get("source") or ""),
             "audio_mode": str(song.get("audio_mode") or ""),
             "queue_len": queue_len,
+            "video_id": str(song.get("video_id") or ""),
+            "synced_lrc": str(song.get("synced_lrc") or ""),
+            "lyrics_source": str(song.get("lyrics_source") or ""),
         }
 
     async def _stop_playback(self, guild_id: int, vc):
@@ -1412,7 +1634,12 @@ class MusicCog(commands.Cog):
         current = self.current_song[guild_id]
         status_msg = await ctx.reply(f"🔍 Đang tìm lời bài hát **{current['title']}**...")
 
-        lyrics_text = await self.fetch_lyrics(current.get('clean_title') or current['title'], current.get('artist', ''))
+        synced_lrc = str(current.get('synced_lrc') or '').strip()
+        lyrics_text = (
+            strip_lrc_timestamps(synced_lrc)
+            if synced_lrc
+            else await self.fetch_lyrics(current.get('clean_title') or current['title'], current.get('artist', ''))
+        )
         if not lyrics_text:
             await status_msg.edit(content="Tớ không tìm thấy lời bài hát chuẩn cho bản phối này! 😥")
             return

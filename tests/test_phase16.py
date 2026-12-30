@@ -1,7 +1,9 @@
 """Unit tests cho Giai đoạn 16: Clean Code đa server, AIRI Voice Discord Actions, Unified Memory & WS Bridge."""
 
+import base64
 import datetime
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +22,14 @@ if str(ROOT_DIR / "companion") not in sys.path:
     sys.path.insert(0, str(ROOT_DIR / "companion"))
 
 from airi_ws_client import send_input_text
-from cogs.music_cog import MusicCog, parse_track_metadata
+from cogs.music_cog import (
+    MusicCog,
+    _resolve_youtube_cookies_file,
+    format_lrc_timestamp,
+    parse_track_metadata,
+    strip_lrc_timestamps,
+    ytmusic_lyrics_to_lrc,
+)
 from core import config
 from core.airi_actions import (
     execute_airi_discord_action,
@@ -537,6 +546,9 @@ class TestPhase16AiriVoiceActionsAndMemory(AioHTTPTestCase):
         self.assertEqual(np["position_ms"], 17000)
         self.assertEqual(np["duration_ms"], 215000)
         self.assertEqual(np["clean_title"], "Blue Bird")
+        self.assertIn("video_id", np)
+        self.assertIn("synced_lrc", np)
+        self.assertIn("lyrics_source", np)
 
         # HTTP endpoints (auth fail-closed + GET now-playing + POST control)
         self.fake_bot.get_cog = lambda name: cog if name == "MusicCog" else None
@@ -583,6 +595,41 @@ class TestPhase16AiriVoiceActionsAndMemory(AioHTTPTestCase):
             r_play = await self.client.post("/v1/music/control", headers=headers, json={"action": "play", "query": "Lofi Rain"})
             self.assertTrue((await r_play.json())["ok"])
             voice_ch.connect.assert_awaited_once()
+
+    def test_ytmusic_lrc_formatting_and_cookies_b64(self):
+        self.assertEqual(format_lrc_timestamp(0), "[00:00.00]")
+        self.assertEqual(format_lrc_timestamp(24060), "[00:24.06]")
+        self.assertEqual(format_lrc_timestamp(125995), "[02:06.00]")
+
+        lrc = ytmusic_lyrics_to_lrc({
+            "hasTimestamps": True,
+            "source": "Source: LyricFind",
+            "lyrics": [
+                SimpleNamespace(text="♪", start_time=0),
+                SimpleNamespace(text="Níu kéo chút ân tình về lại được không", start_time=24060),
+                SimpleNamespace(text="Để anh dang đôi tay ấm êm ôm em vào lòng", start_time=28620),
+                SimpleNamespace(text="♪", start_time=31000),
+                SimpleNamespace(text="Mộng đẹp phút chốc biến mất hết", start_time=33830),
+            ],
+        })
+        self.assertNotIn("[00:00.00]", lrc)
+        self.assertIn("[00:24.06] Níu kéo chút ân tình về lại được không", lrc)
+        self.assertIn("\n[00:31.00]\n", lrc)
+        self.assertIn("[00:33.83] Mộng đẹp phút chốc biến mất hết", lrc)
+        self.assertEqual(
+            strip_lrc_timestamps(lrc),
+            "Níu kéo chút ân tình về lại được không\nĐể anh dang đôi tay ấm êm ôm em vào lòng\nMộng đẹp phút chốc biến mất hết",
+        )
+        self.assertEqual(ytmusic_lyrics_to_lrc({"hasTimestamps": False, "lyrics": "plain"}), "")
+
+        sample_cookie = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tTEST\t123\n"
+        encoded = base64.b64encode(sample_cookie.encode("utf-8")).decode("ascii")
+        with patch.dict(os.environ, {"YOUTUBE_COOKIES_FILE": "", "YOUTUBE_COOKIES_B64": encoded, "YOUTUBE_COOKIES_CONTENT": ""}, clear=False):
+            path = _resolve_youtube_cookies_file()
+            self.assertTrue(path and os.path.exists(path))
+            with open(path, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), sample_cookie)
+            os.remove(path)
 
     async def test_unified_owner_memory_vs_non_owner_isolation(self):
         self.assertTrue(is_unified_owner("777", self.fake_bot, self.guild))
