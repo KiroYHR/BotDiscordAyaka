@@ -285,12 +285,16 @@ async def execute_airi_discord_action(
         if any(has_phrase(norm, kw) for kw in _PAUSE_KWS) and (mentions_voice_scope or vc.is_playing()):
             if vc.is_playing():
                 vc.pause()
+                if callable(getattr(music_cog, "mark_paused", None)):
+                    music_cog.mark_paused(guild.id)
                 await music_cog.update_player_message(guild.id)
                 return "Tớ đã tạm dừng nhạc trên Discord rồi nhé! ⏸️"
             return "Nhạc trên Discord hiện không đang phát đâu cậu."
         if any(has_phrase(norm, kw) for kw in _RESUME_KWS) and (mentions_voice_scope or vc.is_paused()):
             if vc.is_paused():
                 vc.resume()
+                if callable(getattr(music_cog, "mark_resumed", None)):
+                    music_cog.mark_resumed(guild.id)
                 await music_cog.update_player_message(guild.id)
                 return "Tớ tiếp tục phát nhạc trên Discord cho cậu rồi nè! ▶️"
             return "Nhạc trên Discord không ở trạng thái tạm dừng đâu cậu."
@@ -325,3 +329,77 @@ async def execute_airi_discord_action(
         return f"Ở {snap.get('guild_name', 'Discord')} hiện có tổng {total} thành viên, {online_txt}. {voice_txt}{music_txt}"
 
     return None
+
+
+async def control_discord_music(
+    action: str,
+    query: str,
+    bot: Any,
+    owner_ctx: dict[str, Any],
+) -> tuple[bool, str]:
+    """Điều khiển phát nhạc Discord từ API (/v1/music/control) cho Minecraft / công cụ ngoài."""
+    act = (action or "").strip().lower()
+    guild = owner_ctx.get("guild")
+    if guild is None:
+        return False, "Ayaka chưa kết nối tới máy chủ Discord nào lúc này."
+
+    music_cog = bot.get_cog("MusicCog") if bot and callable(getattr(bot, "get_cog", None)) else None
+    if music_cog is None:
+        return False, "Mô-đun phát nhạc trên Discord hiện chưa sẵn sàng."
+
+    if act == "play":
+        clean_q = _clean_music_query(query)
+        if not clean_q:
+            return False, "Cậu hãy nói rõ tên bài hát hoặc link muốn phát nhé!"
+        msg = await _handle_music_play(clean_q, bot, owner_ctx)
+        ok = "bắt đầu phát" in msg or "đã thêm" in msg
+        return ok, msg
+
+    if act == "status":
+        if callable(getattr(music_cog, "get_now_playing_state", None)):
+            np = music_cog.get_now_playing_state(guild.id)
+            if np.get("active"):
+                status_txt = "đang tạm dừng" if np.get("is_paused") else "đang phát"
+                title = np.get("clean_title") or np.get("title") or "bài hát"
+                artist = f" - {np['artist']}" if np.get("artist") else ""
+                mode = f" ({np['audio_mode']})" if np.get("audio_mode") else ""
+                return True, f"Discord {status_txt}: {title}{artist}{mode}."
+        return True, "Hiện Discord không phát bài hát nào cả cậu ạ."
+
+    vc = getattr(guild, "voice_client", None)
+    if vc is None:
+        return False, "Bot Discord chưa ở trong kênh thoại nào cả."
+
+    is_playing = bool(vc.is_playing())
+    is_paused = bool(vc.is_paused())
+
+    if act == "skip":
+        if is_playing or is_paused:
+            music_cog._manual_action[guild.id] = "skip"
+            vc.stop()
+            return True, "Tớ đã bỏ qua bài hiện tại trên Discord rồi đó!"
+        return False, "Hiện không có bài hát nào đang phát trên Discord."
+
+    if act == "pause":
+        if is_playing:
+            vc.pause()
+            if callable(getattr(music_cog, "mark_paused", None)):
+                music_cog.mark_paused(guild.id)
+            await music_cog.update_player_message(guild.id)
+            return True, "Tớ đã tạm dừng nhạc trên Discord rồi nhé!"
+        return False, "Nhạc trên Discord hiện không đang phát."
+
+    if act == "resume":
+        if is_paused:
+            vc.resume()
+            if callable(getattr(music_cog, "mark_resumed", None)):
+                music_cog.mark_resumed(guild.id)
+            await music_cog.update_player_message(guild.id)
+            return True, "Tớ tiếp tục phát nhạc trên Discord cho cậu rồi nè!"
+        return False, "Nhạc trên Discord không ở trạng thái tạm dừng."
+
+    if act == "stop":
+        await music_cog._stop_playback(guild.id, vc)
+        return True, "Tớ đã dừng phát nhạc và rời kênh thoại Discord rồi nhé!"
+
+    return False, f"Hành động nhạc không hợp lệ: {act}"

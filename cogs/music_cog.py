@@ -67,6 +67,45 @@ def format_duration(seconds):
     return f"{m:02d}:{s:02d}"
 
 
+_TRACK_NOISE_RE = re.compile(
+    r"\s*[\(\[]\s*(?:official\s*(?:music\s*)?(?:video|mv|audio|visualizer|lyric\s*video)|mv|m/v|lyrics?|audio|vietsub|engsub|hd|4k|full\s*ver\.?|live(?:\s+at\s+[^)\]]+)?|feat\.?[^)\]]*)\s*[\)\]]",
+    flags=re.IGNORECASE,
+)
+_GENERIC_ARTISTS = {"youtube", "youtube music", "soundcloud", "unknown", "various artists", ""}
+
+
+def parse_track_metadata(raw_title: str, raw_artist: str = "") -> tuple[str, str]:
+    """Chuẩn hóa (clean_title, artist) để LRCLIB/NetEase tìm lời đồng bộ chính xác nhất."""
+    title = (raw_title or "").strip()
+    artist = (raw_artist or "").strip()
+
+    if " | " in title:
+        title = title.split(" | ", 1)[0].strip()
+
+    title = _TRACK_NOISE_RE.sub("", title)
+    title = re.sub(r"\s{2,}", " ", title).strip(" -–—")
+
+    artist = re.sub(r"\s*-\s*Topic$", "", artist, flags=re.IGNORECASE).strip()
+    artist = re.sub(r"VEVO$", "", artist, flags=re.IGNORECASE).strip()
+    artist = re.sub(r"\s+Official$", "", artist, flags=re.IGNORECASE).strip()
+
+    if " - " in title:
+        left, right = title.split(" - ", 1)
+        left, right = left.strip(), right.strip()
+        artist_low = artist.lower()
+        is_label_or_generic = (
+            artist_low in _GENERIC_ARTISTS
+            or artist_low == left.lower()
+            or (raw_artist or "").strip().lower().endswith("vevo")
+            or any(tok in artist_low for tok in ("music", "records", "entertainment", "channel", "official"))
+        )
+        if left and right and is_label_or_generic:
+            artist = left
+            title = right
+
+    return (title or (raw_title or "").strip()), artist
+
+
 class MusicPlayerView(discord.ui.View):
     def __init__(self, cog, guild_id, suggestions=None):
         super().__init__(timeout=None)
@@ -120,8 +159,10 @@ class MusicPlayerView(discord.ui.View):
         if vc:
             if vc.is_playing():
                 vc.pause()
+                self.cog.mark_paused(self.guild_id)
             elif vc.is_paused():
                 vc.resume()
+                self.cog.mark_resumed(self.guild_id)
         await self.cog.update_player_message(self.guild_id)
 
     @discord.ui.button(emoji="⏭️", style=discord.ButtonStyle.secondary, row=0)
@@ -230,6 +271,8 @@ class MusicCog(commands.Cog):
         self.last_text_channel = {}
         self.disconnect_tasks = {}
         self.track_started_at = {}
+        self.track_paused_at = {}
+        self.track_paused_total = {}
         self._manual_action = {}
         self._play_locks = {}
         self._http_session = None
@@ -523,11 +566,23 @@ class MusicCog(commands.Cog):
         ext = str(chosen_fmt.get('ext') or entry.get('ext') or '').lower()
 
         title = entry.get('title') or (ytm_meta or {}).get('title') or 'Unknown Title'
+        raw_artist = (
+            (ytm_meta or {}).get('artist')
+            or entry.get('artist')
+            or entry.get('creator')
+            or entry.get('uploader')
+            or ''
+        )
+        clean_title, artist = parse_track_metadata(str(title), str(raw_artist))
+        album = str(entry.get('album') or '').strip()
         thumbnail = entry.get('thumbnail') or (ytm_meta or {}).get('thumbnail') or ''
 
         return {
             'url': stream_url,
             'title': title,
+            'clean_title': clean_title,
+            'artist': artist,
+            'album': album,
             'webpage_url': webpage_url,
             'duration': entry.get('duration') or 0,
             'thumbnail': thumbnail,
@@ -776,6 +831,86 @@ class MusicCog(commands.Cog):
         finally:
             self.disconnect_tasks.pop(guild_id, None)
 
+    def reset_track_timing(self, guild_id: int) -> None:
+        self.track_started_at[guild_id] = time.monotonic()
+        self.track_paused_at.pop(guild_id, None)
+        self.track_paused_total[guild_id] = 0.0
+
+    def mark_paused(self, guild_id: int) -> None:
+        if guild_id not in self.track_paused_at:
+            self.track_paused_at[guild_id] = time.monotonic()
+
+    def mark_resumed(self, guild_id: int) -> None:
+        paused_at = self.track_paused_at.pop(guild_id, None)
+        if paused_at is not None:
+            self.track_paused_total[guild_id] = self.track_paused_total.get(guild_id, 0.0) + max(0.0, time.monotonic() - paused_at)
+
+    def get_now_playing_state(self, guild_id: int) -> dict:
+        guild = self.bot.get_guild(guild_id) if self.bot and callable(getattr(self.bot, "get_guild", None)) else None
+        vc = getattr(guild, "voice_client", None) if guild is not None else None
+        song = self.current_song.get(guild_id)
+        queue_len = len(self.get_queue(guild_id))
+
+        if not song:
+            return {
+                "active": False,
+                "is_playing": False,
+                "is_paused": False,
+                "title": "",
+                "clean_title": "",
+                "artist": "",
+                "album": "",
+                "duration_ms": 0,
+                "position_ms": 0,
+                "art_url": "",
+                "webpage_url": "",
+                "source": "",
+                "audio_mode": "",
+                "queue_len": queue_len,
+            }
+
+        is_paused = bool(vc.is_paused()) if vc is not None else (guild_id in self.track_paused_at)
+        is_playing = bool(vc.is_playing()) if vc is not None else bool(self.is_playing.get(guild_id) and not is_paused)
+        if is_paused:
+            self.mark_paused(guild_id)
+
+        duration_ms = max(0, int(round(float(song.get("duration") or 0) * 1000)))
+        started_at = self.track_started_at.get(guild_id)
+        if started_at is not None:
+            now_ref = self.track_paused_at.get(guild_id, time.monotonic())
+            elapsed_sec = max(0.0, (now_ref - started_at) - float(self.track_paused_total.get(guild_id, 0.0)))
+            position_ms = int(round(elapsed_sec * 1000))
+        else:
+            position_ms = 0
+
+        if duration_ms > 0:
+            position_ms = min(duration_ms, position_ms)
+
+        raw_title = str(song.get("title") or "")
+        clean_title = str(song.get("clean_title") or "")
+        artist = str(song.get("artist") or "")
+        if not clean_title:
+            clean_title, inferred_artist = parse_track_metadata(raw_title, artist)
+            if not artist:
+                artist = inferred_artist
+
+        return {
+            "active": bool(is_playing or is_paused),
+            "is_playing": is_playing,
+            "is_paused": is_paused,
+            "title": raw_title,
+            "clean_title": clean_title,
+            "artist": artist,
+            "album": str(song.get("album") or ""),
+            "duration_ms": duration_ms,
+            "position_ms": position_ms,
+            "art_url": str(song.get("thumbnail") or ""),
+            "webpage_url": str(song.get("webpage_url") or ""),
+            "source": str(song.get("source") or ""),
+            "audio_mode": str(song.get("audio_mode") or ""),
+            "queue_len": queue_len,
+        }
+
     async def _stop_playback(self, guild_id: int, vc):
         self._manual_action[guild_id] = 'stop'
         self._cancel_idle_disconnect(guild_id)
@@ -783,6 +918,9 @@ class MusicCog(commands.Cog):
         self.is_playing[guild_id] = False
         self.current_song.pop(guild_id, None)
         self.current_suggestions.pop(guild_id, None)
+        self.track_started_at.pop(guild_id, None)
+        self.track_paused_at.pop(guild_id, None)
+        self.track_paused_total.pop(guild_id, None)
         if vc:
             if vc.is_playing() or vc.is_paused():
                 vc.stop()
@@ -855,7 +993,7 @@ class MusicCog(commands.Cog):
                             stderr=self._get_ffmpeg_stderr(),
                             **ffmpeg_opts
                         )
-                        self.track_started_at[guild_id] = time.monotonic()
+                        self.reset_track_timing(guild_id)
                         vc.play(source, after=lambda e, gid=guild_id, s=song: self._after_play(gid, s, e))
                         song['audio_mode'] = (
                             f"Opus Passthrough ({song['abr']} kbps)" if song.get('abr') else "Opus Passthrough"
@@ -868,7 +1006,7 @@ class MusicCog(commands.Cog):
                             **ffmpeg_opts
                         )
                         source = discord.PCMVolumeTransformer(pcm_source, volume=vol)
-                        self.track_started_at[guild_id] = time.monotonic()
+                        self.reset_track_timing(guild_id)
                         vc.play(
                             source,
                             after=lambda e, gid=guild_id, s=song: self._after_play(gid, s, e),
@@ -1004,6 +1142,7 @@ class MusicCog(commands.Cog):
         vc = ctx.voice_client
         if vc and vc.is_playing():
             vc.pause()
+            self.mark_paused(ctx.guild.id)
             await self.update_player_message(ctx.guild.id)
             try:
                 await ctx.message.delete()
@@ -1017,6 +1156,7 @@ class MusicCog(commands.Cog):
         vc = ctx.voice_client
         if vc and vc.is_paused():
             vc.resume()
+            self.mark_resumed(ctx.guild.id)
             await self.update_player_message(ctx.guild.id)
             try:
                 await ctx.message.delete()

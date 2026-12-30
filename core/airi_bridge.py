@@ -20,7 +20,11 @@ import aiohttp
 from aiohttp import web
 
 from core import config
-from core.airi_actions import execute_airi_discord_action, resolve_airi_owner_and_guild
+from core.airi_actions import (
+    control_discord_music,
+    execute_airi_discord_action,
+    resolve_airi_owner_and_guild,
+)
 from core.concierge import (
     CORE_ARCHON_FACTS,
     fetch_hoyo_live_versions,
@@ -883,11 +887,71 @@ def register_airi_routes(app: web.Application, bot: Any) -> None:
             )
         return web.json_response(result, headers=CORS_HEADERS)
 
+    def _empty_now_playing() -> dict[str, Any]:
+        return {
+            "active": False,
+            "is_playing": False,
+            "is_paused": False,
+            "title": "",
+            "clean_title": "",
+            "artist": "",
+            "album": "",
+            "duration_ms": 0,
+            "position_ms": 0,
+            "art_url": "",
+            "webpage_url": "",
+            "source": "",
+            "audio_mode": "",
+            "queue_len": 0,
+        }
+
+    def _get_now_playing_payload() -> dict[str, Any]:
+        owner_ctx = resolve_airi_owner_and_guild(bot)
+        guild = owner_ctx.get("guild")
+        if guild is None:
+            return _empty_now_playing()
+        music_cog = bot.get_cog("MusicCog") if bot and callable(getattr(bot, "get_cog", None)) else None
+        if music_cog is None or not callable(getattr(music_cog, "get_now_playing_state", None)):
+            return _empty_now_playing()
+        return music_cog.get_now_playing_state(guild.id)
+
+    async def handle_music_now_playing(request: web.Request) -> web.Response:
+        auth_err = verify_airi_auth(request)
+        if auth_err is not None:
+            return auth_err
+        return web.json_response(_get_now_playing_payload(), headers=CORS_HEADERS)
+
+    async def handle_music_control(request: web.Request) -> web.Response:
+        auth_err = verify_airi_auth(request)
+        if auth_err is not None:
+            return auth_err
+        try:
+            body = await request.json()
+        except Exception:
+            return _openai_error_response("Body JSON không hợp lệ.", status=400)
+        action = str(body.get("action") or "").strip().lower()
+        query = str(body.get("query") or "").strip()
+        owner_ctx = resolve_airi_owner_and_guild(bot)
+        ok, msg = await control_discord_music(action, query, bot, owner_ctx)
+        return web.json_response(
+            {"ok": ok, "message": msg, "now_playing": _get_now_playing_payload()},
+            headers=CORS_HEADERS,
+        )
+
     # Đăng ký routes GET/POST và OPTIONS CORS
     app.router.add_get("/v1/models", handle_v1_models)
     app.router.add_post("/v1/chat/completions", handle_chat_completions)
     app.router.add_post("/v1/audio/speech", handle_audio_speech)
     app.router.add_post("/v1/audio/transcriptions", handle_audio_transcriptions)
+    app.router.add_get("/v1/music/now-playing", handle_music_now_playing)
+    app.router.add_post("/v1/music/control", handle_music_control)
 
-    for path in ("/v1/models", "/v1/chat/completions", "/v1/audio/speech", "/v1/audio/transcriptions"):
+    for path in (
+        "/v1/models",
+        "/v1/chat/completions",
+        "/v1/audio/speech",
+        "/v1/audio/transcriptions",
+        "/v1/music/now-playing",
+        "/v1/music/control",
+    ):
         app.router.add_options(path, handle_options)

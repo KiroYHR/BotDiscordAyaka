@@ -20,6 +20,7 @@ if str(ROOT_DIR / "companion") not in sys.path:
     sys.path.insert(0, str(ROOT_DIR / "companion"))
 
 from airi_ws_client import send_input_text
+from cogs.music_cog import MusicCog, parse_track_metadata
 from core import config
 from core.airi_actions import (
     execute_airi_discord_action,
@@ -404,6 +405,96 @@ class TestPhase16AiriVoiceActionsAndMemory(AioHTTPTestCase):
         self.assertEqual(cleaned_msgs[0]["role"], "system")
         self.assertEqual(cleaned_msgs[1]["content"], "chào\nnha")
         self.assertNotIn("tool_calls", cleaned_msgs[2])
+
+    async def test_music_metadata_pause_timing_and_bridge_endpoints(self):
+        self.assertEqual(parse_track_metadata("Ikimonogakari - Blue Bird (Official Video) | Naruto", "SonyMusicVEVO"), ("Blue Bird", "Ikimonogakari"))
+        self.assertEqual(parse_track_metadata("Thay Tôi Yêu Cô Ấy (Official MV)", "Thanh Hưng - Topic"), ("Thay Tôi Yêu Cô Ấy", "Thanh Hưng"))
+
+        cog = MusicCog.__new__(MusicCog)
+        cog.bot = self.fake_bot
+        cog.song_queues = {}
+        cog.is_playing = {self.guild.id: True}
+        cog.current_song = {
+            self.guild.id: {
+                "title": "Blue Bird (Official Video)",
+                "clean_title": "Blue Bird",
+                "artist": "Ikimonogakari",
+                "album": "My Song",
+                "duration": 215,
+                "thumbnail": "https://example.com/art.jpg",
+                "webpage_url": "https://music.youtube.com/watch?v=abc",
+                "source": "ytmusic",
+                "audio_mode": "Opus Passthrough (160 kbps)",
+            }
+        }
+        cog.track_started_at = {}
+        cog.track_paused_at = {}
+        cog.track_paused_total = {}
+        cog._manual_action = {}
+        cog.get_queue = lambda gid: cog.song_queues.setdefault(gid, [])
+        cog.extract_info = AsyncMock(return_value={"title": "Lofi Rain", "clean_title": "Lofi Rain", "artist": "Various"})
+        cog._async_play_next = AsyncMock()
+        cog.update_player_message = AsyncMock()
+        cog._stop_playback = AsyncMock()
+
+        # Timing pause/resume check
+        with patch("cogs.music_cog.time.monotonic", side_effect=[100.0, 112.0, 120.0, 125.0]):
+            cog.reset_track_timing(self.guild.id)  # 100.0
+            cog.mark_paused(self.guild.id)         # 112.0 (12s elapsed)
+            cog.mark_resumed(self.guild.id)        # 120.0 (8s paused)
+            self.guild.voice_client = self.fake_vc
+            self.fake_vc.is_playing.return_value = True
+            self.fake_vc.is_paused.return_value = False
+            np = cog.get_now_playing_state(self.guild.id)  # 125.0 -> 17s elapsed
+        self.assertEqual(np["position_ms"], 17000)
+        self.assertEqual(np["duration_ms"], 215000)
+        self.assertEqual(np["clean_title"], "Blue Bird")
+
+        # HTTP endpoints (auth fail-closed + GET now-playing + POST control)
+        self.fake_bot.get_cog = lambda name: cog if name == "MusicCog" else None
+        headers = {"Authorization": "Bearer secret-16"}
+        with patch.object(config, "AIRI_API_KEY", "secret-16"), patch.object(config, "DISCORD_OWNER_ID", "777"):
+            unauth = await self.client.get("/v1/music/now-playing")
+            self.assertEqual(unauth.status, 401)
+
+            with patch("cogs.music_cog.time.monotonic", return_value=130.0):
+                r_np = await self.client.get("/v1/music/now-playing", headers=headers)
+            self.assertEqual(r_np.status, 200)
+            np_body = await r_np.json()
+            self.assertTrue(np_body["active"])
+            self.assertEqual(np_body["artist"], "Ikimonogakari")
+
+            # Status / Pause / Resume / Skip / Stop
+            r_status = await self.client.post("/v1/music/control", headers=headers, json={"action": "status"})
+            self.assertEqual(r_status.status, 200)
+            self.assertIn("Blue Bird", (await r_status.json())["message"])
+
+            r_pause = await self.client.post("/v1/music/control", headers=headers, json={"action": "pause"})
+            self.assertTrue((await r_pause.json())["ok"])
+            self.fake_vc.pause.assert_called_once()
+
+            self.fake_vc.is_playing.return_value = False
+            self.fake_vc.is_paused.return_value = True
+            r_res = await self.client.post("/v1/music/control", headers=headers, json={"action": "resume"})
+            self.assertTrue((await r_res.json())["ok"])
+            self.fake_vc.resume.assert_called_once()
+
+            r_skip = await self.client.post("/v1/music/control", headers=headers, json={"action": "skip"})
+            self.assertTrue((await r_skip.json())["ok"])
+            self.fake_vc.stop.assert_called_once()
+
+            r_stop = await self.client.post("/v1/music/control", headers=headers, json={"action": "stop"})
+            self.assertTrue((await r_stop.json())["ok"])
+            cog._stop_playback.assert_awaited_once()
+
+            # Play when owner in voice
+            voice_ch = SimpleNamespace(id=42, name="Phòng Nhạc", connect=AsyncMock(return_value=self.fake_vc))
+            self.owner_member.voice = SimpleNamespace(channel=voice_ch)
+            self.guild.voice_client = None
+            cog.is_playing[self.guild.id] = False
+            r_play = await self.client.post("/v1/music/control", headers=headers, json={"action": "play", "query": "Lofi Rain"})
+            self.assertTrue((await r_play.json())["ok"])
+            voice_ch.connect.assert_awaited_once()
 
     async def test_unified_owner_memory_vs_non_owner_isolation(self):
         self.assertTrue(is_unified_owner("777", self.fake_bot, self.guild))
