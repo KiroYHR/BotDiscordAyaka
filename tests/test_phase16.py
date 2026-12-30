@@ -449,6 +449,37 @@ class TestPhase16AiriVoiceActionsAndMemory(AioHTTPTestCase):
         self.assertIsNotNone(best_remix)
         self.assertEqual(best_remix["url"], "https://soundcloud.com/zyno/remix")
 
+        # Trimmed-intro (258.5s) and live performance uploads lose to full studio upload (~289s)
+        sc_teldd = [
+            {
+                "title": "Tinh Em La Dai Duong - Duy Manh",
+                "uploader": "Shatoo",
+                "duration": 258.487,
+                "url": "https://soundcloud.com/shatoo/trimmed",
+            },
+            {
+                "title": "Tình Em Là Đại Dương - Cầm & Duy Mạnh (Live Performance)",
+                "uploader": "Xuân Đinh",
+                "duration": 290.272,
+                "url": "https://soundcloud.com/xuan/live",
+            },
+            {
+                "title": "Tình Em Là Đại Dương - Duy Mạnh",
+                "uploader": "Vpop Classic",
+                "duration": 289.1,
+                "url": "https://soundcloud.com/vpop/studio",
+            },
+        ]
+        teldd_meta = {
+            "track_title": "Tình Em Là Đại Dương",
+            "artist": "Duy Mạnh",
+            "title": "Tình Em Là Đại Dương - Duy Mạnh",
+            "duration_sec": 290,
+        }
+        best_teldd = MusicCog._select_best_soundcloud_entry(sc_teldd, "tình em là đại dương", ytm_meta=teldd_meta)
+        self.assertIsNotNone(best_teldd)
+        self.assertEqual(best_teldd["url"], "https://soundcloud.com/vpop/studio")
+
         cog = MusicCog.__new__(MusicCog)
         parsed_fb = cog._parse_ytdl_data(
             {

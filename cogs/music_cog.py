@@ -79,7 +79,7 @@ _TRACK_NOISE_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _VARIANT_RE = re.compile(
-    r"\b(?:remix|lofi|lo-fi|slowed|speed\s*up|sped\s*up|nightcore|cover|karaoke|mashup|instrumental|8d|bass\s*boost(?:ed)?)\b",
+    r"\b(?:remix|lofi|lo-fi|slowed|speed\s*up|sped\s*up|nightcore|cover|karaoke|mashup|instrumental|8d|bass\s*boost(?:ed)?|live|acoustic|piano\s*ver(?:sion)?)\b",
     flags=re.IGNORECASE,
 )
 _AUDIO_EXT_RE = re.compile(r"\.(?:mp3|wav|flac|m4a|ogg)$", flags=re.IGNORECASE)
@@ -558,14 +558,14 @@ class MusicCog(commands.Cog):
             use_expected_dur = expected_dur > 0 and dur > 0 and (not wants_variant or _has_variant_tag(ytm_track_title))
             if use_expected_dur:
                 diff = abs(dur - expected_dur)
-                if diff <= 8:
-                    score += 50.0
-                elif diff <= 20:
-                    score += 30.0
-                elif diff <= 35:
+                if diff <= 6:
+                    score += 55.0
+                elif diff <= 14:
+                    score += 35.0
+                elif diff <= 22:
                     score += 5.0
                 else:
-                    score -= 35.0
+                    score -= 45.0
             if dur > 0 and dur < 45 and (expected_dur == 0 or expected_dur >= 60):
                 score -= 50.0
 
@@ -585,14 +585,14 @@ class MusicCog(commands.Cog):
         original_query: str,
         ytm_meta: Optional[dict] = None,
     ) -> dict:
-        """Tìm 5 kết quả SoundCloud, chấm điểm chọn bản gốc sát nhất rồi mới trích luồng."""
+        """Tìm 8 kết quả SoundCloud, chấm điểm chọn bản gốc sát nhất rồi mới trích luồng."""
         loop = asyncio.get_running_loop()
         search_opts = {'quiet': True, 'no_warnings': True, 'extract_flat': True, 'socket_timeout': 8}
         flat_ytdl = yt_dlp.YoutubeDL(search_opts)
         try:
             flat_data = await loop.run_in_executor(
                 None,
-                lambda: flat_ytdl.extract_info(f"scsearch5:{search_term}", download=False),
+                lambda: flat_ytdl.extract_info(f"scsearch8:{search_term}", download=False),
             )
             entries = (flat_data or {}).get("entries") or []
             best = self._select_best_soundcloud_entry(entries, original_query, ytm_meta=ytm_meta)

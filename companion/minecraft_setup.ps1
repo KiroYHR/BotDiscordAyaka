@@ -49,7 +49,7 @@ BOT_PRIVATE_CHAT=true
 
 AIRI_WS_BASEURL=ws://127.0.0.1:6121/ws
 AIRI_CLIENT_NAME=ayaka-minecraft
-AIRI_ANNOUNCE_CHAT=true
+AIRI_ANNOUNCE_CHAT=false
 AIRI_WS_TOKEN=
 "@
     Set-Content -Path $EnvFile -Value $EnvContent -Encoding UTF8
