@@ -235,20 +235,39 @@
   - [minecraft_setup.ps1](file:///e:/DuAnCaNhan/AIDiscordBuild/companion/minecraft_setup.ps1): cài `moeru-ai/airi-minecraft` vào `E:\DuAnCaNhan\Minecraft\airi-minecraft` kết nối thẳng vào cổng `/v1` của Ayaka.
   - [ayaka_character_card.json](file:///e:/DuAnCaNhan/AIDiscordBuild/companion/ayaka_character_card.json) & [SETUP_GUIDE.md](file:///e:/DuAnCaNhan/AIDiscordBuild/companion/SETUP_GUIDE.md): thẻ nhân vật đồng bộ, hướng dẫn chuyển MMD `.pmx` → `.vrm` / Live2D tối ưu cho Intel Iris Xe và kích hoạt Fish Audio voice clone.
 - **Unit Test Tự Động (`tests/test_phase15_airi.py`)**:
-  - Tổng cộng **33/33 test PASS** (19 Phase 14 + 14 Phase 15), bao phủ auth fail-closed, CORS preflight, guardrail cả khi đính kèm ảnh, SSE streaming, Vision routing, Tools pass-through, TTS cleanup/fallback và Whisper proxy.
+  - Tổng cộng **36/36 test PASS** (bao phủ Giai đoạn 14 & 15): auth fail-closed, CORS preflight, guardrail cả khi đính kèm ảnh, SSE streaming, Vision routing, Tools pass-through, TTS cleanup/fallback, Anime Vietsub dub và Whisper proxy.
+
+---
+
+## ✨ Giai Đoạn 16: Clean Code, VMD Ôm Sát Giáp + 5 Cảm Xúc, Giọng Nói Điều Khiển Discord & AIRI WS Bridge (Hoàn Thành)
+*Hoàn thiện độ liền mạch "1 Bộ Não — 3 Cơ Thể" (Discord ↔ AIRI Desktop 3D ↔ Minecraft) và chuẩn hóa sẵn sàng đa máy chủ.*
+
+- **Clean Code & Chuẩn Hóa Đa Server**:
+  - Khử tên server cứng (`Phòng Trà Inazuma`) khỏi prompt AI (`core/llm_client.py`), welcome/smalltalk (`core/concierge.py`), và refusal (`core/guardrails.py`).
+  - Bảo vệ các API lịch trình (`POST`/`DELETE` `/api/schedules`, `POST /api/schedules/test`) bằng kiểm tra thành viên server / `DISCORD_OWNER_ID` (trả `HTTP 403` cho người ngoài server).
+  - Sửa `FISH_AUDIO_MODEL=s2.1-pro-free` trong `.env.example`, bổ sung `DISCORD_OWNER_ID` & `PRIMARY_GUILD_ID`, sửa kiểu trả về `fetch_lyrics() -> Optional[str]` (`cogs/music_cog.py`).
+- **Sửa VMD Ôm Sát Giáp + 5 Cử Chỉ Cảm Xúc (`companion/generate_ayaka_vmd.py`)**:
+  - Tạo **`Ayaka_Thinking_v4.vmd`** và **`Ayaka_LadyPose_v5.vmd`** ép sát mặt trước giáp ngực (đã kiểm chứng FK trên cả `Base` lẫn `Springbloom Missive`, 0% xuyên áo & 0% dính/chéo tay).
+  - Bổ sung 5 cử chỉ 1 lần (30/30 khớp ngón `１/２/３` + morph chung): **`Ayaka_Happy_v1.vmd`**, **`Ayaka_Curious_v1.vmd`**, **`Ayaka_Surprised_v1.vmd`**, **`Ayaka_Bow_v1.vmd`**, **`Ayaka_Nod_v1.vmd`**.
+- **Ra Lệnh Discord Bằng Giọng Nói & Ký Ức Hợp Nhất (`core/airi_actions.py`, `core/airi_bridge.py`, `core/bot.py`)**:
+  - Nói với Ayaka 3D để `!daily`, `!monthly`, xem Nguyên Thạch/Level/Pity, bật/qua/dừng/tắt nhạc voice Discord, xem ai online/trong voice và đặt báo thức Discord với `channel_id` thật.
+  - Hợp nhất trí nhớ `ayaka:unified:<owner_id>` giữa Discord và AIRI 3D cho riêng chủ bot (các thành viên khác vẫn cô lập theo kênh/người dùng).
+- **Cầu Nối WebSocket AIRI (`companion/airi_ws_client.py`, `companion/game_vision_hotkey.py`, `airi-minecraft`)**:
+  - Giao tiếp chuẩn `@proj-airi/server-sdk` (`ws://127.0.0.1:6121/ws`) — đẩy trực tiếp Screen Vision + nhắc uống nước/nghỉ mắt (60 phút) + nhắc Nhựa/Reset (21:30 & 02:30) sang Ayaka 3D để nhép miệng đọc giọng Nhật Vietsub.
+  - Kết nối `E:\DuAnCaNhan\Minecraft\airi-minecraft` sang AIRI WS (sự kiện `spawn`/`death`/máu thấp/chat với cooldown 30s).
 
 ---
 
 ## 📁 Kiến Trúc Thư Mục Hiện Tại
 
 - `main.py`: Điểm khởi chạy Bot Discord.
-- `core/`: `bot.py` (khởi tạo Bot & Cogs), `guardrails.py` (lá chắn Priority-0 & hậu kiểm đầu ra), `server_context.py` (ngữ cảnh live đa server), `llm_client.py` (Groq/Cloudflare + Vision + Tools + Whisper), `airi_bridge.py` (cầu nối OpenAI-compatible `/v1/*` cho Project AIRI), `concierge.py` (pipeline Hybrid Ayaka + fallback nội bộ), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
+- `core/`: `bot.py` (khởi tạo Bot & Cogs + unified owner memory), `guardrails.py` (lá chắn Priority-0 & hậu kiểm đầu ra), `server_context.py` (ngữ cảnh live đa server), `llm_client.py` (Groq/Cloudflare + Vision + Tools + Whisper + JP dub), `airi_actions.py` (ra lệnh Discord bằng giọng nói từ AIRI 3D), `airi_bridge.py` (cầu nối OpenAI-compatible `/v1/*` cho Project AIRI), `concierge.py` (pipeline Hybrid Ayaka + fallback nội bộ), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
 - `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức 06:00 & 22:00, thời tiết đa nguồn, lịch trình, `!help`, `!sysinfo`, `!testalarm`), `server_cog.py` (`!poll`, `!remind`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
 - `data/`: `database.py` (Supabase PostgreSQL pool + RLS + `chat_history` + transactions + reminders), `shop_items.py` (danh mục theme/pet/buff/web themes), `characters.json` (275 nhân vật HoYoverse).
 - `web/`: `web_dashboard.py` (aiohttp API & OAuth2 + mount `/v1/*` AIRI bridge) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`).
-- `companion/`: Công cụ desktop Windows cho Project AIRI (`install_airi.ps1`, `game_vision_hotkey.py`, `minecraft_setup.ps1`, `ayaka_character_card.json`, `SETUP_GUIDE.md` — loại trừ khỏi Docker Render).
-- `tests/`: `test_phase14.py` & `test_phase15_airi.py` (33 unit test tự động cho Giai đoạn 14–15).
+- `companion/`: Công cụ desktop Windows cho Project AIRI (`install_airi.ps1`, `airi_ws_client.py`, `game_vision_hotkey.py`, `generate_ayaka_vmd.py`, `local_tts_proxy.py`, `reset_airi_window.ps1`, `minecraft_setup.ps1`, `ayaka_character_card.json`, `SETUP_GUIDE.md` — loại trừ khỏi Docker Render).
+- `tests/`: `test_phase14.py`, `test_phase15_airi.py` & `test_phase16.py` (unit test tự động cho Giai đoạn 14–16).
 
 ---
 
-> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **15 Giai đoạn** thành một hệ thống **Trợ lý Hybrid + Cầu Nối Project AIRI (Vision/STT/TTS) + Dịch Vụ Server + Âm nhạc Hi-Fi + HoYoverse Gacha/Giftcode/Reset + Kinh tế & Minigame + Web Dashboard** chạy 24/7 trên Render (512MB RAM) và PostgreSQL Supabase! 🌸❄️
+> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **16 Giai đoạn** thành một hệ thống **1 Bộ Não — 3 Cơ Thể (Discord Bot + AIRI Desktop 3D + Minecraft Companion)** chạy 24/7 trên Render (512MB RAM) và PostgreSQL Supabase! 🌸❄️

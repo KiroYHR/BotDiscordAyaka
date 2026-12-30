@@ -1051,7 +1051,7 @@ class MusicCog(commands.Cog):
         else:
             await ctx.reply("Tớ không ở trong kênh thoại nào cả.")
 
-    async def fetch_lyrics(self, track_name: str) -> str:
+    async def fetch_lyrics(self, track_name: str) -> Optional[str]:
         try:
             clean_track = re.sub(r'\(.*?\)|\[.*?\]', '', track_name).strip()
             clean_track = re.sub(r'\b(Official|MV|Music Video|Lyric Video|Audio)\b', '', clean_track, flags=re.IGNORECASE).strip()

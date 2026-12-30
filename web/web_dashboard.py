@@ -5,6 +5,8 @@ import time
 import uuid
 from urllib.parse import urlencode
 
+from typing import Optional
+
 import aiohttp
 from aiohttp import web
 import discord
@@ -452,6 +454,21 @@ class WebDashboard:
             ],
         })
 
+    def _user_can_access_guild(self, user_id: str, guild: Optional[discord.Guild]) -> bool:
+        """Chỉ cho phép chủ bot hoặc thành viên/chủ server thao tác lịch trình của server đó."""
+        uid = str(user_id or "").strip()
+        if not uid:
+            return False
+        if config.DISCORD_OWNER_ID and uid == str(config.DISCORD_OWNER_ID):
+            return True
+        if guild is None:
+            return False
+        if str(getattr(guild, "owner_id", "") or "") == uid:
+            return True
+        if uid.isdigit() and callable(getattr(guild, "get_member", None)):
+            return guild.get_member(int(uid)) is not None
+        return False
+
     async def api_schedules_test(self, request):
         """Gửi thử ngay lập tức báo thức cố định hoặc lịch trình tùy chỉnh vào Discord."""
         session_data = await self._get_session(request)
@@ -480,11 +497,17 @@ class WebDashboard:
         if not sys_cog:
             return web.json_response({"success": False, "msg": "Module lịch trình chưa sẵn sàng."}, status=503)
 
-        self._schedule_test_cooldowns[uid] = now_ts
         kind = str(body.get("kind") or "custom").lower()
         date_str = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).strftime("%d/%m/%Y")
 
         if kind in ("6am", "10pm"):
+            guilds = list(getattr(self.bot, "guilds", None) or [])
+            if not any(self._user_can_access_guild(uid, g) for g in guilds):
+                return web.json_response(
+                    {"success": False, "error": "Bạn không thuộc máy chủ này nên không thể chỉnh sửa lịch trình."},
+                    status=403,
+                )
+            self._schedule_test_cooldowns[uid] = now_ts
             results = (
                 await sys_cog._run_6am_greeting(date_str)
                 if kind == "6am"
@@ -504,6 +527,14 @@ class WebDashboard:
         if not schedule:
             return web.json_response({"success": False, "msg": "Không tìm thấy lịch trình này trong DB."}, status=404)
 
+        target_guild = self.bot.get_guild(int(schedule["guild_id"])) if str(schedule.get("guild_id") or "").isdigit() else None
+        if not self._user_can_access_guild(uid, target_guild):
+            return web.json_response(
+                {"success": False, "error": "Bạn không thuộc máy chủ này nên không thể chỉnh sửa lịch trình."},
+                status=403,
+            )
+
+        self._schedule_test_cooldowns[uid] = now_ts
         res = await sys_cog._process_single_schedule(schedule)
         if res.get("ok"):
             return web.json_response({"success": True, "msg": f"Đã gửi thử lịch ({schedule['time_str']}) tới {res['channel']} ({res['guild']})!"})
@@ -535,6 +566,11 @@ class WebDashboard:
             channel = guild.get_channel(int(channel_id)) if guild else None
             if not guild or not isinstance(channel, discord.TextChannel):
                 return web.json_response({"success": False, "error": "Không tìm thấy máy chủ hoặc kênh văn bản đã chọn."})
+            if not self._user_can_access_guild(str(session_data["user_id"]), guild):
+                return web.json_response(
+                    {"success": False, "error": "Bạn không thuộc máy chủ này nên không thể chỉnh sửa lịch trình."},
+                    status=403,
+                )
             if getattr(guild, "me", None) and not channel.permissions_for(guild.me).send_messages:
                 return web.json_response({"success": False, "error": f"Bot thiếu quyền Send Messages tại #{channel.name}."})
 
@@ -561,6 +597,16 @@ class WebDashboard:
             schedule_id = request.query.get("id")
             if not schedule_id:
                 return web.json_response({"success": False, "error": "Thiếu ID"})
+
+            schedule = await db_manager.get_schedule_by_id(int(schedule_id))
+            if not schedule:
+                return web.json_response({"success": False, "error": "Không tìm thấy lịch trình."}, status=404)
+            target_guild = self.bot.get_guild(int(schedule["guild_id"])) if str(schedule.get("guild_id") or "").isdigit() else None
+            if not self._user_can_access_guild(str(session_data["user_id"]), target_guild):
+                return web.json_response(
+                    {"success": False, "error": "Bạn không thuộc máy chủ này nên không thể chỉnh sửa lịch trình."},
+                    status=403,
+                )
 
             success = await db_manager.delete_schedule(int(schedule_id))
             return web.json_response({"success": success})

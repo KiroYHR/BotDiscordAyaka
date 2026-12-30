@@ -20,6 +20,7 @@ import aiohttp
 from aiohttp import web
 
 from core import config
+from core.airi_actions import execute_airi_discord_action, resolve_airi_owner_and_guild
 from core.concierge import (
     CORE_ARCHON_FACTS,
     fetch_hoyo_live_versions,
@@ -661,21 +662,50 @@ def register_airi_routes(app: web.Application, bot: Any) -> None:
                 return await _stream_openai_completion(request, model, tool_resp)
             return web.json_response(tool_resp, headers=CORS_HEADERS)
 
-        # NHÁNH C: Unified Kamisato Ayaka Brain (chung ký ức, Wiki live, Giftcode, Server)
+        # NHÁNH C: AIRI Voice Discord Actions + Unified Kamisato Ayaka Brain (chung ký ức Discord <-> AIRI 3D)
         raw_user = str(request.headers.get("X-Ayaka-User") or body.get("user") or "airi_owner").strip()
-        airi_uid = f"airi:{raw_user[:48]}"
-        user_name = raw_user if raw_user != "airi_owner" else "Nhà Lữ Hành"
-        guilds = getattr(bot, "guilds", None) or []
-        primary_guild = guilds[0] if guilds else None
+        owner_ctx = resolve_airi_owner_and_guild(bot)
+        owner_id = str(owner_ctx.get("owner_id") or "").strip()
+        airi_uid = owner_id or f"airi:{raw_user[:48]}"
+        user_name = raw_user if raw_user != "airi_owner" else (owner_ctx.get("owner_name") or "Nhà Lữ Hành")
+        primary_guild = owner_ctx.get("guild")
+        default_ch = str(owner_ctx.get("default_channel_id") or "airi_companion")
+        unified_key = f"ayaka:unified:{owner_id}" if owner_id else None
 
+        action_reply = await execute_airi_discord_action(
+            latest_text,
+            bot=bot,
+            db=db_manager,
+            owner_ctx=owner_ctx,
+        )
+        if action_reply is not None:
+            if unified_key and hasattr(db_manager, "save_chat_history") and hasattr(db_manager, "get_chat_history"):
+                try:
+                    hist = await db_manager.get_chat_history(unified_key, limit=10)
+                    hist.append({"role": "user", "content": latest_text})
+                    hist.append({"role": "assistant", "content": action_reply})
+                    await db_manager.save_chat_history(unified_key, hist, max_messages=12)
+                except Exception as exc:
+                    logger.debug(f"Không lưu được ký ức hành động AIRI: {exc}")
+            if stream:
+                return await _stream_openai_text(request, model, action_reply)
+            return web.json_response(
+                _build_completion_json(model, action_reply),
+                headers=CORS_HEADERS,
+            )
+
+        concierge_kwargs: dict[str, Any] = {}
+        if unified_key:
+            concierge_kwargs["session_key_override"] = unified_key
         result = await generate_concierge_response(
             text=latest_text or "Xin chào Ayaka!",
             user_id=airi_uid,
             user_name=user_name,
-            channel_id="airi_companion",
+            channel_id=default_ch,
             guild=primary_guild,
             bot=bot,
             db=db_manager,
+            **concierge_kwargs,
         )
         reply_text = concierge_result_to_text(result, fast_mode=(model == "ayaka-gaming-fast"))
 

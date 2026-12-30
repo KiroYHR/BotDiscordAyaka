@@ -496,7 +496,7 @@ SMALLTALK_INTENTS: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
         ("khoe khong", "dang lam gi", "an com chua", "uong tra", "sakura mochi", "ban khong"),
         (
             "🍵 Tớ đang sắp xếp lại sổ sách của Hiệp Hội Yashiro và nhâm nhi chút trà ấm thôi~ Cậu hôm nay thế nào rồi?",
-            "🌸 Tớ khỏe lắm! Vừa ngắm tuyết rơi vừa chờ cậu ghé Phòng Trà Inazuma nè. Cậu ăn uống đầy đủ chưa đó?",
+            "🌸 Tớ khỏe lắm! Vừa ngắm tuyết rơi vừa chờ cậu ghé quán trà cùng tớ nè. Cậu ăn uống đầy đủ chưa đó?",
             "❄️ Nhắc tới Sakura Mochi làm tớ cũng thèm một miếng quá… Cậu rảnh thì ghé nghe nhạc hoặc làm ván `!caro` cùng tớ nhé!",
         ),
     ),
@@ -608,11 +608,12 @@ def _load_lore_entries() -> list[dict[str, Any]]:
     return entries
 
 
-def _build_welcome_embed() -> discord.Embed:
+def _build_welcome_embed(guild_name: str = "") -> discord.Embed:
+    place = guild_name.strip() if guild_name and guild_name.strip() else "Phòng Trà Inazuma"
     embed = discord.Embed(
         title="🌸 Kamisato Ayaka — Trợ Lý Server & HoYoverse",
         description=(
-            "Chào cậu! Tớ là **Kamisato Ayaka** ở Phòng Trà Inazuma~ Cậu cứ `@tag` tớ trò chuyện tự nhiên nhé:\n\n"
+            f"Chào cậu! Tớ là **Kamisato Ayaka** ở **{place}**~ Cậu cứ `@tag` tớ trò chuyện tự nhiên nhé:\n\n"
             "**1. 🛠️ Server & Bot:**\n"
             "• `mình mới vào server làm gì trước?`, `kênh gacha ở đâu?`\n"
             "• `ai là chủ server này?`, `hôm nay có bao nhiêu người online?`\n"
@@ -847,9 +848,10 @@ def _extract_grounding_facts(
 def _build_local_fallback_result(
     norm: str,
     server_answer: Optional[tuple[str, str]],
+    guild_name: str = "",
 ) -> ConciergeResult:
     if norm in GREETING_WORDS or len(norm) <= 1:
-        return ConciergeResult(embed=_build_welcome_embed(), show_dashboard_btn=True)
+        return ConciergeResult(embed=_build_welcome_embed(guild_name), show_dashboard_btn=True)
 
     # 1) Smalltalk thân thiện (đáp lời ấm áp ngay cả khi không có LLM)
     smalltalk = _match_smalltalk(norm)
@@ -940,13 +942,14 @@ def build_concierge_embed(
         return embed
 
     norm = strip_accents(text)
+    guild_name = str(getattr(guild, "name", "") or "") if guild else ""
     if norm in GREETING_WORDS or len(norm) <= 1:
-        return _build_welcome_embed()
+        return _build_welcome_embed(guild_name)
 
     if any(has_phrase(norm, kw) for kw in ("thong tin server", "server nay", "may chu", "kenh ban tin", "kenh nao", "thanh vien", "luat server", "gioi thieu server")):
         return _build_live_server_embed_sync(guild, bot)
 
-    result = _build_local_fallback_result(norm, server_answer=None)
+    result = _build_local_fallback_result(norm, server_answer=None, guild_name=guild_name)
     if result.embed:
         return result.embed
     return discord.Embed(title="🌸 Kamisato Ayaka", description=result.content or "", color=0xFFB7C5)
@@ -1036,6 +1039,7 @@ async def generate_concierge_response(
     guild: Optional[discord.Guild] = None,
     bot: Optional[Any] = None,
     db: Optional[Any] = None,
+    session_key_override: Optional[str] = None,
 ) -> ConciergeResult:
     """Pipeline Giai đoạn 14: Guardrail Priority-0 -> Action (Alarm/Music) -> Live Context -> Free Hybrid LLM -> Local Fallback."""
     # TẦNG 0: Lá chắn An toàn & Phạm vi (chạy ĐẦU TIÊN trước mọi từ khóa, hành động và trước AI)
@@ -1152,17 +1156,21 @@ async def generate_concierge_response(
             is_server_topic = False
         if extra_facts:
             fact_context = ("\n\n".join(extra_facts) + ("\n\n" + fact_context if fact_context else "")).strip()
-        session_key = f"ayaka:{channel_id}:{user_id}"
+        session_key = session_key_override or f"ayaka:{channel_id}:{user_id}"
         history: list[dict[str, str]] = []
         if db and hasattr(db, "get_chat_history"):
             history = await db.get_chat_history(session_key, limit=10)
 
+        ai_kwargs: dict[str, Any] = {}
+        if snapshot.get("guild_name"):
+            ai_kwargs["guild_name"] = snapshot["guild_name"]
         ai_reply = await generate_ayaka_ai_reply(
             user_text=text.strip() or "Xin chào Ayaka!",
             history=history,
             server_context_text=format_context_for_prompt(snapshot),
             fact_context=fact_context,
             user_name=user_name,
+            **ai_kwargs,
         )
         if ai_reply:
             if db and hasattr(db, "save_chat_history"):
@@ -1231,4 +1239,4 @@ async def generate_concierge_response(
         return ConciergeResult(embed=wiki_embed, show_dashboard_btn=False)
 
     # TẦNG 3: Local Fallback mượt mà khi chưa gắn key hoặc API gặp sự cố
-    return _build_local_fallback_result(norm, server_answer)
+    return _build_local_fallback_result(norm, server_answer, guild_name=snapshot.get("guild_name", ""))

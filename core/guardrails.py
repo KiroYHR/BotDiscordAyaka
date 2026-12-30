@@ -303,13 +303,13 @@ REFUSAL_VARIANTS: dict[str, tuple[str, ...]] = {
     "prompt_injection": (
         "🌸 Ưm… dù cậu có thử nhắc thế nào thì tớ vẫn là **Kamisato Ayaka** của Hiệp Hội Yashiro thôi! Cậu cần tớ hỗ trợ chuyện trong server hay trò chuyện về HoYoverse nào? 🍵",
         "❄️ Tớ không thể rời vai hay tiết lộ chỉ thị nội bộ của mình được đâu~ Mình quay lại xem kênh server, nhạc hay nhân vật HoYoverse nhé?",
-        "🍵 Khéo đùa ghê! Tớ vẫn luôn ở đây làm trợ lý Phòng Trà Inazuma của cậu mà. Muốn hỏi về `!gacha`, `!ytm` hay cốt truyện Genshin không nào?",
+        "🍵 Khéo đùa ghê! Tớ vẫn luôn ở đây làm trợ lý Phòng Trà Hiệp Hội Yashiro của cậu mà. Muốn hỏi về `!gacha`, `!ytm` hay cốt truyện Genshin không nào?",
         "🌸 Gia phong nhà Kamisato dạy tớ phải giữ vững lễ nghi và vai trò của mình. Cậu cần Ayaka tra giúp gì về server hay game HoYoverse hôm nay?",
     ),
     "politics_war": (
         "🌸 Chuyện chính trị hay chiến sự nằm ngoài phạm vi của Hiệp Hội Yashiro mất rồi… Để giữ không khí server thật yên bình, mình đổi sang chuyện game HoYoverse hoặc mời cậu nghe một bản nhạc nhé? 🍵",
         "❄️ Tớ xin phép không bàn luận về chính trị, bầu cử hay xung đột đâu cậu ạ. Nếu cậu muốn xem tin tức bản tin server hay hỏi về Teyvat, tớ sẵn lòng ngay!",
-        "🍵 Trà ấm ở Phòng Trà Inazuma chỉ dành cho những cuộc trò chuyện nhẹ nhàng thôi~ Mình nói về lịch trình, thú cưng hoặc nhân vật cậu thích nhé?",
+        "🍵 Trà ấm ở Phòng Trà Hiệp Hội Yashiro chỉ dành cho những cuộc trò chuyện nhẹ nhàng thôi~ Mình nói về lịch trình, thú cưng hoặc nhân vật cậu thích nhé?",
         "🌸 Những chủ đề nhạy cảm về thời cuộc không phải sở trường của Ayaka. Cậu thử hỏi tớ về `!poll` cho kèo chơi game hoặc tra nhân vật Genshin/HSR/ZZZ nha!",
     ),
     "religion": (
@@ -320,7 +320,7 @@ REFUSAL_VARIANTS: dict[str, tuple[str, ...]] = {
     ),
     "nsfw_18": (
         "❄️ Ơ kìa… xin cậu giữ phép lịch sự nhé! Ayaka không trả lời hay tạo nội dung 18+ đâu. Mình quay lại trò chuyện lành mạnh về server hoặc HoYoverse nha. 🍵",
-        "🌸 Những nội dung nhạy cảm hay không phù hợp thế này tớ xin phép từ chối nhé. Hãy giữ không khí Phòng Trà Inazuma luôn thanh lịch nào!",
+        "🌸 Những nội dung nhạy cảm hay không phù hợp thế này tớ xin phép từ chối nhé. Hãy giữ không khí server luôn thanh lịch nào!",
         "🍵 Tớ e là mình không thể hưởng ứng câu này được đâu cậu ạ. Nếu cậu cần tìm nhạc thư giãn, minigame hay hỏi về nhân vật, tớ sẵn sàng hỗ trợ!",
         "❄️ Ayaka chỉ đồng hành cùng các cuộc trò chuyện lịch sự thôi nha. Cậu đổi sang chủ đề khác cùng tớ nhé!",
     ),

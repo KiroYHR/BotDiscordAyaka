@@ -12,6 +12,7 @@ Tính năng:
 import argparse
 import asyncio
 import base64
+import datetime
 import io
 import os
 import subprocess
@@ -27,6 +28,11 @@ import aiohttp
 from dotenv import load_dotenv
 
 COMPANION_DIR = Path(__file__).resolve().parent
+if str(COMPANION_DIR) not in sys.path:
+    sys.path.insert(0, str(COMPANION_DIR))
+
+from airi_ws_client import send_input_text
+
 LOCAL_ENV = COMPANION_DIR / "companion.env"
 if LOCAL_ENV.exists():
     load_dotenv(LOCAL_ENV)
@@ -43,6 +49,60 @@ DEFAULT_VISION_PROMPT = os.getenv(
 ).strip()
 MIC_RECORD_SECONDS = float(os.getenv("MIC_RECORD_SECONDS", "5"))
 PREFER_LOCAL_EDGE_TTS = os.getenv("PREFER_LOCAL_EDGE_TTS", "true").strip().lower() in ("1", "true", "yes")
+AIRI_WS_URL = os.getenv("AIRI_WS_URL", "ws://127.0.0.1:6121/ws").strip()
+AIRI_WS_TOKEN = os.getenv("AIRI_WS_TOKEN", "").strip()
+SEND_TO_AIRI_CHAT = os.getenv("SEND_TO_AIRI_CHAT", "true").strip().lower() in ("1", "true", "yes")
+try:
+    REMINDER_HYDRATION_MIN = max(0, int(os.getenv("REMINDER_HYDRATION_MIN", "60")))
+except ValueError:
+    REMINDER_HYDRATION_MIN = 60
+REMINDER_RESIN_CHECK = os.getenv("REMINDER_RESIN_CHECK", "true").strip().lower() in ("1", "true", "yes")
+
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+
+def check_scheduled_wellness_message(
+    now_vn: datetime.datetime,
+    elapsed_hydration_min: float,
+    fired_daily_keys: set[str],
+    hydration_interval_min: Optional[int] = None,
+    resin_check_enabled: Optional[bool] = None,
+) -> Optional[tuple[str, str]]:
+    """Kiểm tra đến giờ nhắc uống nước/nghỉ mắt hoặc kiểm tra Nhựa/Reset Asia chưa.
+
+    Trả về tuple `(kind, message)` (`kind`: `'hydration'`, `'resin_2130'`, `'reset_0230'`) hoặc `None`.
+    """
+    interval = REMINDER_HYDRATION_MIN if hydration_interval_min is None else max(0, int(hydration_interval_min))
+    check_resin = REMINDER_RESIN_CHECK if resin_check_enabled is None else bool(resin_check_enabled)
+
+    local_dt = now_vn.astimezone(VN_TZ)
+    date_tag = local_dt.strftime("%Y-%m-%d")
+    hhmm = local_dt.strftime("%H:%M")
+
+    if check_resin:
+        if hhmm == "21:30":
+            key = f"resin_2130:{date_tag}"
+            if key not in fired_daily_keys:
+                fired_daily_keys.add(key)
+                return (
+                    "resin_2130",
+                    "Nhà Lữ Hành ơi, đã 21:30 rồi nè! Cậu nhớ kiểm tra Nhựa Nguyên Chất, Sức Mạnh Khai Phá, Pin và điểm danh !daily trước khi đi ngủ nhé! 🌸",
+                )
+        elif hhmm == "02:30":
+            key = f"reset_0230:{date_tag}"
+            if key not in fired_daily_keys:
+                fired_daily_keys.add(key)
+                return (
+                    "reset_0230",
+                    "Còn 30 phút nữa là tới 03:00 sáng — giờ reset server Asia HoYoverse rồi đó cậu! Xả nốt Nhựa rồi nghỉ ngơi sớm nha~ ❄️",
+                )
+
+    if interval > 0 and elapsed_hydration_min >= interval:
+        return (
+            "hydration",
+            "Cậu đã ngồi nhìn màn hình khá lâu rồi nè~ Nhớ uống một ngụm nước ấm, chớp mắt và vươn vai thư giãn chút nhé! 🍵",
+        )
+    return None
 
 
 def _auth_headers() -> dict[str, str]:
@@ -249,7 +309,30 @@ async def synthesize_speech(text: str, remote_only: bool = False) -> tuple[bytes
     return remote_audio, remote_provider
 
 
-async def run_screen_assist(question: Optional[str], use_mic: bool = False, play_audio: bool = True) -> None:
+async def _deliver_to_airi_or_local(text: str, play_audio: bool, push_to_airi: bool) -> None:
+    """Ưu tiên gửi thẳng vào khung chat AIRI 3D (để nhép miệng + giọng Nhật Vietsub); fallback loa Windows."""
+    pushed = False
+    if push_to_airi and SEND_TO_AIRI_CHAT:
+        prompt = (
+            "Hãy nói lại dịu dàng, ngắn gọn đúng ý này cho tớ (giữ nguyên thông tin chính): "
+            f"{text}"
+        )
+        pushed = await send_input_text(prompt, ws_url=AIRI_WS_URL, token=AIRI_WS_TOKEN)
+        if pushed:
+            print("[AIRI WS] Đã đẩy trực tiếp sang cửa sổ Ayaka 3D để nhép miệng & đọc giọng Nhật!")
+    if play_audio and not pushed:
+        mp3_bytes, provider = await synthesize_speech(text)
+        if mp3_bytes:
+            print(f"[TTS] Nguồn: {provider} ({len(mp3_bytes)} bytes)")
+            play_mp3_windows(mp3_bytes)
+
+
+async def run_screen_assist(
+    question: Optional[str],
+    use_mic: bool = False,
+    play_audio: bool = True,
+    push_to_airi: bool = True,
+) -> None:
     if not API_KEY:
         print("[Cảnh báo] Chưa đặt AIRI_API_KEY trong companion/companion.env hoặc biến môi trường!")
         return
@@ -275,14 +358,10 @@ async def run_screen_assist(question: Optional[str], use_mic: bool = False, play
         return
     print(f"\n🌸 Kamisato Ayaka: {reply}\n")
 
-    if play_audio:
-        mp3_bytes, provider = await synthesize_speech(reply)
-        if mp3_bytes:
-            print(f"[TTS] Nguồn: {provider} ({len(mp3_bytes)} bytes)")
-            play_mp3_windows(mp3_bytes)
+    await _deliver_to_airi_or_local(reply, play_audio=play_audio, push_to_airi=push_to_airi)
 
 
-def start_hotkey_daemon() -> None:
+def start_hotkey_daemon(enable_reminders: bool = True, push_to_airi: bool = True) -> None:
     import keyboard
 
     busy_lock = threading.Lock()
@@ -293,11 +372,31 @@ def start_hotkey_daemon() -> None:
             print("[Ayaka] Tớ đang xử lý câu hỏi trước, đợi chút nhé!")
             return
         try:
-            asyncio.run(run_screen_assist(None, use_mic=use_mic, play_audio=True))
+            asyncio.run(run_screen_assist(None, use_mic=use_mic, play_audio=True, push_to_airi=push_to_airi))
         except Exception as exc:
             print(f"[Lỗi] {exc}")
         finally:
             busy_lock.release()
+
+    def _reminder_loop() -> None:
+        last_hydration_ts = time.monotonic()
+        fired_daily: set[str] = set()
+        while not stop_event.wait(30.0):
+            elapsed_min = (time.monotonic() - last_hydration_ts) / 60.0
+            due = check_scheduled_wellness_message(datetime.datetime.now(VN_TZ), elapsed_min, fired_daily)
+            if not due:
+                continue
+            kind, msg = due
+            if kind == "hydration":
+                last_hydration_ts = time.monotonic()
+            print(f"\n[Nhắc nhở • {kind}] {msg}\n")
+            if busy_lock.acquire(blocking=False):
+                try:
+                    asyncio.run(_deliver_to_airi_or_local(msg, play_audio=True, push_to_airi=push_to_airi))
+                except Exception as exc:
+                    print(f"[Nhắc nhở lỗi] {exc}")
+                finally:
+                    busy_lock.release()
 
     def _on_screen() -> None:
         threading.Thread(target=_trigger, args=(False,), daemon=True).start()
@@ -313,8 +412,13 @@ def start_hotkey_daemon() -> None:
     keyboard.add_hotkey("ctrl+alt+v", _on_voice_screen)
     keyboard.add_hotkey("ctrl+alt+q", _on_quit)
 
+    if enable_reminders and (REMINDER_HYDRATION_MIN > 0 or REMINDER_RESIN_CHECK):
+        threading.Thread(target=_reminder_loop, daemon=True).start()
+
     print("🌸 Ayaka Gaming Companion Hotkey đã sẵn sàng!")
     print(f"   • Server: {API_BASE}")
+    print(f"   • AIRI WS: {AIRI_WS_URL} (đẩy chat 3D: {'BẬT' if (push_to_airi and SEND_TO_AIRI_CHAT) else 'TẮT'})")
+    print(f"   • Nhắc uống nước/nghỉ mắt: mỗi {REMINDER_HYDRATION_MIN} phút | Nhắc Nhựa 21:30 & 02:30: {'BẬT' if REMINDER_RESIN_CHECK else 'TẮT'}")
     print("   • Ctrl+Alt+S : Chụp màn hình game & hỏi nhanh Ayaka")
     print(f"   • Ctrl+Alt+V : Chụp màn hình + nói mic ({MIC_RECORD_SECONDS:.0f}s) hỏi Ayaka")
     print("   • Ctrl+Alt+Q : Thoát công cụ\n")
@@ -327,9 +431,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Kamisato Ayaka PC Gaming Vision & Voice Hotkey")
     parser.add_argument("--test-screen", type=str, default=None, help="Chụp màn hình 1 lần và hỏi câu chỉ định")
     parser.add_argument("--speak", type=str, default=None, help="Thử phát giọng đọc Ayaka 1 câu")
+    parser.add_argument("--push-airi", type=str, default=None, help="Gửi thẳng 1 câu sang cửa sổ AIRI 3D qua WebSocket")
+    parser.add_argument("--local-audio", action="store_true", help="Ép phát loa Windows thay vì đẩy sang AIRI 3D")
+    parser.add_argument("--no-reminders", action="store_true", help="Tắt luồng nhắc uống nước / Nhựa chạy nền")
     parser.add_argument("--remote-tts", action="store_true", help="Ép gọi thẳng endpoint Render /v1/audio/speech")
     parser.add_argument("--no-audio", action="store_true", help="Chỉ in văn bản, không phát âm thanh")
     args = parser.parse_args()
+
+    push_to_airi = not args.local_audio
+
+    if args.push_airi:
+        ok = asyncio.run(send_input_text(args.push_airi, ws_url=AIRI_WS_URL, token=AIRI_WS_TOKEN))
+        print(f"[AIRI WS] {'Đã gửi thành công!' if ok else 'Không kết nối/xác thực được (kiểm tra AIRI Desktop & AIRI_WS_TOKEN).'}")
+        sys.exit(0 if ok else 1)
 
     if args.speak:
         if args.remote_tts and not API_KEY:
@@ -342,10 +456,17 @@ def main() -> None:
         return
 
     if args.test_screen is not None:
-        asyncio.run(run_screen_assist(args.test_screen, use_mic=False, play_audio=(not args.no_audio)))
+        asyncio.run(
+            run_screen_assist(
+                args.test_screen,
+                use_mic=False,
+                play_audio=(not args.no_audio),
+                push_to_airi=push_to_airi,
+            )
+        )
         return
 
-    start_hotkey_daemon()
+    start_hotkey_daemon(enable_reminders=(not args.no_reminders), push_to_airi=push_to_airi)
 
 
 if __name__ == "__main__":

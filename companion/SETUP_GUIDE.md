@@ -120,3 +120,40 @@ cd E:\DuAnCaNhan\Minecraft\airi-minecraft
 pnpm dev
 ```
 Trong game có thể dùng `#help`, `#follow`, hoặc chat tự nhiên với `KamisatoAyaka`!
+
+---
+
+## 6. Nâng cấp Giai đoạn 16 (Điều khiển Discord bằng giọng nói, WS Bridge, Wake Word & 9 `.vmd`)
+
+### A. Bộ 9 file chuyển động `.vmd` (đã sửa tay ôm sát giáp & thêm 5 cảm xúc)
+Vào **AIRI Desktop → `▶ Hoạt ảnh`**, xóa bản cũ (`Ayaka_Thinking_v3.vmd`, `Ayaka_LadyPose_v4.vmd`) rồi nhập bộ mới trong `companion/models/`:
+- **Idle lặp kín (8s):** `Ayaka_Thinking_v4.vmd` (suy tư ôm sát giáp ngực), `Ayaka_LadyPose_v5.vmd` (trà đạo so le 2 tay ôm sát giáp), `Ayaka_Gentle_v3.vmd`.
+- **Cử chỉ 1 lần:** `Ayaka_Wave_v3.vmd`, `Ayaka_Happy_v1.vmd`, `Ayaka_Curious_v1.vmd`, `Ayaka_Surprised_v1.vmd`, `Ayaka_Bow_v1.vmd`, `Ayaka_Nod_v1.vmd`.
+
+### B. Đồng bộ ký ức Discord ↔ AIRI 3D & Ra lệnh Discord bằng giọng nói
+Đặt thêm 2 biến tùy chọn trên **Render Dashboard → Environment**:
+- `DISCORD_OWNER_ID`: ID tài khoản Discord của cậu (bật Developer Mode → chuột phải avatar → Copy User ID).
+- `PRIMARY_GUILD_ID`: ID server chính cậu dùng với AIRI 3D (để trống bot tự chọn server đầu tiên).
+
+Sau đó cậu có thể nói trực tiếp với Ayaka 3D:
+- *"Điểm danh giúp tớ"* / *"Nhận quà tháng"*
+- *"Tớ còn bao nhiêu nguyên thạch / pity?"*
+- *"Bật bài Lofi chill trên Discord"* / *"Qua bài nhạc"* / *"Tạm dừng nhạc"* / *"Tắt nhạc Discord"*
+- *"Trên Discord có ai online không?"* / *"Nhắc tớ 30 phút nữa đánh boss"*
+
+### C. Đẩy Screen Vision & Nhắc uống nước/Nhựa thẳng vào cửa sổ AIRI 3D (`ws://127.0.0.1:6121/ws`)
+1. Trong **AIRI Desktop → Cài Đặt → Server Channel**, sao chép token (nếu AIRI yêu cầu xác thực — xem thêm trong `%APPDATA%\ai.moeru.airi\server-channel-config.json`).
+2. Dán vào `AIRI_WS_TOKEN=` trong cả `companion/companion.env` và `E:\DuAnCaNhan\Minecraft\airi-minecraft\.env.local`.
+3. Kiểm tra nhanh kết nối WS:
+   ```powershell
+   .venv\Scripts\python.exe .\companion\game_vision_hotkey.py --push-airi "Xin chào Ayaka!"
+   ```
+4. Khi chạy `game_vision_hotkey.py`, bấm `Ctrl+Alt+S` / `Ctrl+Alt+V` sẽ tự đẩy kết quả Vision thẳng sang **Ayaka 3D** (nhép miệng + giọng Nhật Vietsub). Hệ thống nền cũng nhắc uống nước/nghỉ mắt mỗi **60 phút** và nhắc kiểm tra Nhựa lúc **21:30** & **02:30** (thêm `--no-reminders` hoặc `--local-audio` nếu muốn tắt).
+
+### D. Bật Từ đánh thức (`Wake Word` — *"Ayaka ơi!"*)
+1. Vào **AIRI Desktop → Cài Đặt → Thính giác (Nghe) → Từ đánh thức (Wake Word)**.
+2. Chọn đúng micro đầu vào, bật chế độ **VAD / Từ đánh thức** và nhập từ khóa ngắn rõ ràng (ví dụ: `Ayaka` hoặc `Ayaka ơi`).
+3. Mẹo: Đặt ngưỡng mic vừa đủ tránh tiếng quạt/phím cơ kích hoạt nhầm; nếu gặp lỗi tải mô hình offline thì kiểm tra kết nối mạng ở lần bật đầu tiên.
+
+### E. Đồng bộ `airi-minecraft` → AIRI 3D
+`airi-minecraft` đã gắn sẵn sự kiện `spawn`, `death`, máu thấp (`<= 6/20`, cooldown 30s) và tin nhắn chat gửi thẳng về `ws://127.0.0.1:6121/ws` để Ayaka 3D bình luận trực tiếp bằng giọng Nhật khi cậu chơi Minecraft!

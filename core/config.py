@@ -31,5 +31,9 @@ DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "").strip()
 WEB_BASE_URL = os.getenv("WEB_BASE_URL", "https://botdiscordayaka.onrender.com").strip().rstrip("/")
 DISCORD_REDIRECT_URI = os.getenv("DISCORD_REDIRECT_URI", f"{WEB_BASE_URL}/callback")
 
+# Giai đoạn 16 — Định danh chủ sở hữu & server chính cho đồng bộ ký ức Discord <-> AIRI 3D
+DISCORD_OWNER_ID = os.getenv("DISCORD_OWNER_ID", "").strip()
+PRIMARY_GUILD_ID = os.getenv("PRIMARY_GUILD_ID", "").strip()
+
 if not DISCORD_BOT_TOKEN:
     raise ValueError("Lỗi: DISCORD_BOT_TOKEN chưa được cấu hình trong file .env")

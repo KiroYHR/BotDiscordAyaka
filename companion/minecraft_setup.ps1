@@ -44,6 +44,11 @@ BOT_HOSTNAME=localhost
 BOT_PORT=$ServerPort
 BOT_PASSWORD=
 BOT_VERSION=$McVersion
+
+AIRI_WS_BASEURL=ws://127.0.0.1:6121/ws
+AIRI_CLIENT_NAME=ayaka-minecraft
+AIRI_ANNOUNCE_CHAT=true
+AIRI_WS_TOKEN=
 "@
     Set-Content -Path $EnvFile -Value $EnvContent -Encoding UTF8
     Write-Host "Da tao $EnvFile (hay dien AIRI_API_KEY that neu chua truyen tham so)." -ForegroundColor Green

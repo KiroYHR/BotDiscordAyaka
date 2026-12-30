@@ -1,10 +1,17 @@
-"""Tạo 4 file chuyển động MMD chuẩn nhị phân v3 (.vmd v2) cho cả 2 model chính chủ Kamisato Ayaka.
+"""Tạo bộ 9 file chuyển động MMD chuẩn nhị phân (.vmd v2) cho cả 2 model chính chủ Kamisato Ayaka.
 
-Đầu ra lưu vào `companion/models/` (dùng tên _v3 để AIRI không nạp nhầm cache cũ trong IndexedDB):
-1. Ayaka_Thinking_v3.vmd  — Tư thế suy tư chuẩn Ảnh 2, 0% xuyên nơ/áo, đủ 30 khớp ngón tay `１/２/３` (8s lặp kín).
-2. Ayaka_Gentle_v3.vmd    — Đứng nghỉ tự nhiên, hạ tay ngoài giáp hông, lắc người số 8 & nhịp thở rõ (8s lặp kín).
-3. Ayaka_LadyPose_v4.vmd  — Hai tay đặt so le kiểu trà đạo trước eo (tay phải trên, tay trái dưới), 0% đan/dính tay & 0% xuyên nơ (8s lặp kín).
-4. Ayaka_Wave_v3.vmd      — Tay phải giơ cao ngang đầu, lòng bàn tay hướng ra trước vẫy chào dịu dàng (3s cử chỉ 1 lần).
+Đầu ra lưu vào `companion/models/` (luôn đổi hậu tố phiên bản để AIRI không nạp nhầm cache cũ trong IndexedDB):
+- Idle lặp kín (8s @ 30fps):
+  1. Ayaka_Thinking_v4.vmd  — Tư thế suy tư ôm sát giáp ngực (0% lơ lửng, 0% xuyên nơ/áo), đủ 30 khớp ngón `１/２/３`.
+  2. Ayaka_LadyPose_v5.vmd  — Hai tay đặt so le kiểu trà đạo ôm sát giáp trước eo (tay phải trên, tay trái dưới).
+  3. Ayaka_Gentle_v3.vmd    — Đứng nghỉ tự nhiên, hạ tay ngoài giáp hông, lắc người số 8 & nhịp thở rõ.
+- Cử chỉ 1 lần (one-shot, đủ 30 khớp ngón tay & chỉ dùng morph chung của cả Base và Springbloom Missive):
+  4. Ayaka_Wave_v3.vmd      — Tay phải giơ cao ngang đầu vẫy chào dịu dàng (3s).
+  5. Ayaka_Happy_v1.vmd     — Vui mừng nhún nhẹ, mắt sao & nụ cười rạng rỡ (3s).
+  6. Ayaka_Curious_v1.vmd   — Nghiêng đầu tò mò 14°, tay phải khẽ đưa gần má (3s).
+  7. Ayaka_Surprised_v1.vmd — Bất ngờ ngả nhẹ ra sau, mắt mở tròn `びっくり` (2.5s).
+  8. Ayaka_Bow_v1.vmd       — Cúi chào kiểu trà đạo Inazuma thanh lịch (3.5s).
+  9. Ayaka_Nod_v1.vmd       — Gật đầu lắng nghe dịu dàng 2 nhịp (2s).
 
 Quy ước hệ tọa độ MMD trái tay (+X = trái nhân vật 左, +Y = lên, -Z = phía trước):
 - Hạ tay trái 左腕: xoay Z âm (qz < 0) | Hạ tay phải 右腕: xoay Z dương (qz > 0)
@@ -100,8 +107,7 @@ def _add_finger_curl(frames: list, frame_idx: int, extra_deg: float = 0.0) -> No
 
 
 def _add_thinking_fingers(frames: list, frame_idx: int) -> None:
-    """Ngón tay tư thế suy tư chuẩn Ảnh 2 (đủ 3 đốt １/２/３ = 30 khớp ngón)."""
-    # Tay trái ôm ngang trước nơ đỡ khuỷu phải: các ngón khum tự nhiên đều 3 đốt
+    """Ngón tay tư thế suy tư (đủ 3 đốt １/２/３ = 30 khớp ngón)."""
     left_curls = (
         ("人指", (-24.0, -32.0, -22.0)),
         ("中指", (-28.0, -38.0, -26.0)),
@@ -115,7 +121,6 @@ def _add_thinking_fingers(frames: list, frame_idx: int) -> None:
     frames.append(("左親指１", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 8.0, -16.0)))
     frames.append(("左親指２", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -14.0)))
 
-    # Tay phải đưa gần chạm cằm (chuẩn Ảnh 2): ngón trỏ cong nhẹ đỡ dưới cằm, 3 ngón sau khum gọn vào lòng bàn tay
     frames.append(("右人指１", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, -6.0, 16.0)))
     frames.append(("右人指２", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 26.0)))
     frames.append(("右人指３", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 18.0)))
@@ -143,7 +148,6 @@ def _add_wave_fingers(frames: list, frame_idx: int) -> None:
     ):
         for seg, deg in (("１", d1), ("２", d2), ("３", d3)):
             frames.append((f"左{finger}{seg}", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -deg)))
-            # Tay phải duỗi mềm (~3° mỗi đốt) để nhìn thân thiện như vẫy chào
             frames.append((f"右{finger}{seg}", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 3.0)))
     frames.append(("左親指０", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, 8.0, -8.0)))
     frames.append(("左親指１", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 4.0, -8.0)))
@@ -160,13 +164,8 @@ def _add_blink_morphs(morphs: list, blink_centers: tuple[int, ...]) -> None:
         morphs.append(("まばたき", c + 3, 0.0))
 
 
-def build_idle_thinking_v3() -> bytes:
-    """8 giây @ 30fps (240 frames) — tư thế suy tư chuẩn Ảnh 2, đã kiểm chứng FK sạch nơ/ngực (clr > +0.20).
-
-    - Tay trái: elbow=[1.53,13.68,2.20] (clr=+0.32), mid=[0.46,13.80,2.52] (clr=+0.72), wrist=[-0.61,13.93,2.83] (clr=+1.03)
-    - Tay phải: elbow=[-1.65,13.75,2.23] (clr=+0.43), mid=[-0.91,14.53,1.89] (clr=+0.20), wrist=[-0.18,15.31,1.56] (clr=+0.62)
-      mu bàn tay hướng trước (+Z=0.93), ngón trỏ hướng lên-trong đỡ dưới cằm (+Y=0.92, -Z=-0.26).
-    """
+def build_idle_thinking_v4() -> bytes:
+    """8 giây @ 30fps (240 frames) — tư thế suy tư ôm sát giáp ngực (sửa khoảng hở từ v3)."""
     total = 240
     step = 10
     bone_frames: list = []
@@ -179,29 +178,29 @@ def build_idle_thinking_v3() -> bytes:
         s2 = math.sin(w2)
         c1 = math.cos(w1)
 
-        bone_frames.append(("グルーブ", f, (0.16 * s1, 0.10 * s2, 0.0), _quat_from_euler_deg(0.0, 0.0, 0.0)))
-        bone_frames.append(("上半身", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.6 - 2.0 * s2, 0.0, 2.0 * s1)))
-        bone_frames.append(("上半身2", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(-0.8 - 2.2 * s2, 2.2 * math.sin(w1 + 0.4), 1.8 * math.sin(w1 + 0.8))))
+        bone_frames.append(("グルーブ", f, (0.14 * s1, 0.09 * s2, 0.0), _quat_from_euler_deg(0.0, 0.0, 0.0)))
+        bone_frames.append(("上半身", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.6 - 1.8 * s2, 0.0, 1.8 * s1)))
+        bone_frames.append(("上半身2", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(-0.8 - 2.0 * s2, 2.0 * math.sin(w1 + 0.4), 1.6 * math.sin(w1 + 0.8))))
 
-        hx = -2.5 + 1.8 * s1
-        hy = 3.5 * math.sin(w1 + 0.6)
-        hz = 4.5 + 2.8 * math.sin(w1 + 1.1)
+        hx = -2.5 + 1.6 * s1
+        hy = 3.2 * math.sin(w1 + 0.6)
+        hz = 4.5 + 2.5 * math.sin(w1 + 1.1)
         bone_frames.append(("首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx * 0.45, hy * 0.4, hz * 0.35)))
         bone_frames.append(("頭", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx, hy, hz)))
 
-        sh_b = 1.8 * s2
+        sh_b = 1.5 * s2
         bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -2.0 + sh_b)))
         bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0 - sh_b)))
 
-        # Tay trái ôm ngang trước nơ/ngực (0% xuyên nơ hồng hay giáp áo!)
-        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(40.0 + 1.2 * s2, 52.0, -12.0 - 1.0 * s2)))
-        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0 + 1.5 * s2, 112.0, 22.0)))
-        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(10.0 + 1.5 * s1, 10.0, -10.0)))
+        # Tay trái ôm sát mặt trước giáp ngực ngay phía trên nơ hồng (clr Base [0.27..0.64], Spr [0.29..0.87])
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0 + 1.0 * s2, 38.0, -26.0 - 0.8 * s2)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(18.0 + 1.2 * s2, 124.0, 12.0)))
+        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0 + 1.2 * s1, 8.0, -8.0)))
 
-        # Tay phải đưa lên đỡ dưới cằm chuẩn dáng Ảnh 2 (mu bàn tay hướng người xem)
-        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(55.0 + 1.2 * s2, -38.0, 26.0 + 1.0 * s1)))
-        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(48.0 + 1.5 * c1, -122.0, 18.0)))
-        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(50.0 + 2.0 * s1, 20.0 + 1.5 * c1, -10.0 + 1.8 * s2)))
+        # Tay phải thu khuỷu gọn, bàn tay nâng đỡ cằm thanh lịch (clr Base +0.22, Spr +0.20 toàn bộ chu kỳ)
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(54.0 + 1.0 * s2, -34.0, 24.0 + 0.8 * s1)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(48.0 + 1.2 * c1, -114.0, 18.0)))
+        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(50.0 + 1.8 * s1, 20.0 + 1.2 * c1, -10.0 + 1.4 * s2)))
 
         if f in (0, 120, 240):
             _add_thinking_fingers(bone_frames, f)
@@ -259,12 +258,8 @@ def build_idle_gentle_v3() -> bytes:
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
 
-def build_idle_lady_pose_v4() -> bytes:
-    """8 giây @ 30fps (240 frames) — hai tay so le kiểu trà đạo trước eo (tay phải trên, tay trái dưới), không dính/chéo tay & sạch nơ.
-
-    - Tay trái (dưới): elbow=[2.0,13.13,1.65] | mid=[1.36,13.22,2.58] (clr=+0.70) | wrist=[0.73,13.30,3.50] (clr=+1.62) | finger=[0.13,13.31,4.13]
-    - Tay phải (trên): elbow=[-1.94,13.32,1.85] | mid=[-1.21,13.55,2.68] (clr=+0.80) | wrist=[-0.49,13.78,3.51] (clr=+1.71) | finger=[0.21,13.88,4.02]
-    """
+def build_idle_lady_pose_v5() -> bytes:
+    """8 giây @ 30fps (240 frames) — hai tay đặt so le kiểu trà đạo ôm sát giáp trước eo (tay phải trên, tay trái dưới)."""
     total = 240
     step = 15
     bone_frames: list = []
@@ -276,25 +271,25 @@ def build_idle_lady_pose_v4() -> bytes:
         s1 = math.sin(w1)
         s2 = math.sin(w2)
 
-        bone_frames.append(("グルーブ", f, (0.14 * s1, 0.08 * s2, 0.0), _quat_from_euler_deg(0.0, 0.0, 0.0)))
-        bone_frames.append(("上半身", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.6 - 1.9 * s2, 0.0, 1.8 * s1)))
-        bone_frames.append(("上半身2", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(-0.5 - 2.0 * s2, 1.6 * math.sin(w1 + 0.4), 1.4 * math.sin(w1 + 0.8))))
+        bone_frames.append(("グルーブ", f, (0.12 * s1, 0.08 * s2, 0.0), _quat_from_euler_deg(0.0, 0.0, 0.0)))
+        bone_frames.append(("上半身", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.6 - 1.8 * s2, 0.0, 1.6 * s1)))
+        bone_frames.append(("上半身2", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(-0.5 - 1.9 * s2, 1.5 * math.sin(w1 + 0.4), 1.3 * math.sin(w1 + 0.8))))
 
-        hx = -1.0 + 1.5 * s2
-        hy = 3.0 * math.sin(w1 + 0.5)
-        hz = 2.6 * math.sin(w1 + 1.1)
+        hx = -1.0 + 1.4 * s2
+        hy = 2.8 * math.sin(w1 + 0.5)
+        hz = 2.4 * math.sin(w1 + 1.1)
         bone_frames.append(("首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx * 0.4, hy * 0.35, hz * 0.35)))
         bone_frames.append(("頭", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx, hy, hz)))
 
-        sh_b = 1.5 * s2
+        sh_b = 1.4 * s2
         bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -2.0 + sh_b)))
         bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0 - sh_b)))
-        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(22.0 + 1.2 * s2, 38.0, -20.0 - 1.0 * s2)))
-        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(30.0 + 1.2 * s2, -40.0, 18.0 + 1.0 * s2)))
-        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(16.0 + 1.4 * s2, 98.0, 16.0)))
-        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(24.0 + 1.4 * s2, -104.0, -18.0)))
-        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0 + 1.2 * s1, 10.0, -8.0)))
-        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0 + 1.2 * s1, -10.0, 10.0)))
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0 + 1.0 * s2, 20.0, -24.0 - 0.8 * s2)))
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(40.0 + 1.0 * s2, -26.0, 22.0 + 0.8 * s2)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(22.0 + 1.2 * s2, 128.0, 6.0)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0 + 1.2 * s2, -130.0, -10.0)))
+        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0 + 1.0 * s1, 10.0, -8.0)))
+        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0 + 1.0 * s1, -10.0, 10.0)))
         if f in (0, 120, 240):
             _add_finger_curl(bone_frames, f, extra_deg=2.0)
 
@@ -337,15 +332,171 @@ def build_wave_v3() -> bytes:
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
 
+def build_happy_v1() -> bytes:
+    """3 giây @ 30fps (90 frames) — vui mừng nhún nhẹ, hai tay nâng nhẹ trước ngực, mắt sao rạng rỡ."""
+    bone_frames: list = []
+    poses = (
+        (0, 0.0, 0.0, 0.0, 0.0, (6.0, 0.0, -32.0), (14.0, 10.0, 0.0), (6.0, 0.0, 32.0), (14.0, -10.0, 0.0)),
+        (16, 0.22, -2.5, -2.0, -5.0, (28.0, 28.0, -22.0), (30.0, 118.0, 16.0), (28.0, -28.0, 22.0), (30.0, -118.0, -16.0)),
+        (34, 0.08, 1.0, 2.0, 5.0, (30.0, 28.0, -20.0), (32.0, 120.0, 16.0), (30.0, -28.0, 20.0), (32.0, -120.0, -16.0)),
+        (52, 0.22, -2.0, -2.0, -4.0, (28.0, 28.0, -22.0), (30.0, 118.0, 16.0), (28.0, -28.0, 22.0), (30.0, -118.0, -16.0)),
+        (72, 0.06, 0.0, 0.0, 2.0, (22.0, 20.0, -26.0), (24.0, 80.0, 10.0), (22.0, -20.0, 26.0), (24.0, -80.0, -10.0)),
+        (90, 0.0, 0.0, 0.0, 0.0, (6.0, 0.0, -32.0), (14.0, 10.0, 0.0), (6.0, 0.0, 32.0), (14.0, -10.0, 0.0)),
+    )
+    for f, gy, body_rx, hx, hz, l_arm, l_elb, r_arm, r_elb in poses:
+        bone_frames.append(("グルーブ", f, (0.0, gy, 0.0), _quat_from_euler_deg(0.0, 0.0, 0.0)))
+        bone_frames.append(("上半身2", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(body_rx, 0.0, hz * 0.35)))
+        bone_frames.append(("首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx * 0.4, 0.0, hz * 0.4)))
+        bone_frames.append(("頭", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx, 0.0, hz)))
+        bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -2.0)))
+        bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0)))
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*l_arm)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*l_elb)))
+        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, 8.0, -6.0)))
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*r_arm)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*r_elb)))
+        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, -8.0, 6.0)))
+        if f in (0, 45 if False else 34, 90):
+            _add_finger_curl(bone_frames, f, extra_deg=-4.0)
+
+    morph_frames = [
+        ("笑い", 0, 0.0), ("笑い", 15, 0.75), ("笑い", 70, 0.75), ("笑い", 90, 0.0),
+        ("口角上げ", 0, 0.0), ("口角上げ", 15, 0.60), ("口角上げ", 70, 0.60), ("口角上げ", 90, 0.0),
+        ("星目", 0, 0.0), ("星目", 15, 0.35), ("星目", 70, 0.35), ("星目", 90, 0.0),
+    ]
+    return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
+
+
+def build_curious_v1() -> bytes:
+    """3 giây @ 30fps (90 frames) — nghiêng đầu tò mò 14°, tay phải khẽ đưa gần má."""
+    bone_frames: list = []
+    poses = (
+        (0, 0.0, 0.0, 0.0, (6.0, 0.0, 32.0), (14.0, -10.0, 0.0), (4.0, 0.0, 5.0)),
+        (22, 14.0, -2.5, 4.0, (44.0, -28.0, 26.0), (42.0, -120.0, 14.0), (38.0, 18.0, -8.0)),
+        (60, 13.0, -2.0, 5.0, (44.0, -28.0, 26.0), (42.0, -120.0, 14.0), (36.0, 16.0, -6.0)),
+        (90, 0.0, 0.0, 0.0, (6.0, 0.0, 32.0), (14.0, -10.0, 0.0), (4.0, 0.0, 5.0)),
+    )
+    for f, hz, hx, hy, r_arm, r_elb, r_wr in poses:
+        bone_frames.append(("上半身2", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(-0.5, hy * 0.4, hz * 0.2)))
+        bone_frames.append(("首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx * 0.4, hy * 0.4, hz * 0.45)))
+        bone_frames.append(("頭", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx, hy, hz * 0.55)))
+        bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -3.0)))
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, 0.0, -32.0)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(14.0, 10.0, 0.0)))
+        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(4.0, 0.0, -5.0)))
+        bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0)))
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*r_arm)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*r_elb)))
+        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*r_wr)))
+        if f in (0, 22, 90):
+            _add_finger_curl(bone_frames, f, extra_deg=0.0)
+
+    morph_frames = [
+        ("なごみ", 0, 0.0), ("なごみ", 20, 0.25), ("なごみ", 65, 0.25), ("なごみ", 90, 0.0),
+        ("上", 0, 0.0), ("上", 20, 0.35), ("上", 65, 0.35), ("上", 90, 0.0),
+    ]
+    return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
+
+
+def build_surprised_v1() -> bytes:
+    """2.5 giây @ 30fps (75 frames) — bất ngờ ngả nhẹ ra sau, hai tay nâng nhẹ ra ngoài ngực."""
+    bone_frames: list = []
+    poses = (
+        (0, 0.0, 0.0, (6.0, 0.0, -32.0), (14.0, 10.0, 0.0), (6.0, 0.0, 32.0), (14.0, -10.0, 0.0)),
+        (10, 0.16, -5.0, (24.0, 16.0, -24.0), (38.0, 72.0, 14.0), (24.0, -16.0, 24.0), (38.0, -72.0, -14.0)),
+        (36, 0.08, -4.0, (22.0, 16.0, -24.0), (36.0, 70.0, 14.0), (22.0, -16.0, 24.0), (36.0, -70.0, -14.0)),
+        (75, 0.0, 0.0, (6.0, 0.0, -32.0), (14.0, 10.0, 0.0), (6.0, 0.0, 32.0), (14.0, -10.0, 0.0)),
+    )
+    for f, gy, body_rx, l_arm, l_elb, r_arm, r_elb in poses:
+        bone_frames.append(("グルーブ", f, (0.0, gy, 0.0), _quat_from_euler_deg(0.0, 0.0, 0.0)))
+        bone_frames.append(("上半身", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(body_rx, 0.0, 0.0)))
+        bone_frames.append(("首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(body_rx * 0.4, 0.0, 0.0)))
+        bone_frames.append(("頭", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(-body_rx * 0.3, 0.0, 0.0)))
+        bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -2.0)))
+        bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0)))
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*l_arm)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*l_elb)))
+        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(4.0, 4.0, -4.0)))
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*r_arm)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(*r_elb)))
+        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(4.0, -4.0, 4.0)))
+        if f in (0, 10, 75):
+            _add_finger_curl(bone_frames, f, extra_deg=-8.0)
+
+    morph_frames = [
+        ("びっくり", 0, 0.0), ("びっくり", 8, 0.85), ("びっくり", 45, 0.85), ("びっくり", 75, 0.0),
+        ("お", 0, 0.0), ("お", 8, 0.45), ("お", 40, 0.40), ("お", 75, 0.0),
+    ]
+    return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
+
+
+def build_bow_v1() -> bytes:
+    """3.5 giây @ 30fps (105 frames) — cúi chào trà đạo Inazuma thanh lịch (hai tay LadyPose_v5)."""
+    bone_frames: list = []
+    poses = (
+        (0, 0.0, 0.0, 0.0),
+        (28, 18.0, 14.0, 10.0),
+        (64, 18.0, 14.0, 10.0),
+        (105, 0.0, 0.0, 0.0),
+    )
+    for f, u1_rx, u2_rx, h_rx in poses:
+        bone_frames.append(("上半身", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(u1_rx, 0.0, 0.0)))
+        bone_frames.append(("上半身2", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(u2_rx, 0.0, 0.0)))
+        bone_frames.append(("首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(h_rx * 0.4, 0.0, 0.0)))
+        bone_frames.append(("頭", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(h_rx * 0.6, 0.0, 0.0)))
+        bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -2.0)))
+        bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0)))
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0, 20.0, -24.0)))
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(40.0, -26.0, 22.0)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(22.0, 128.0, 6.0)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0, -130.0, -10.0)))
+        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, 10.0, -8.0)))
+        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0, -10.0, 10.0)))
+        if f in (0, 28, 105):
+            _add_finger_curl(bone_frames, f, extra_deg=2.0)
+
+    morph_frames = [
+        ("まばたき", 0, 0.0), ("まばたき", 22, 0.90), ("まばたき", 68, 0.90), ("まばたき", 95, 0.0),
+        ("なごみ", 0, 0.0), ("なごみ", 22, 0.50), ("なごみ", 72, 0.50), ("なごみ", 105, 0.0),
+    ]
+    return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
+
+
+def build_nod_v1() -> bytes:
+    """2 giây @ 30fps (60 frames) — gật đầu lắng nghe dịu dàng 2 nhịp."""
+    bone_frames: list = []
+    nods = ((0, 0.0), (12, 10.0), (24, -1.5), (38, 9.0), (52, 0.0), (60, 0.0))
+    for f, hx in nods:
+        bone_frames.append(("首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx * 0.45, 0.0, 0.0)))
+        bone_frames.append(("頭", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx * 0.65, 0.0, 0.0)))
+        bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -3.0)))
+        bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 3.0)))
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, 0.0, -32.0)))
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, 0.0, 32.0)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(14.0, 10.0, 0.0)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(14.0, -10.0, 0.0)))
+        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(4.0, 0.0, -5.0)))
+        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(4.0, 0.0, 5.0)))
+        if f in (0, 24, 60):
+            _add_finger_curl(bone_frames, f, extra_deg=0.0)
+
+    morph_frames = [
+        ("にこり", 0, 0.0), ("にこり", 12, 0.45), ("にこり", 46, 0.45), ("にこり", 60, 0.0),
+    ]
+    return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    # Xóa các file cũ để người dùng không chọn nhầm bản lỗi/cache cũ
+    # Xóa các file cũ để người dùng không chọn nhầm bản lỗi/cache cũ trong IndexedDB
     for old_name in (
         "Ayaka_Idle_Thinking.vmd",
         "Ayaka_Idle_Gentle.vmd",
         "Ayaka_Idle_LadyPose.vmd",
         "Ayaka_Wave_Hello.vmd",
+        "Ayaka_Thinking_v3.vmd",
         "Ayaka_LadyPose_v3.vmd",
+        "Ayaka_LadyPose_v4.vmd",
     ):
         old_path = OUT_DIR / old_name
         if old_path.exists():
@@ -353,15 +504,20 @@ def main() -> None:
             print(f"Removed old {old_path.name}")
 
     outputs = {
-        "Ayaka_Thinking_v3.vmd": build_idle_thinking_v3(),
+        "Ayaka_Thinking_v4.vmd": build_idle_thinking_v4(),
+        "Ayaka_LadyPose_v5.vmd": build_idle_lady_pose_v5(),
         "Ayaka_Gentle_v3.vmd": build_idle_gentle_v3(),
-        "Ayaka_LadyPose_v4.vmd": build_idle_lady_pose_v4(),
         "Ayaka_Wave_v3.vmd": build_wave_v3(),
+        "Ayaka_Happy_v1.vmd": build_happy_v1(),
+        "Ayaka_Curious_v1.vmd": build_curious_v1(),
+        "Ayaka_Surprised_v1.vmd": build_surprised_v1(),
+        "Ayaka_Bow_v1.vmd": build_bow_v1(),
+        "Ayaka_Nod_v1.vmd": build_nod_v1(),
     }
     for fname, blob in outputs.items():
         path = OUT_DIR / fname
         path.write_bytes(blob)
-        print(f"Generated {path} ({len(blob)} bytes)")
+        print(f"Generated {path.name} ({len(blob)} bytes)")
 
 
 if __name__ == "__main__":

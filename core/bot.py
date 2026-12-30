@@ -5,6 +5,7 @@ import sys
 import discord
 from discord.ext import commands
 from core import config
+from core.airi_actions import is_unified_owner
 from core.concierge import generate_concierge_response
 from web.web_dashboard import start_web_server
 
@@ -96,6 +97,11 @@ async def on_message(message: discord.Message):
             clean_content = re.sub(rf"<@!?{bot.user.id}>", "", clean_content).strip()
             clean_content = clean_content.replace(f"@{bot.user.display_name}", "").strip()
 
+        unified_key = (
+            f"ayaka:unified:{message.author.id}"
+            if is_unified_owner(str(message.author.id), bot, message.guild)
+            else None
+        )
         async with message.channel.typing():
             result = await generate_concierge_response(
                 text=clean_content,
@@ -105,6 +111,7 @@ async def on_message(message: discord.Message):
                 guild=message.guild,
                 bot=bot,
                 db=getattr(bot, "db", None),
+                session_key_override=unified_key,
             )
 
         view = result.view
