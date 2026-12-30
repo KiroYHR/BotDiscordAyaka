@@ -366,8 +366,16 @@ class TestAiriWebSocketClient(unittest.IsolatedAsyncioTestCase):
                     data = json.loads(msg.data)
                     received.append(data)
                     if data.get("type") == "module:authenticate":
-                        ok = data.get("data", {}).get("token") == "tok-123"
-                        await ws.send_json({"type": "module:authenticated", "data": {"authenticated": ok}})
+                        if data.get("data", {}).get("token") == "tok-123":
+                            await ws.send_json({
+                                "json": {"type": "module:authenticated", "data": {"authenticated": True}},
+                                "meta": {"v": 1},
+                            })
+                        else:
+                            await ws.send_json({
+                                "json": {"type": "error", "data": {"message": "invalid token"}},
+                                "meta": {"v": 1},
+                            })
             return ws
 
         app = web.Application()
@@ -381,7 +389,7 @@ class TestAiriWebSocketClient(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([e["type"] for e in received], ["module:authenticate", "module:announce", "input:text"])
             self.assertEqual(received[2]["data"]["text"], "Chào Ayaka 3D!")
 
-            # Bad token fails closed
+            # Bad token fails closed on SuperJSON error envelope
             received.clear()
             bad = await send_input_text("Should fail", ws_url=ws_url, token="wrong", timeout=2.0)
             self.assertFalse(bad)

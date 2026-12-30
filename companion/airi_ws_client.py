@@ -27,6 +27,16 @@ def _resolve_ws_settings(ws_url: Optional[str], token: Optional[str]) -> tuple[s
     return url, tok
 
 
+def _unwrap_event(payload: Any) -> dict[str, Any]:
+    """Giải gói SuperJSON của AIRI Desktop v0.16.2 (`{"json": {...}, "meta": ...}`) hoặc JSON thuần."""
+    if not isinstance(payload, dict):
+        return {}
+    inner = payload.get("json")
+    if isinstance(inner, dict) and isinstance(inner.get("type"), str):
+        return inner
+    return payload
+
+
 async def _send_airi_event(
     event_type: str,
     event_data: dict[str, Any],
@@ -40,29 +50,38 @@ async def _send_airi_event(
         client_timeout = aiohttp.ClientTimeout(total=timeout)
         async with aiohttp.ClientSession(timeout=client_timeout) as session:
             async with session.ws_connect(url, heartbeat=15.0) as ws:
-                if tok:
-                    await ws.send_json({"type": "module:authenticate", "data": {"token": tok}})
-                    auth_ok = False
-                    deadline = asyncio.get_running_loop().time() + min(3.0, timeout)
-                    while asyncio.get_running_loop().time() < deadline:
-                        rem = max(0.1, deadline - asyncio.get_running_loop().time())
+                await ws.send_json({"type": "module:authenticate", "data": {"token": tok}})
+                auth_ok = False
+                deadline = asyncio.get_running_loop().time() + min(3.0, timeout)
+                while asyncio.get_running_loop().time() < deadline:
+                    rem = max(0.1, deadline - asyncio.get_running_loop().time())
+                    try:
+                        msg = await ws.receive(timeout=rem)
+                    except asyncio.TimeoutError:
+                        break
+                    if msg.type == aiohttp.WSMsgType.TEXT:
                         try:
-                            msg = await ws.receive(timeout=rem)
-                        except asyncio.TimeoutError:
+                            raw_payload = json.loads(msg.data)
+                        except ValueError:
+                            continue
+                        payload = _unwrap_event(raw_payload)
+                        ev_type = payload.get("type")
+                        if ev_type == "module:authenticated":
+                            auth_ok = bool((payload.get("data") or {}).get("authenticated"))
                             break
-                        if msg.type == aiohttp.WSMsgType.TEXT:
-                            try:
-                                payload = json.loads(msg.data)
-                            except ValueError:
-                                continue
-                            if payload.get("type") == "module:authenticated":
-                                auth_ok = bool((payload.get("data") or {}).get("authenticated"))
-                                break
-                        elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                            break
-                    if not auth_ok:
-                        logger.warning("AIRI Server Channel từ chối xác thực (kiểm tra AIRI_WS_TOKEN).")
-                        return False
+                        if ev_type == "error":
+                            err_msg = str((payload.get("data") or {}).get("message") or "")
+                            if "invalid token" in err_msg.lower() or "not authenticated" in err_msg.lower():
+                                logger.warning(
+                                    "AIRI Desktop WS từ chối xác thực (%s). Mở Cài Đặt -> Kết nối (Connection), copy Auth Token vào AIRI_WS_TOKEN.",
+                                    err_msg,
+                                )
+                                return False
+                    elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                        break
+                if not auth_ok:
+                    logger.warning("AIRI Server Channel từ chối xác thực (kiểm tra AIRI_WS_TOKEN).")
+                    return False
 
                 await ws.send_json(
                     {
