@@ -38,6 +38,7 @@ def build_ytdl_options(default_search: str) -> dict:
         'no_warnings': True,
         'default_search': default_search,
         'source_address': '0.0.0.0',
+        'socket_timeout': 8,
     }
     if default_search == 'ytsearch':
         opts['format'] = (
@@ -68,10 +69,57 @@ def format_duration(seconds):
 
 
 _TRACK_NOISE_RE = re.compile(
-    r"\s*[\(\[]\s*(?:official\s*(?:music\s*)?(?:video|mv|audio|visualizer|lyric\s*video)|mv|m/v|lyrics?|audio|vietsub|engsub|hd|4k|full\s*ver\.?|live(?:\s+at\s+[^)\]]+)?|feat\.?[^)\]]*)\s*[\)\]]",
+    r"\s*[\(\[]\s*(?:"
+    r"official\s*(?:music\s*)?(?:video|mv|audio|visualizer|lyric\s*video)"
+    r"|mv|m/v|lyrics?|audio|vietsub|engsub|hd|4k|full\s*ver\.?"
+    r"|live(?:\s+at\s+[^)\]]+)?|feat\.?[^)\]]*"
+    r"|[^)\]]*\b(?:remix|lofi|lo-fi|slowed|speed\s*up|sped\s*up|nightcore|cover|karaoke|mashup|instrumental|beat|tiktok|version|ver\.?)\b[^)\]]*"
+    r"|prod\.?\s+[^)\]]+"
+    r")\s*[\)\]]",
     flags=re.IGNORECASE,
 )
+_VARIANT_RE = re.compile(
+    r"\b(?:remix|lofi|lo-fi|slowed|speed\s*up|sped\s*up|nightcore|cover|karaoke|mashup|instrumental|8d|bass\s*boost(?:ed)?)\b",
+    flags=re.IGNORECASE,
+)
+_AUDIO_EXT_RE = re.compile(r"\.(?:mp3|wav|flac|m4a|ogg)$", flags=re.IGNORECASE)
 _GENERIC_ARTISTS = {"youtube", "youtube music", "soundcloud", "unknown", "various artists", ""}
+_CHANNEL_TOKENS = (
+    "music", "records", "entertainment", "channel", "official",
+    "remix", "mix", "dj", "lofi", "vpop", "media", "beats", "tv",
+)
+_REMIX_CHANNEL_TOKENS = ("remix", "dj", "mix")
+
+
+def _has_variant_tag(text: str) -> bool:
+    return bool(_VARIANT_RE.search(text or ""))
+
+
+def _parse_duration_str(value: Any) -> int:
+    """Chuyển chuỗi thời lượng 'M:SS' / 'H:MM:SS' hoặc số giây sang int giây."""
+    if value is None or isinstance(value, bool):
+        return 0
+    if isinstance(value, (int, float)):
+        return max(0, int(round(value)))
+    raw = str(value).strip()
+    if not raw:
+        return 0
+    if raw.replace(".", "", 1).isdigit():
+        try:
+            return max(0, int(round(float(raw))))
+        except ValueError:
+            return 0
+    parts = raw.split(":")
+    if not (2 <= len(parts) <= 3) or not all(p.isdigit() for p in parts):
+        return 0
+    total = 0
+    for p in parts:
+        total = total * 60 + int(p)
+    return max(0, total)
+
+
+def _tokenize_title(text: str) -> set[str]:
+    return {tok for tok in re.findall(r"\w+", (text or "").lower()) if len(tok) >= 2}
 
 
 def parse_track_metadata(raw_title: str, raw_artist: str = "") -> tuple[str, str]:
@@ -82,6 +130,7 @@ def parse_track_metadata(raw_title: str, raw_artist: str = "") -> tuple[str, str
     if " | " in title:
         title = title.split(" | ", 1)[0].strip()
 
+    title = _AUDIO_EXT_RE.sub("", title).strip()
     title = _TRACK_NOISE_RE.sub("", title)
     title = re.sub(r"\s{2,}", " ", title).strip(" -–—")
 
@@ -93,15 +142,30 @@ def parse_track_metadata(raw_title: str, raw_artist: str = "") -> tuple[str, str
         left, right = title.split(" - ", 1)
         left, right = left.strip(), right.strip()
         artist_low = artist.lower()
-        is_label_or_generic = (
-            artist_low in _GENERIC_ARTISTS
-            or artist_low == left.lower()
-            or (raw_artist or "").strip().lower().endswith("vevo")
-            or any(tok in artist_low for tok in ("music", "records", "entertainment", "channel", "official"))
+        is_vn_order = (
+            bool(left and right)
+            and (
+                artist_low == right.lower()
+                or (
+                    any(tok in artist_low for tok in _REMIX_CHANNEL_TOKENS)
+                    and len(left.split()) >= 3
+                    and len(right.split()) <= 2
+                )
+            )
         )
-        if left and right and is_label_or_generic:
-            artist = left
-            title = right
+        if is_vn_order:
+            title = left
+            artist = right
+        else:
+            is_label_or_generic = (
+                artist_low in _GENERIC_ARTISTS
+                or artist_low == left.lower()
+                or (raw_artist or "").strip().lower().endswith("vevo")
+                or any(tok in artist_low for tok in _CHANNEL_TOKENS)
+            )
+            if left and right and is_label_or_generic:
+                artist = left
+                title = right
 
     return (title or (raw_title or "").strip()), artist
 
@@ -227,7 +291,7 @@ class MusicPlayerView(discord.ui.View):
             return
 
         await interaction.response.defer(ephemeral=True)
-        lyrics_text = await self.cog.fetch_lyrics(current['title'])
+        lyrics_text = await self.cog.fetch_lyrics(current.get('clean_title') or current['title'], current.get('artist', ''))
         if not lyrics_text:
             await interaction.followup.send("Tớ không tìm thấy lời bài hát chuẩn cho bản remix/cover này! 😥", ephemeral=True)
             return
@@ -276,6 +340,7 @@ class MusicCog(commands.Cog):
         self._manual_action = {}
         self._play_locks = {}
         self._http_session = None
+        self._yt_bot_blocked_until: float = 0.0
 
     def _find_ffmpeg(self) -> str:
         ffmpeg_bin = shutil.which("ffmpeg")
@@ -418,31 +483,125 @@ class MusicCog(commands.Cog):
         if not self.ytmusic:
             return None
         loop = asyncio.get_running_loop()
+        wants_variant = _has_variant_tag(query)
 
         def _do_search():
+            first_valid = None
             for filter_type in ("songs", "videos"):
                 try:
-                    results = self.ytmusic.search(query, filter=filter_type, limit=3) or []
+                    results = self.ytmusic.search(query, filter=filter_type, limit=6) or []
                 except Exception as err:
                     logger.warning(f"Lỗi tìm YTMusic ({filter_type}) cho '{query}': {err}")
                     results = []
                 for item in results:
                     vid = item.get("videoId")
-                    if vid:
-                        title = item.get("title") or query
-                        artists = [a.get("name") for a in (item.get("artists") or []) if a.get("name")]
-                        formatted_title = f"{title} - {', '.join(artists)}" if artists else title
-                        thumbs = item.get("thumbnails") or []
-                        best_thumb = thumbs[-1].get("url", "") if thumbs else ""
-                        return {
-                            "video_id": vid,
-                            "url": f"https://music.youtube.com/watch?v={vid}",
-                            "title": formatted_title,
-                            "thumbnail": best_thumb,
-                        }
-            return None
+                    if not vid:
+                        continue
+                    title = str(item.get("title") or query).strip()
+                    artists = [str(a.get("name")).strip() for a in (item.get("artists") or []) if a.get("name")]
+                    artist_str = ", ".join(artists)
+                    formatted_title = f"{title} - {artist_str}" if artist_str else title
+                    thumbs = item.get("thumbnails") or []
+                    best_thumb = thumbs[-1].get("url", "") if thumbs else ""
+                    meta = {
+                        "video_id": vid,
+                        "url": f"https://music.youtube.com/watch?v={vid}",
+                        "title": formatted_title,
+                        "track_title": title,
+                        "artist": artist_str,
+                        "duration_sec": _parse_duration_str(item.get("duration") or item.get("duration_seconds")),
+                        "thumbnail": best_thumb,
+                    }
+                    if first_valid is None:
+                        first_valid = meta
+                    if wants_variant or not _has_variant_tag(f"{title} {artist_str}"):
+                        return meta
+            return first_valid
 
         return await loop.run_in_executor(None, _do_search)
+
+    @staticmethod
+    def _select_best_soundcloud_entry(
+        entries: list[dict],
+        original_query: str,
+        ytm_meta: Optional[dict] = None,
+    ) -> Optional[dict]:
+        """Chọn kết quả SoundCloud sát bản gốc nhất (tránh chọn nhầm remix/mashup/clip ngắn)."""
+        candidates = [e for e in (entries or []) if e and (e.get("url") or e.get("webpage_url"))]
+        if not candidates:
+            return None
+
+        wants_variant = _has_variant_tag(original_query)
+        expected_dur = int((ytm_meta or {}).get("duration_sec") or 0)
+        ytm_track_title = str((ytm_meta or {}).get("track_title") or "")
+        ytm_artist = str((ytm_meta or {}).get("artist") or "")
+        ref_tokens = _tokenize_title(f"{original_query} {ytm_track_title} {ytm_artist}")
+        allow_x = (" x " in (original_query or "").lower()) or (" x " in ytm_track_title.lower())
+
+        best_entry = None
+        best_score = float("-inf")
+        for idx, entry in enumerate(candidates):
+            e_title = str(entry.get("title") or "")
+            e_uploader = str(entry.get("uploader") or "")
+            combined = f"{e_title} {e_uploader}"
+            score = -idx * 0.5
+
+            if not wants_variant:
+                if _has_variant_tag(combined):
+                    score -= 60.0
+                if " x " in e_title.lower() and not allow_x:
+                    score -= 35.0
+            elif _has_variant_tag(combined):
+                score += 20.0
+
+            dur = float(entry.get("duration") or 0)
+            use_expected_dur = expected_dur > 0 and dur > 0 and (not wants_variant or _has_variant_tag(ytm_track_title))
+            if use_expected_dur:
+                diff = abs(dur - expected_dur)
+                if diff <= 8:
+                    score += 50.0
+                elif diff <= 20:
+                    score += 30.0
+                elif diff <= 35:
+                    score += 5.0
+                else:
+                    score -= 35.0
+            if dur > 0 and dur < 45 and (expected_dur == 0 or expected_dur >= 60):
+                score -= 50.0
+
+            if ref_tokens:
+                overlap = len(ref_tokens & _tokenize_title(combined))
+                score += min(24.0, overlap * 4.0)
+
+            if score > best_score:
+                best_score = score
+                best_entry = entry
+
+        return best_entry
+
+    async def _extract_soundcloud_best(
+        self,
+        search_term: str,
+        original_query: str,
+        ytm_meta: Optional[dict] = None,
+    ) -> dict:
+        """Tìm 5 kết quả SoundCloud, chấm điểm chọn bản gốc sát nhất rồi mới trích luồng."""
+        loop = asyncio.get_running_loop()
+        search_opts = {'quiet': True, 'no_warnings': True, 'extract_flat': True, 'socket_timeout': 8}
+        flat_ytdl = yt_dlp.YoutubeDL(search_opts)
+        try:
+            flat_data = await loop.run_in_executor(
+                None,
+                lambda: flat_ytdl.extract_info(f"scsearch5:{search_term}", download=False),
+            )
+            entries = (flat_data or {}).get("entries") or []
+            best = self._select_best_soundcloud_entry(entries, original_query, ytm_meta=ytm_meta)
+            best_url = (best or {}).get("url") or (best or {}).get("webpage_url")
+            if best_url:
+                return await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(best_url, download=False))
+        except Exception as err:
+            logger.debug(f"scsearch5 fallback lỗi ({search_term}): {err}")
+        return await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(search_term, download=False))
 
     async def search_ytmusic_tracks(self, query: str, limit: int = 4) -> list[dict[str, str]]:
         """Tìm danh sách bài hát trên YouTube Music phục vụ gợi ý & nút phát 1 chạm."""
@@ -565,7 +724,8 @@ class MusicCog(commands.Cog):
         abr = int(round(float(raw_abr))) if raw_abr else 0
         ext = str(chosen_fmt.get('ext') or entry.get('ext') or '').lower()
 
-        title = entry.get('title') or (ytm_meta or {}).get('title') or 'Unknown Title'
+        raw_entry_title = str(entry.get('title') or '')
+        title = raw_entry_title or (ytm_meta or {}).get('title') or 'Unknown Title'
         raw_artist = (
             (ytm_meta or {}).get('artist')
             or entry.get('artist')
@@ -573,7 +733,17 @@ class MusicCog(commands.Cog):
             or entry.get('uploader')
             or ''
         )
-        clean_title, artist = parse_track_metadata(str(title), str(raw_artist))
+        ytm_track_title = str((ytm_meta or {}).get('track_title') or '').strip()
+        if ytm_track_title and not _has_variant_tag(original_query):
+            clean_title, artist = parse_track_metadata(ytm_track_title, str((ytm_meta or {}).get('artist') or ''))
+            is_messy_filename = (
+                bool(_AUDIO_EXT_RE.search(raw_entry_title))
+                or any(tok.count('-') >= 4 for tok in raw_entry_title.split())
+            )
+            if is_messy_filename and (ytm_meta or {}).get('title'):
+                title = str(ytm_meta['title'])
+        else:
+            clean_title, artist = parse_track_metadata(str(title), str(raw_artist))
         album = str(entry.get('album') or '').strip()
         thumbnail = entry.get('thumbnail') or (ytm_meta or {}).get('thumbnail') or ''
 
@@ -615,14 +785,23 @@ class MusicCog(commands.Cog):
             data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(clean_url, download=False))
             return self._parse_ytdl_data(data, clean_url, requester, fallback_tried=prefer_soundcloud)
 
+        cookies_file = os.getenv('YOUTUBE_COOKIES_FILE', '').strip()
+        has_cookies = bool(cookies_file and os.path.exists(cookies_file))
+
         ytm_meta = None
         target_query = clean_url
-        if prefer_ytmusic and not is_direct_url:
+        if not is_direct_url and (prefer_ytmusic or (not has_cookies and time.monotonic() < self._yt_bot_blocked_until)):
             ytm_meta = await self._search_ytmusic(clean_url)
             if ytm_meta:
                 target_query = ytm_meta['url']
-            else:
+            elif prefer_ytmusic:
                 target_query = f"{clean_url} official audio"
+
+        if not is_direct_url and not has_cookies and time.monotonic() < self._yt_bot_blocked_until:
+            search_term = (ytm_meta or {}).get('title') or clean_url
+            logger.info(f"YouTube đang chặn bot (tạm bỏ qua) — tìm thẳng SoundCloud bản gốc cho '{search_term}'")
+            fb_data = await self._extract_soundcloud_best(search_term, clean_url, ytm_meta=ytm_meta)
+            return self._parse_ytdl_data(fb_data, clean_url, requester, fallback_tried=True, ytm_meta=ytm_meta)
 
         use_ytmusic = prefer_ytmusic or is_ytm_url
 
@@ -641,19 +820,25 @@ class MusicCog(commands.Cog):
                 is_live_stream = await self._verify_stream_url(song['url'], song['http_headers'])
                 if not is_live_stream:
                     logger.warning(f"Stream {song['source']} bị từ chối cho '{song['title']}'. Thử fallback sang SoundCloud...")
-                    fb_data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(song['title'], download=False))
-                    return self._parse_ytdl_data(fb_data, clean_url, requester, fallback_tried=True)
+                    fb_term = (ytm_meta or {}).get('title') or song['title']
+                    fb_data = await self._extract_soundcloud_best(fb_term, clean_url, ytm_meta=ytm_meta)
+                    return self._parse_ytdl_data(fb_data, clean_url, requester, fallback_tried=True, ytm_meta=ytm_meta)
 
             return song
         except Exception as e:
+            err_low = str(e).lower()
+            if not has_cookies and any(tok in err_low for tok in ("sign in to confirm", "not a bot")):
+                self._yt_bot_blocked_until = time.monotonic() + 1800
             logger.warning(f"Lỗi nguồn chính ({target_query}): {e}. Thử SoundCloud...")
+            if ytm_meta is None and not is_direct_url:
+                ytm_meta = await self._search_ytmusic(clean_url)
             search_term = (ytm_meta or {}).get('title') or clean_url
             if 'youtube.com/' in search_term.lower() or 'youtu.be/' in search_term.lower():
                 resolved_title = await self._resolve_youtube_title(search_term)
                 if resolved_title:
                     search_term = resolved_title
-            data = await loop.run_in_executor(None, lambda: self.ytdl_sc.extract_info(search_term, download=False))
-            return self._parse_ytdl_data(data, clean_url, requester, fallback_tried=True)
+            data = await self._extract_soundcloud_best(search_term, clean_url, ytm_meta=ytm_meta)
+            return self._parse_ytdl_data(data, clean_url, requester, fallback_tried=True, ytm_meta=ytm_meta)
 
     async def get_suggestions(self, title: str):
         """Lấy danh sách bài hát gợi ý từ SoundCloud để tránh Rate Limit."""
@@ -1191,22 +1376,28 @@ class MusicCog(commands.Cog):
         else:
             await ctx.reply("Tớ không ở trong kênh thoại nào cả.")
 
-    async def fetch_lyrics(self, track_name: str) -> Optional[str]:
+    async def fetch_lyrics(self, track_name: str, artist: str = "") -> Optional[str]:
         try:
-            clean_track = re.sub(r'\(.*?\)|\[.*?\]', '', track_name).strip()
-            clean_track = re.sub(r'\b(Official|MV|Music Video|Lyric Video|Audio)\b', '', clean_track, flags=re.IGNORECASE).strip()
+            clean_track, clean_artist = parse_track_metadata(track_name, artist)
             if not clean_track:
                 clean_track = track_name
 
-            track_encoded = urllib.parse.quote(clean_track)
-            url = f"https://lrclib.net/api/search?track_name={track_encoded}"
-
             session = await self._get_http_session()
-            async with session.get(url, headers={'User-Agent': 'AyakaBot/1.0'}) as response:
-                if response.status == 200:
-                    data = await response.json()
-                    if data:
-                        return data[0].get('plainLyrics')
+            params = {'track_name': clean_track}
+            if clean_artist:
+                params['artist_name'] = clean_artist
+            urls = [
+                f"https://lrclib.net/api/search?{urllib.parse.urlencode(params)}",
+                f"https://lrclib.net/api/search?{urllib.parse.urlencode({'q': clean_track})}",
+            ]
+            for url in urls:
+                async with session.get(url, headers={'User-Agent': 'AyakaBot/1.0'}) as response:
+                    if response.status == 200:
+                        data = await response.json()
+                        if data:
+                            for hit in data:
+                                if hit.get('plainLyrics'):
+                                    return hit.get('plainLyrics')
         except Exception as e:
             logger.error(f"Lỗi khi tìm lyrics: {e}")
         return None
@@ -1221,7 +1412,7 @@ class MusicCog(commands.Cog):
         current = self.current_song[guild_id]
         status_msg = await ctx.reply(f"🔍 Đang tìm lời bài hát **{current['title']}**...")
 
-        lyrics_text = await self.fetch_lyrics(current['title'])
+        lyrics_text = await self.fetch_lyrics(current.get('clean_title') or current['title'], current.get('artist', ''))
         if not lyrics_text:
             await status_msg.edit(content="Tớ không tìm thấy lời bài hát chuẩn cho bản phối này! 😥")
             return

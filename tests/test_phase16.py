@@ -408,9 +408,66 @@ class TestPhase16AiriVoiceActionsAndMemory(AioHTTPTestCase):
 
     async def test_music_metadata_pause_timing_and_bridge_endpoints(self):
         self.assertEqual(parse_track_metadata("Ikimonogakari - Blue Bird (Official Video) | Naruto", "SonyMusicVEVO"), ("Blue Bird", "Ikimonogakari"))
+        self.assertEqual(parse_track_metadata("YOASOBI - 夜に駆ける (Official Music Video) | Live", "YOASOBI - Topic"), ("夜に駆ける", "YOASOBI"))
         self.assertEqual(parse_track_metadata("Thay Tôi Yêu Cô Ấy (Official MV)", "Thanh Hưng - Topic"), ("Thay Tôi Yêu Cô Ấy", "Thanh Hưng"))
+        self.assertEqual(parse_track_metadata("KHUẤT TRONG SƯƠNG MÙ - DATKAA (ZYNO REMIX)", "Zyno Remix"), ("KHUẤT TRONG SƯƠNG MÙ", "DATKAA"))
+        self.assertEqual(parse_track_metadata("khuất trong sương mù.mp3", "anhdieu"), ("khuất trong sương mù", "anhdieu"))
+
+        # SoundCloud best-entry selector picks the 238.5s original instead of 173s remix/mashup
+        sc_entries = [
+            {
+                "title": "KHUẤT TRONG SƯƠNG MÙ - DATKAA (ZYNO REMIX)",
+                "uploader": "Zyno Remix",
+                "duration": 173.293,
+                "url": "https://soundcloud.com/zyno/remix",
+            },
+            {
+                "title": "CHIỀU THU HỌA BÓNG NÀNG x KHUẤT TRONG SƯƠNG MÙ - DATKAA (ZYNO REMIX)",
+                "uploader": "Zyno Remix",
+                "duration": 173.841,
+                "url": "https://soundcloud.com/zyno/mashup",
+            },
+            {
+                "title": "khuất trong sương mù  datkaa-x-prod-qt-beatz-official-music-video.mp3",
+                "uploader": "anhdieu",
+                "duration": 238.486,
+                "url": "https://soundcloud.com/anhdieu/orig",
+            },
+        ]
+        ytm_meta = {
+            "track_title": "Khuất Trong Sương Mù",
+            "artist": "DatKaa",
+            "title": "Khuất Trong Sương Mù - DatKaa",
+            "duration_sec": 238,
+            "thumbnail": "https://yt.example/cover.jpg",
+        }
+        best_orig = MusicCog._select_best_soundcloud_entry(sc_entries, "khuất trong sương mù", ytm_meta=ytm_meta)
+        self.assertIsNotNone(best_orig)
+        self.assertEqual(best_orig["url"], "https://soundcloud.com/anhdieu/orig")
+
+        best_remix = MusicCog._select_best_soundcloud_entry(sc_entries, "khuất trong sương mù zyno remix", ytm_meta=ytm_meta)
+        self.assertIsNotNone(best_remix)
+        self.assertEqual(best_remix["url"], "https://soundcloud.com/zyno/remix")
 
         cog = MusicCog.__new__(MusicCog)
+        parsed_fb = cog._parse_ytdl_data(
+            {
+                "title": "khuất trong sương mù  datkaa-x-prod-qt-beatz-official-music-video.mp3",
+                "uploader": "anhdieu",
+                "duration": 238,
+                "url": "https://cdn.example/audio.mp3",
+                "extractor": "soundcloud",
+                "webpage_url": "https://soundcloud.com/anhdieu/orig",
+            },
+            "khuất trong sương mù",
+            "Kiro",
+            fallback_tried=True,
+            ytm_meta=ytm_meta,
+        )
+        self.assertEqual(parsed_fb["title"], "Khuất Trong Sương Mù - DatKaa")
+        self.assertEqual(parsed_fb["clean_title"], "Khuất Trong Sương Mù")
+        self.assertEqual(parsed_fb["artist"], "DatKaa")
+        self.assertEqual(parsed_fb["thumbnail"], "https://yt.example/cover.jpg")
         cog.bot = self.fake_bot
         cog.song_queues = {}
         cog.is_playing = {self.guild.id: True}
