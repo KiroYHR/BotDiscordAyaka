@@ -157,11 +157,16 @@ def _add_wave_fingers(frames: list, frame_idx: int) -> None:
     frames.append(("右親指２", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0)))
 
 
-def build_idle_thinking_v5() -> bytes:
+def build_idle_thinking_v5(root_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> bytes:
     """8 giây @ 30fps (240 frames) — tư thế suy tư ôm sát giáp ngực (bỏ morph mắt tránh chồng auto-blink của AIRI)."""
     total = 240
     step = 10
     bone_frames: list = []
+
+    if root_offset != (0.0, 0.0, 0.0):
+        zero_q = _quat_from_euler_deg(0.0, 0.0, 0.0)
+        bone_frames.append(("全ての親", 0, root_offset, zero_q))
+        bone_frames.append(("全ての親", total, root_offset, zero_q))
 
     for f in range(0, total + 1, step):
         t = f / total
@@ -204,6 +209,11 @@ def build_idle_thinking_v5() -> bytes:
         ("口角上げ", total, 0.14),
     ]
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
+
+
+def build_idle_thinking_halfbody_v1() -> bytes:
+    """8 giây @ 30fps — giống Thinking_v5 nhưng cố định khung nửa thân trên qua 全ての親 (vượt frameCamera của AIRI)."""
+    return build_idle_thinking_v5(root_offset=(0.0, -5.0, -22.0))
 
 
 def build_idle_gentle_v4() -> bytes:
@@ -512,6 +522,7 @@ def main() -> None:
 
     outputs = {
         "Ayaka_Thinking_v5.vmd": build_idle_thinking_v5(),
+        "Ayaka_Thinking_HalfBody_v1.vmd": build_idle_thinking_halfbody_v1(),
         "Ayaka_LadyPose_v6.vmd": build_idle_lady_pose_v6(),
         "Ayaka_Gentle_v4.vmd": build_idle_gentle_v4(),
         "Ayaka_Wave_v4.vmd": build_wave_v4(),
