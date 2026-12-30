@@ -157,15 +157,8 @@ def _add_wave_fingers(frames: list, frame_idx: int) -> None:
     frames.append(("右親指２", frame_idx, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0)))
 
 
-def _add_blink_morphs(morphs: list, blink_centers: tuple[int, ...]) -> None:
-    for c in blink_centers:
-        morphs.append(("まばたき", max(0, c - 3), 0.0))
-        morphs.append(("まばたき", c, 1.0))
-        morphs.append(("まばたき", c + 3, 0.0))
-
-
-def build_idle_thinking_v4() -> bytes:
-    """8 giây @ 30fps (240 frames) — tư thế suy tư ôm sát giáp ngực (sửa khoảng hở từ v3)."""
+def build_idle_thinking_v5() -> bytes:
+    """8 giây @ 30fps (240 frames) — tư thế suy tư ôm sát giáp ngực (bỏ morph mắt tránh chồng auto-blink của AIRI)."""
     total = 240
     step = 10
     bone_frames: list = []
@@ -206,18 +199,15 @@ def build_idle_thinking_v4() -> bytes:
             _add_thinking_fingers(bone_frames, f)
 
     morph_frames: list = [
-        ("まばたき", 0, 0.0),
-        ("まばたき", total, 0.0),
-        ("なごみ", 0, 0.08),
-        ("なごみ", 120, 0.16),
-        ("なごみ", total, 0.08),
+        ("口角上げ", 0, 0.14),
+        ("口角上げ", 120, 0.22),
+        ("口角上げ", total, 0.14),
     ]
-    _add_blink_morphs(morph_frames, (50, 140, 149))
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
 
-def build_idle_gentle_v3() -> bytes:
-    """8 giây @ 30fps (240 frames) — thả tay thanh lịch ngoài giáp hông, sống động + 30 khớp ngón."""
+def build_idle_gentle_v4() -> bytes:
+    """8 giây @ 30fps (240 frames) — thả tay thanh lịch ngoài giáp hông, sống động + 30 khớp ngón (an toàn mắt)."""
     total = 240
     step = 15
     bone_frames: list = []
@@ -253,13 +243,16 @@ def build_idle_gentle_v3() -> bytes:
         if f in (0, 120, 240):
             _add_finger_curl(bone_frames, f, extra_deg=0.0)
 
-    morph_frames: list = [("まばたき", 0, 0.0), ("まばたき", total, 0.0)]
-    _add_blink_morphs(morph_frames, (55, 145, 154))
+    morph_frames: list = [
+        ("口角上げ", 0, 0.12),
+        ("口角上げ", 120, 0.18),
+        ("口角上げ", total, 0.12),
+    ]
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
 
-def build_idle_lady_pose_v5() -> bytes:
-    """8 giây @ 30fps (240 frames) — hai tay đặt so le kiểu trà đạo ôm sát giáp trước eo (tay phải trên, tay trái dưới)."""
+def build_idle_lady_pose_v6() -> bytes:
+    """8 giây @ 30fps (240 frames) — hai tay đặt so le kiểu trà đạo ôm sát giáp trước eo (an toàn mắt)."""
     total = 240
     step = 15
     bone_frames: list = []
@@ -293,13 +286,16 @@ def build_idle_lady_pose_v5() -> bytes:
         if f in (0, 120, 240):
             _add_finger_curl(bone_frames, f, extra_deg=2.0)
 
-    morph_frames: list = [("まばたき", 0, 0.0), ("まばたき", total, 0.0)]
-    _add_blink_morphs(morph_frames, (60, 150, 159))
+    morph_frames: list = [
+        ("口角上げ", 0, 0.12),
+        ("口角上げ", 120, 0.18),
+        ("口角上げ", total, 0.12),
+    ]
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
 
-def build_wave_v3() -> bytes:
-    """3 giây @ 30fps (90 frames) — tay phải giơ cao ngang đầu, lòng bàn tay hướng ra trước (palm +Z=0.98)."""
+def build_wave_v4() -> bytes:
+    """3 giây @ 30fps (90 frames) — tay phải giơ cao ngang đầu, lòng bàn tay hướng ra trước (an toàn mắt)."""
     bone_frames: list = []
     for f in (0, 45, 90):
         bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -3.0)))
@@ -324,16 +320,20 @@ def build_wave_v3() -> bytes:
         bone_frames.append(("頭", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(hx, 0.0, hz)))
 
     morph_frames = [
-        ("笑い", 0, 0.0),
-        ("笑い", 15, 0.45),
-        ("笑い", 70, 0.45),
-        ("笑い", 90, 0.0),
+        ("口角上げ", 0, 0.0),
+        ("口角上げ", 15, 0.50),
+        ("口角上げ", 70, 0.50),
+        ("口角上げ", 90, 0.0),
+        ("にこり", 0, 0.0),
+        ("にこり", 15, 0.35),
+        ("にこり", 70, 0.35),
+        ("にこり", 90, 0.0),
     ]
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
 
-def build_happy_v1() -> bytes:
-    """3 giây @ 30fps (90 frames) — vui mừng nhún nhẹ, hai tay nâng nhẹ trước ngực, mắt sao rạng rỡ."""
+def build_happy_v2() -> bytes:
+    """3 giây @ 30fps (90 frames) — vui mừng nhún nhẹ, hai tay nâng nhẹ trước ngực, mắt sao rạng rỡ (an toàn mắt)."""
     bone_frames: list = []
     poses = (
         (0, 0.0, 0.0, 0.0, 0.0, (6.0, 0.0, -32.0), (14.0, 10.0, 0.0), (6.0, 0.0, 32.0), (14.0, -10.0, 0.0)),
@@ -360,15 +360,15 @@ def build_happy_v1() -> bytes:
             _add_finger_curl(bone_frames, f, extra_deg=-4.0)
 
     morph_frames = [
-        ("笑い", 0, 0.0), ("笑い", 15, 0.75), ("笑い", 70, 0.75), ("笑い", 90, 0.0),
-        ("口角上げ", 0, 0.0), ("口角上げ", 15, 0.60), ("口角上げ", 70, 0.60), ("口角上げ", 90, 0.0),
+        ("口角上げ", 0, 0.0), ("口角上げ", 15, 0.65), ("口角上げ", 70, 0.65), ("口角上げ", 90, 0.0),
+        ("にこり", 0, 0.0), ("にこり", 15, 0.45), ("にこり", 70, 0.45), ("にこり", 90, 0.0),
         ("星目", 0, 0.0), ("星目", 15, 0.35), ("星目", 70, 0.35), ("星目", 90, 0.0),
     ]
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
 
-def build_curious_v1() -> bytes:
-    """3 giây @ 30fps (90 frames) — nghiêng đầu tò mò 14°, tay phải khẽ đưa gần má."""
+def build_curious_v2() -> bytes:
+    """3 giây @ 30fps (90 frames) — nghiêng đầu tò mò 14°, tay phải khẽ đưa gần má (an toàn mắt)."""
     bone_frames: list = []
     poses = (
         (0, 0.0, 0.0, 0.0, (6.0, 0.0, 32.0), (14.0, -10.0, 0.0), (4.0, 0.0, 5.0)),
@@ -392,7 +392,7 @@ def build_curious_v1() -> bytes:
             _add_finger_curl(bone_frames, f, extra_deg=0.0)
 
     morph_frames = [
-        ("なごみ", 0, 0.0), ("なごみ", 20, 0.25), ("なごみ", 65, 0.25), ("なごみ", 90, 0.0),
+        ("口角上げ", 0, 0.0), ("口角上げ", 20, 0.18), ("口角上げ", 65, 0.18), ("口角上げ", 90, 0.0),
         ("上", 0, 0.0), ("上", 20, 0.35), ("上", 65, 0.35), ("上", 90, 0.0),
     ]
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
@@ -430,8 +430,8 @@ def build_surprised_v1() -> bytes:
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
 
-def build_bow_v1() -> bytes:
-    """3.5 giây @ 30fps (105 frames) — cúi chào trà đạo Inazuma thanh lịch (hai tay LadyPose_v5)."""
+def build_bow_v2() -> bytes:
+    """3.5 giây @ 30fps (105 frames) — cúi chào trà đạo Inazuma thanh lịch (hai tay LadyPose_v5, an toàn mắt)."""
     bone_frames: list = []
     poses = (
         (0, 0.0, 0.0, 0.0),
@@ -456,8 +456,8 @@ def build_bow_v1() -> bytes:
             _add_finger_curl(bone_frames, f, extra_deg=2.0)
 
     morph_frames = [
-        ("まばたき", 0, 0.0), ("まばたき", 22, 0.90), ("まばたき", 68, 0.90), ("まばたき", 95, 0.0),
-        ("なごみ", 0, 0.0), ("なごみ", 22, 0.50), ("なごみ", 72, 0.50), ("なごみ", 105, 0.0),
+        ("にこり", 0, 0.0), ("にこり", 22, 0.35), ("にこり", 72, 0.35), ("にこり", 105, 0.0),
+        ("口角上げ", 0, 0.0), ("口角上げ", 22, 0.20), ("口角上げ", 72, 0.20), ("口角上げ", 105, 0.0),
     ]
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
@@ -495,8 +495,15 @@ def main() -> None:
         "Ayaka_Idle_LadyPose.vmd",
         "Ayaka_Wave_Hello.vmd",
         "Ayaka_Thinking_v3.vmd",
+        "Ayaka_Thinking_v4.vmd",
         "Ayaka_LadyPose_v3.vmd",
         "Ayaka_LadyPose_v4.vmd",
+        "Ayaka_LadyPose_v5.vmd",
+        "Ayaka_Gentle_v3.vmd",
+        "Ayaka_Wave_v3.vmd",
+        "Ayaka_Happy_v1.vmd",
+        "Ayaka_Curious_v1.vmd",
+        "Ayaka_Bow_v1.vmd",
     ):
         old_path = OUT_DIR / old_name
         if old_path.exists():
@@ -504,14 +511,14 @@ def main() -> None:
             print(f"Removed old {old_path.name}")
 
     outputs = {
-        "Ayaka_Thinking_v4.vmd": build_idle_thinking_v4(),
-        "Ayaka_LadyPose_v5.vmd": build_idle_lady_pose_v5(),
-        "Ayaka_Gentle_v3.vmd": build_idle_gentle_v3(),
-        "Ayaka_Wave_v3.vmd": build_wave_v3(),
-        "Ayaka_Happy_v1.vmd": build_happy_v1(),
-        "Ayaka_Curious_v1.vmd": build_curious_v1(),
+        "Ayaka_Thinking_v5.vmd": build_idle_thinking_v5(),
+        "Ayaka_LadyPose_v6.vmd": build_idle_lady_pose_v6(),
+        "Ayaka_Gentle_v4.vmd": build_idle_gentle_v4(),
+        "Ayaka_Wave_v4.vmd": build_wave_v4(),
+        "Ayaka_Happy_v2.vmd": build_happy_v2(),
+        "Ayaka_Curious_v2.vmd": build_curious_v2(),
         "Ayaka_Surprised_v1.vmd": build_surprised_v1(),
-        "Ayaka_Bow_v1.vmd": build_bow_v1(),
+        "Ayaka_Bow_v2.vmd": build_bow_v2(),
         "Ayaka_Nod_v1.vmd": build_nod_v1(),
     }
     for fname, blob in outputs.items():
