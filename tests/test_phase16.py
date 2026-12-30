@@ -28,7 +28,11 @@ from core.airi_actions import (
 )
 from core.airi_bridge import register_airi_routes
 from core.concierge import _build_welcome_embed, generate_concierge_response
-from core.llm_client import build_ayaka_system_prompt
+from core.llm_client import (
+    _sanitize_groq_messages,
+    _sanitize_groq_tools,
+    build_ayaka_system_prompt,
+)
 from game_vision_hotkey import VN_TZ, check_scheduled_wellness_message
 from web.web_dashboard import WebDashboard
 
@@ -305,6 +309,101 @@ class TestPhase16AiriVoiceActionsAndMemory(AioHTTPTestCase):
             self.assertEqual(r_alarm.status, 200)
             self.assertEqual(len(self.fake_db.reminders), 1)
             self.assertEqual(self.fake_db.reminders[0]["channel_id"], "555001")
+
+    async def test_airi_builtin_tools_route_to_unified_brain_not_502(self):
+        with patch.object(config, "AIRI_API_KEY", "secret-16"), \
+             patch.object(config, "DISCORD_OWNER_ID", "777"), \
+             patch("core.airi_bridge.db_manager", self.fake_db), \
+             patch("core.airi_bridge.call_groq_tools_passthrough", new_callable=AsyncMock) as mock_tools:
+            resp = await self.client.post(
+                "/v1/chat/completions",
+                headers={"Authorization": "Bearer secret-16"},
+                json={
+                    "model": "ayaka-companion",
+                    "messages": [{"role": "user", "content": "chào nha"}],
+                    "tools": [
+                        {"type": "function", "function": {"name": "builtIn_debugRandomNumber", "parameters": {}}},
+                        {"type": "function", "function": {"name": "builtIn_emitSparkCommand", "parameters": {}}},
+                    ],
+                },
+            )
+            self.assertEqual(resp.status, 200)
+            body = await resp.json()
+            self.assertTrue(body["choices"][0]["message"]["content"])
+            mock_tools.assert_not_awaited()
+
+    async def test_tools_passthrough_failure_falls_back_gracefully_no_502(self):
+        with patch.object(config, "AIRI_API_KEY", "secret-16"), \
+             patch.object(config, "DISCORD_OWNER_ID", "777"), \
+             patch("core.airi_bridge.db_manager", self.fake_db), \
+             patch("core.airi_bridge.call_groq_tools_passthrough", new_callable=AsyncMock, return_value=None):
+            # 1) Normal user turn with external tool -> falls through to Unified Brain (HTTP 200, never 502)
+            resp = await self.client.post(
+                "/v1/chat/completions",
+                headers={"Authorization": "Bearer secret-16"},
+                json={
+                    "model": "ayaka-companion",
+                    "messages": [{"role": "user", "content": "chào nha"}],
+                    "tools": [{"type": "function", "function": {"name": "followPlayer", "parameters": {}}}],
+                    "stream": False,
+                },
+            )
+            self.assertEqual(resp.status, 200)
+            self.assertTrue((await resp.json())["choices"][0]["message"]["content"])
+
+            # 2) Tool result continuation when Groq fails -> graceful Vietnamese message (HTTP 200, stream=True)
+            sresp = await self.client.post(
+                "/v1/chat/completions",
+                headers={"Authorization": "Bearer secret-16"},
+                json={
+                    "model": "ayaka-companion",
+                    "messages": [
+                        {"role": "user", "content": "đi theo tui"},
+                        {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+                    ],
+                    "tools": [{"type": "function", "function": {"name": "followPlayer", "parameters": {}}}],
+                    "stream": True,
+                },
+            )
+            self.assertEqual(sresp.status, 200)
+            raw = await sresp.text()
+            self.assertIn("[DONE]", raw)
+            self.assertIn("hơi bận", raw)
+
+    def test_sanitize_groq_tools_and_messages(self):
+        cleaned_tools = _sanitize_groq_tools([
+            {
+                "type": "function",
+                "strict": True,
+                "function": {
+                    "name": "followPlayer",
+                    "description": "Follow",
+                    "strict": True,
+                    "parameters": {
+                        "$schema": "http://json-schema.org/draft-07/schema#",
+                        "type": "object",
+                        "properties": {
+                            "player_name": {"type": "string", "$schema": "drop-me"},
+                        },
+                    },
+                },
+            },
+            {"type": "function", "function": {"name": ""}},
+        ])
+        self.assertEqual(len(cleaned_tools), 1)
+        self.assertNotIn("strict", cleaned_tools[0])
+        self.assertNotIn("strict", cleaned_tools[0]["function"])
+        self.assertNotIn("$schema", cleaned_tools[0]["function"]["parameters"])
+        self.assertNotIn("$schema", cleaned_tools[0]["function"]["parameters"]["properties"]["player_name"])
+
+        cleaned_msgs = _sanitize_groq_messages([
+            {"role": "developer", "content": "sys"},
+            {"role": "user", "content": [{"type": "text", "text": "chào"}, {"type": "text", "text": "nha"}]},
+            {"role": "assistant", "content": "ok", "tool_calls": []},
+        ])
+        self.assertEqual(cleaned_msgs[0]["role"], "system")
+        self.assertEqual(cleaned_msgs[1]["content"], "chào\nnha")
+        self.assertNotIn("tool_calls", cleaned_msgs[2])
 
     async def test_unified_owner_memory_vs_non_owner_isolation(self):
         self.assertTrue(is_unified_owner("777", self.fake_bot, self.guild))

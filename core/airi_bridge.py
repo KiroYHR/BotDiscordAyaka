@@ -552,6 +552,36 @@ async def _synthesize_google_tts(text: str, lang: str, timeout_sec: float = 12.0
     return bytes(buf) if buf else None
 
 
+_AIRI_BUILTIN_TOOL_NAMES = {
+    "debug_random_number",
+    "emit_spark_command",
+    "stage_widgets",
+    "image_journal",
+    "get_weather",
+}
+
+
+def _is_airi_builtin_tools_only(tools: Any, messages: list[dict[str, Any]]) -> bool:
+    """Trả True nếu request chỉ đính kèm tool nội bộ mặc định của AIRI Desktop (chưa có kết quả tool)."""
+    if not isinstance(tools, list) or not tools:
+        return False
+    if any(isinstance(m, dict) and m.get("role") == "tool" for m in messages):
+        return False
+    found_any = False
+    for raw in tools:
+        if not isinstance(raw, dict):
+            continue
+        fn = raw.get("function") if isinstance(raw.get("function"), dict) else raw
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        found_any = True
+        low = name.lower()
+        if not (low.startswith("builtin_") or low in _AIRI_BUILTIN_TOOL_NAMES):
+            return False
+    return found_any
+
+
 def register_airi_routes(app: web.Application, bot: Any) -> None:
     """Đăng ký 4 route OpenAI-compatible (+ OPTIONS CORS) cho Project AIRI trên aiohttp App."""
 
@@ -635,8 +665,9 @@ def register_airi_routes(app: web.Application, bot: Any) -> None:
                 headers=CORS_HEADERS,
             )
 
-        # NHÁNH B: OpenAI Tools Pass-through (AIRI recipe cards / Minecraft Mineflayer)
-        if has_tools:
+        # NHÁNH B: OpenAI Tools Pass-through (Minecraft Mineflayer / tool ngoài; bỏ qua built-in AIRI Desktop)
+        has_tool_results = any(isinstance(m, dict) and m.get("role") == "tool" for m in messages)
+        if has_tools and not _is_airi_builtin_tools_only(body.get("tools"), messages):
             passthrough_messages = list(messages)
             if not any(m.get("role") == "system" for m in passthrough_messages):
                 passthrough_messages.insert(
@@ -652,15 +683,19 @@ def register_airi_routes(app: web.Application, bot: Any) -> None:
             tool_payload = dict(body)
             tool_payload["messages"] = passthrough_messages
             tool_resp = await call_groq_tools_passthrough(tool_payload)
-            if not tool_resp:
-                return _openai_error_response(
-                    "Bộ não Tools (Groq) tạm thời chưa phản hồi.",
-                    status=502,
-                    err_type="upstream_error",
+            if tool_resp:
+                if stream:
+                    return await _stream_openai_completion(request, model, tool_resp)
+                return web.json_response(tool_resp, headers=CORS_HEADERS)
+            if has_tool_results:
+                fallback_msg = "Xin lỗi cậu, hệ thống xử lý công cụ lúc này hơi bận, cậu thử nhắc lại giúp tớ nhé."
+                if stream:
+                    return await _stream_openai_text(request, model, fallback_msg)
+                return web.json_response(
+                    _build_completion_json(model, fallback_msg),
+                    headers=CORS_HEADERS,
                 )
-            if stream:
-                return await _stream_openai_completion(request, model, tool_resp)
-            return web.json_response(tool_resp, headers=CORS_HEADERS)
+            logger.warning("Groq Tools tạm bận; tự động chuyển sang Unified Ayaka Brain (NHÁNH C).")
 
         # NHÁNH C: AIRI Voice Discord Actions + Unified Kamisato Ayaka Brain (chung ký ức Discord <-> AIRI 3D)
         raw_user = str(request.headers.get("X-Ayaka-User") or body.get("user") or "airi_owner").strip()

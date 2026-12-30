@@ -20,6 +20,13 @@ DEFAULT_GROQ_CHAT_MODELS = (
     "qwen/qwen3.8-27b",
     "openai/gpt-oss-20b",
 )
+DEFAULT_GROQ_TOOLS_MODELS = (
+    "openai/gpt-oss-120b",
+    "llama-3.3-70b-versatile",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+    "llama-3.1-8b-instruct",
+)
 DEFAULT_GROQ_VISION_MODELS = (
     "meta-llama/llama-4-scout-17b-16e-instruct",
     "meta-llama/llama-4-maverick-17b-128e-instruct",
@@ -200,7 +207,6 @@ async def call_groq(messages: list[dict[str, str]], timeout_sec: float = 14.0) -
     if not config.GROQ_API_KEY:
         return None
     tried: set[str] = set()
-    all_404 = True
     try:
         async with aiohttp.ClientSession() as session:
             for model in _get_candidate_groq_models():
@@ -210,19 +216,16 @@ async def call_groq(messages: list[dict[str, str]], timeout_sec: float = 14.0) -
                     return text
                 if status == 404:
                     _DEAD_GROQ_MODELS[model] = time.time()
-                else:
-                    all_404 = False
 
-            if all_404 or not tried:
-                for model in await _discover_groq_chat_models(session):
-                    if model in tried:
-                        continue
-                    tried.add(model)
-                    status, text = await _call_groq_once(session, model, messages, timeout_sec)
-                    if text:
-                        return text
-                    if status == 404:
-                        _DEAD_GROQ_MODELS[model] = time.time()
+            for model in await _discover_groq_chat_models(session):
+                if model in tried:
+                    continue
+                tried.add(model)
+                status, text = await _call_groq_once(session, model, messages, timeout_sec)
+                if text:
+                    return text
+                if status == 404:
+                    _DEAD_GROQ_MODELS[model] = time.time()
     except Exception as exc:
         logger.warning(f"Lỗi kết nối Groq: {exc}")
     return None
@@ -396,6 +399,89 @@ async def call_groq_vision(
     return None
 
 
+def _get_candidate_groq_tools_models() -> list[str]:
+    now = time.time()
+    seen: set[str] = set()
+    candidates: list[str] = []
+    for raw_model in (config.GROQ_MODEL, config.GROQ_FALLBACK_MODEL, *DEFAULT_GROQ_TOOLS_MODELS):
+        model = (raw_model or "").strip()
+        if not model or model in seen:
+            continue
+        seen.add(model)
+        dead_at = _DEAD_GROQ_MODELS.get(model)
+        if dead_at and (now - dead_at) < _MODEL_CACHE_TTL_SEC:
+            continue
+        candidates.append(model)
+    return candidates
+
+
+def _sanitize_schema_for_groq(obj: Any) -> Any:
+    """Loại bỏ đệ quy các khóa JSON Schema Groq không chấp nhận ($schema, strict)."""
+    if isinstance(obj, dict):
+        return {
+            k: _sanitize_schema_for_groq(v)
+            for k, v in obj.items()
+            if k not in ("$schema", "strict")
+        }
+    if isinstance(obj, list):
+        return [_sanitize_schema_for_groq(item) for item in obj]
+    return obj
+
+
+def _sanitize_groq_tools(tools: Any) -> list[dict[str, Any]]:
+    """Chuẩn hóa danh sách OpenAI tools về định dạng tối giản Groq chấp nhận."""
+    if not isinstance(tools, list):
+        return []
+    sanitized: list[dict[str, Any]] = []
+    for raw in tools:
+        if not isinstance(raw, dict):
+            continue
+        fn = raw.get("function") if isinstance(raw.get("function"), dict) else raw
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        fn_clean: dict[str, Any] = {"name": name}
+        if fn.get("description") is not None:
+            fn_clean["description"] = str(fn.get("description") or "")
+        params = fn.get("parameters")
+        if isinstance(params, dict):
+            fn_clean["parameters"] = _sanitize_schema_for_groq(params)
+        else:
+            fn_clean["parameters"] = {"type": "object", "properties": {}}
+        sanitized.append({"type": "function", "function": fn_clean})
+    return sanitized
+
+
+def _sanitize_groq_messages(messages: Any) -> list[dict[str, Any]]:
+    """Chuẩn hóa messages (developer->system, flatten text array, xóa tool_calls rỗng)."""
+    if not isinstance(messages, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    for raw in messages:
+        if not isinstance(raw, dict):
+            continue
+        msg = dict(raw)
+        if msg.get("role") == "developer":
+            msg["role"] = "system"
+        content = msg.get("content")
+        if isinstance(content, list):
+            has_non_text = any(
+                isinstance(part, dict) and part.get("type") not in ("text", None)
+                for part in content
+            )
+            if not has_non_text:
+                joined = "\n".join(
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, dict)
+                ).strip()
+                msg["content"] = joined
+        if "tool_calls" in msg and (not msg["tool_calls"]):
+            msg.pop("tool_calls", None)
+        cleaned.append(msg)
+    return cleaned
+
+
 async def call_groq_tools_passthrough(
     payload: dict[str, Any],
     timeout_sec: float = 22.0,
@@ -408,20 +494,20 @@ async def call_groq_tools_passthrough(
         "Content-Type": "application/json",
     }
     base_payload: dict[str, Any] = {
-        "messages": payload.get("messages") or [],
+        "messages": _sanitize_groq_messages(payload.get("messages") or []),
         "stream": False,
     }
-    for key in ("tools", "tool_choice", "parallel_tool_calls", "temperature", "max_tokens", "top_p"):
+    clean_tools = _sanitize_groq_tools(payload.get("tools"))
+    if clean_tools:
+        base_payload["tools"] = clean_tools
+    for key in ("tool_choice", "parallel_tool_calls", "temperature", "max_tokens", "top_p"):
         if key in payload and payload[key] is not None:
             base_payload[key] = payload[key]
 
     tried: set[str] = set()
-    all_404 = True
     try:
         async with aiohttp.ClientSession() as session:
-            async def _try_model(model: str) -> tuple[int, Optional[dict[str, Any]]]:
-                req_body = dict(base_payload)
-                req_body["model"] = model
+            async def _post_once(req_body: dict[str, Any]) -> tuple[int, Optional[dict[str, Any]]]:
                 async with session.post(
                     GROQ_API_URL,
                     headers=headers,
@@ -431,7 +517,7 @@ async def call_groq_tools_passthrough(
                     status = resp.status
                     if status != 200:
                         body_preview = (await resp.text())[:220]
-                        logger.warning(f"Groq Tools ({model}) trả về HTTP {status}: {body_preview}")
+                        logger.warning(f"Groq Tools ({req_body.get('model')}) trả về HTTP {status}: {body_preview}")
                         return status, None
                     data = await resp.json()
                     choices = data.get("choices") or []
@@ -441,26 +527,37 @@ async def call_groq_tools_passthrough(
                             msg["content"] = _clean_llm_text(msg["content"])
                     return status, data
 
-            for model in _get_candidate_groq_models():
+            async def _try_model(model: str) -> tuple[int, Optional[dict[str, Any]]]:
+                req_body = dict(base_payload)
+                req_body["model"] = model
+                status, data = await _post_once(req_body)
+                if (
+                    status == 400
+                    and ("parallel_tool_calls" in req_body or "tool_choice" in req_body)
+                ):
+                    retry_body = dict(req_body)
+                    retry_body.pop("parallel_tool_calls", None)
+                    retry_body.pop("tool_choice", None)
+                    status, data = await _post_once(retry_body)
+                return status, data
+
+            for model in _get_candidate_groq_tools_models():
                 tried.add(model)
                 status, data = await _try_model(model)
                 if data:
                     return data
                 if status == 404:
                     _DEAD_GROQ_MODELS[model] = time.time()
-                else:
-                    all_404 = False
 
-            if all_404 or not tried:
-                for model in await _discover_groq_chat_models(session):
-                    if model in tried:
-                        continue
-                    tried.add(model)
-                    status, data = await _try_model(model)
-                    if data:
-                        return data
-                    if status == 404:
-                        _DEAD_GROQ_MODELS[model] = time.time()
+            for model in await _discover_groq_chat_models(session):
+                if model in tried:
+                    continue
+                tried.add(model)
+                status, data = await _try_model(model)
+                if data:
+                    return data
+                if status == 404:
+                    _DEAD_GROQ_MODELS[model] = time.time()
     except Exception as exc:
         logger.warning(f"Lỗi kết nối Groq Tools passthrough: {exc}")
     return None
