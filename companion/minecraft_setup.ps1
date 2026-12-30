@@ -44,6 +44,7 @@ BOT_HOSTNAME=localhost
 BOT_PORT=$ServerPort
 BOT_PASSWORD=
 BOT_VERSION=$McVersion
+BOT_OWNER=Kiro
 
 AIRI_WS_BASEURL=ws://127.0.0.1:6121/ws
 AIRI_CLIENT_NAME=ayaka-minecraft
@@ -68,5 +69,5 @@ try {
 Write-Host ""
 Write-Host "Hoan tat! Cach khoi chay Ayaka trong Minecraft:" -ForegroundColor Green
 Write-Host "  1. Mo server Minecraft (hoac Open to LAN, chinh BOT_PORT trong .env.local)"
-Write-Host "  2. Chay: cd '$TargetDir'; pnpm dev"
+Write-Host "  2. Chay: cd '$TargetDir'; pnpm start"
 Write-Host "  3. Trong game go: #help, #follow, hoac nhan chat binh thuong cho KamisatoAyaka!"
