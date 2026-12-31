@@ -49,11 +49,11 @@ const COMMANDS_CATALOG = [
     { cmd: '!stop', aliases: '!leave, !disconnect', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Dừng phát nhạc, xóa hàng đợi và rời khỏi kênh thoại.' },
     { cmd: '!lyrics', aliases: '!loibaihat', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tra cứu lời bài hát đang phát.' },
     { cmd: '!remember / !memories / !forget', aliases: '!nho, !trinho, !quen', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Lưu, xem hoặc xóa trí nhớ dài hạn của Ayaka về cậu (đồng bộ Discord ↔ AIRI 3D).' },
-    { cmd: '!rolesetup [all|staff|game|clone|level]', aliases: '!setuprole, !taorole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tạo/gắn bộ Role tinh gọn: Chủ Phòng Trà, Quản Lý, 4 Role Game (Giftcode), Clone & Thành tựu Level.' },
+    { cmd: '!rolesetup [all|staff|game|clone]', aliases: '!setuprole, !taorole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tạo/gắn bộ 8 Role cốt lõi: Chủ Phòng Trà, Quản Lý, 4 Role Game (Giftcode) & Clone (mốc Level chỉ là Thành Tựu).' },
     { cmd: '!setmanager / !setclone @user', aliases: '!quanly, !clone', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Bổ nhiệm Quản Lý Phòng Trà (chỉ Chủ) hoặc gắn nhãn tài khoản phụ Clone.' },
-    { cmd: '!title <tên> [#màu]', aliases: '!danhhieu, !doititle', cat: 'level', catLabel: 'Cấp Độ', desc: 'Đổi Danh Hiệu riêng (miễn phí ở Lv.10 👑, hoặc 1 vé title_ticket / 1.600 💎).' },
-    { cmd: '!channelsetup / !voicesetup', aliases: '!khoakenh, !setupvoice', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Khóa #bản-tin & #code-game chỉ bot nhắn tin và tạo 2 mục kênh thoại phân nhóm.' },
-    { cmd: '!rolepanel / !rolestatus / !myrole', aliases: '!bangrole, !xemrole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Gửi bảng nút 4 Role Game, xem trạng thái quyền Role hoặc đồng bộ thành tựu Level.' },
+    { cmd: '!title <tên> [#màu]', aliases: '!danhhieu, !doititle', cat: 'level', catLabel: 'Cấp Độ', desc: 'Tự do đổi Danh Hiệu riêng (miễn phí ở Lv.10 👑, hoặc 1 vé title_ticket / 1.600 💎).' },
+    { cmd: '!channelsetup / !voicesetup [clean]', aliases: '!khoakenh, !setupvoice', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Khóa #bản-tin & #code-game chỉ bot nhắn tin; tạo 2 mục thoại & chia 3 phòng game HoYoverse + Minecraft.' },
+    { cmd: '!rolepanel / !rolestatus / !myrole / !rolecleanup', aliases: '!bangrole, !xemrole, !donrole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Bảng nút 4 Role Game, xem trạng thái, xem thành tựu Level hoặc xóa 4 Role level cũ thừa.' },
     { cmd: '!affection / !gift <mã>', aliases: '!thiencam, !tangqua', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Xem Độ Thiện Cảm với Ayaka và tặng quà bằng Nguyên Thạch.' },
 
     { cmd: '!gacha [1|10]', aliases: '!quay, !roll', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Cầu nguyện nhân vật đa vũ trụ (Genshin, HSR, ZZZ) với tỉ lệ L/SSR/SR/R.' },
@@ -929,7 +929,7 @@ window.renderProfileTab = function(data) {
     const shopBalEl = document.getElementById('shop-balance-badge');
     const nameInput = document.getElementById('profile-display-name');
 
-    if (levelEl) levelEl.textContent = `Lv. ${data.level || 1}`;
+    if (levelEl) levelEl.textContent = Number(data.level || 1) >= (data.max_level || 10) ? '👑 Lv. 10 MAX' : `Lv. ${data.level || 1}`;
     if (expEl) expEl.textContent = `${Number(data.exp || 0).toLocaleString()} EXP`;
     if (streakEl) streakEl.textContent = `${Number(data.streak || 0)} ngày`;
     if (dailyBtn) {
@@ -1333,7 +1333,8 @@ window.fetchUserProfile = async function() {
             if (nameEl) nameEl.textContent = data.custom_display_name || data.global_name || data.username;
             if (avatarEl) avatarEl.src = data.avatar;
             const lvlBadgeText = Number(data.level) >= (data.max_level || 10) ? '👑 Lv. 10 MAX' : `Lv. ${data.level}`;
-            const titleTxt = data.custom_title ? ` • ${escapeHtml(data.custom_title)}` : '';
+            const activeTitle = data.custom_title || (data.achievement && data.achievement.name) || '';
+            const titleTxt = activeTitle ? ` • ${escapeHtml(activeTitle)}` : '';
             if (subtitleEl) subtitleEl.innerHTML = `<span class="level-badge">${lvlBadgeText}</span> - ${Number(data.exp).toLocaleString()} EXP${titleTxt}`;
             if (primoCount) primoCount.textContent = Number(data.primogems || 0).toLocaleString();
             if (primoBadge) primoBadge.style.display = 'inline-block';

@@ -282,21 +282,22 @@
 
 ---
 
-## 🏷️ Giai Đoạn 18: Hệ Thống Role Tinh Gọn, Thành Tựu Max Lv.10 👑, Khóa Kênh & Bảo Mật Dashboard (Hoàn Thành)
-*Tinh gọn đúng nhu cầu Phòng Trà Inazuma, bảo vệ Dashboard bằng Discord User ID và phân quyền kênh gọn gàng.*
+## 🏷️ Giai Đoạn 18: Hệ Thống 8 Role Cốt Lõi, Thành Tựu Max Lv.10 👑, Khóa Kênh & Bảo Mật Dashboard (Hoàn Thành — Bản 18.1)
+*Tinh gọn đúng nhu cầu Phòng Trà Inazuma, bỏ 4 Role mốc level thừa để nhường quyền đổi danh hiệu tự do ở Lv.10, chia rõ 3 phòng game HoYoverse và bảo vệ Dashboard bằng Discord User ID.*
 
 - **Cơ Sở Dữ Liệu & Danh Mục (`data/database.py`, `data/shop_items.py`):**
   - Bảng `guild_roles` (bật RLS + fallback RAM), thêm cột `custom_title` & `custom_title_role_id` trên `users`.
-  - Giới hạn trần **`MAX_LEVEL = 10`** (`LEVEL_ACHIEVEMENTS`: `Lv.2` Tân Lữ Khách, `Lv.5` Hiệp Sĩ Inazuma, `Lv.8` Khách Quý Yashiro, `Lv.10` 👑 Bạch Hạc Sương Hoa) và thêm vật phẩm **`title_ticket` (1.600 💎)** trong `!shop`.
+  - Giới hạn trần **`MAX_LEVEL = 10`** với 4 **Thành Tựu** chỉ hiển thị trên `!rank` / `!myrole` / Web (`LEVEL_ACHIEVEMENTS`: `Lv.2` Tân Lữ Khách, `Lv.5` Hiệp Sĩ Inazuma, `Lv.8` Khách Quý Yashiro, `Lv.10` 👑 Đỉnh Phong Phòng Trà) và thêm vật phẩm **`title_ticket` (1.600 💎)** trong `!shop`.
 - **Module Role Tinh Gọn (`cogs/role_cog.py`, đăng ký trong `core/bot.py`):**
-  - Quản trị: `👑 Chủ Phòng Trà` *(duy nhất chủ server theo User ID)* & `🍵 Quản Lý Phòng Trà` (`!setmanager @K.Rio`).
-  - Game & Nhận Giftcode (màu trong suốt): **`Nhà Lữ Hành`** (Genshin), **`Nhà Khai Phá`** (HSR), **`Người Kết Nối`** (ZZZ), **`Minecraft`**; kèm **`🎭 Clone`** (`!setclone`) cho tài khoản phụ.
-  - **`!title <tên> [#màu]`**: đổi danh hiệu riêng (miễn phí ở Lv.10 👑; dưới Lv.10 dùng 1 `title_ticket` hoặc `1.600 💎`; có kiểm tra chặn mạo danh quản trị & Priority-0 Guardrail).
+  - Giữ gọn **8 Role cốt lõi**: `👑 Chủ Phòng Trà` *(duy nhất chủ server theo User ID)*, `🍵 Quản Lý Phòng Trà` (`!setmanager @K.Rio`), Role bot, 4 Role Game nhận Giftcode màu trong suốt (**`Nhà Lữ Hành`**, **`Nhà Khai Phá`**, **`Người Kết Nối`**, **`Minecraft`**) và **`🎭 Clone`** (`!setclone`).
+  - **`!rolecleanup`** (`!donrole` — *chỉ Chủ*): xóa sạch 4 Role mốc level cũ thừa khỏi Discord và dọn mapping DB.
+  - **`!title <tên> [#màu]`**: tự do tạo/đổi Role danh hiệu riêng (miễn phí ở Lv.10 👑; dưới Lv.10 dùng 1 `title_ticket` hoặc `1.600 💎`; có kiểm tra chặn mạo danh quản trị & Priority-0 Guardrail).
   - **`!channelsetup`**: khóa `#bản-tin-hiệp-hội-yashiro` & `#code-game` chỉ bot nhắn tin.
-  - **`!voicesetup`**: tạo 2 mục kênh thoại cha (`🎧 KHU VỰC THOẠI & NHẠC`, `🎮 PHÒNG CHƠI GAME`) + 6 phòng thoại nhỏ & nối tự động Temp Voice Hub.
+  - **`!voicesetup [clean]`**: cập nhật 2 mục kênh thoại cha + 6 phòng thoại nhỏ (`🎧 KHU VỰC THOẠI & NHẠC`: `🎵 Phòng Nghe Nhạc`, `🍵 Sảnh Trà Trò Chuyện`; `🎮 PHÒNG CHƠI GAME`: tách rõ 3 game HoYoverse **`🌍 Genshin Impact`**, **`🚂 Honkai: Star Rail`**, **`📼 Zenless Zone Zero`** & **`⛏️ Minecraft`**); tự đổi tên phòng cũ `⛏️ Phòng Minecraft` → `⛏️ Minecraft`, tự gỡ `🌍 Phòng HoYoverse` khi trống, thêm `clean` để dọn tùy chọn `➕ Tạo Phòng Thoại` & `🔇 Treo Máy (AFK)`.
 - **Thẻ `!rank` Vương Miện 👑 (`cogs/level_cog.py`):** Khi đạt `Lv.10 MAX`, vẽ **vương miện vàng vector Pillow** trên vòng avatar, badge `Lv. 10 MAX`, thanh EXP vàng kim `MAX` và hiển thị `custom_title` / thành tựu.
-- **Bảo Mật Dashboard (`web/web_dashboard.py`, `web/dashboard/index.html`, `web/dashboard/app.js`):**
+- **Bảo Mật Dashboard & Icon UI (`web/web_dashboard.py`, `web/dashboard/index.html`, `web/dashboard/app.js`):**
   - So khớp chủ bot tuyệt đối bằng **Discord Snowflake User ID** (`is_unified_owner`), không bao giờ theo tên hiển thị; ẩn hoàn toàn tab **Hệ Thống**, thẻ **Độ Trễ** và mọi thông số nhạy cảm (`CPU/RAM/DB/Cogs/AIRI`) với người dùng thường / chưa đăng nhập (kể cả trùng tên `Kiro`).
+  - Bổ sung `achievement` vào `/api/me`, đồng bộ badge `👑 Lv. 10 MAX` trên Sidebar & tab Hồ Sơ, và sửa icon nút `Phát List` (`fa-list-ul`).
 
 ---
 
@@ -304,7 +305,7 @@
 
 - `main.py`: Điểm khởi chạy Bot Discord.
 - `core/`: `bot.py` (khởi tạo Bot & Cogs + unified owner memory), `guardrails.py` (lá chắn Priority-0 & hậu kiểm đầu ra), `server_context.py` (ngữ cảnh live đa server), `web_search.py` (tra cứu DuckDuckGo Instant + Wikipedia nhẹ), `actions.py` (báo thức, gợi ý nhạc & trí nhớ tự nhiên), `llm_client.py` (Groq/Cloudflare + Vision + Tools + Whisper + JP dub), `airi_actions.py` (15 action nhạc + giọng nói điều khiển Discord từ AIRI 3D), `airi_bridge.py` (cầu nối OpenAI-compatible `/v1/*` cho Project AIRI), `concierge.py` (pipeline Hybrid Ayaka + fallback nội bộ), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
-- `cogs/`: `music_cog.py` (Lazy-Queue, playlist, history, favorites, autoplay, YTMusic LRC), `sys_cog.py` (báo thức 06:00 & 22:00, thời tiết đa nguồn + `get_weather_text`, lịch trình, `!help`, `!sysinfo`, `!testalarm`), `server_cog.py` (`!poll`, `!remind`, `!remember`/`!memories`/`!forget`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `role_cog.py` (Self-Role Game/Màu tên, Level Roles, Persistent Panels, `!rolesetup`/`!rolepanel`/`!rolestatus`/`!myrole`/`!rolereset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`, `!affection`, `!gift`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
+- `cogs/`: `music_cog.py` (Lazy-Queue, playlist, history, favorites, autoplay, YTMusic LRC), `sys_cog.py` (báo thức 06:00 & 22:00, thời tiết đa nguồn + `get_weather_text`, lịch trình, `!help`, `!sysinfo`, `!testalarm`), `server_cog.py` (`!poll`, `!remind`, `!remember`/`!memories`/`!forget`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `role_cog.py` (8 Role cốt lõi, 4 Role Game nhận Giftcode, Persistent Panel, `!title`, `!rolecleanup`, `!channelsetup`, `!voicesetup [clean]`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank` vương miện Lv.10 MAX, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`, `!affection`, `!gift`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
 - `data/`: `database.py` (Supabase PostgreSQL pool + RLS + `music_history`/`music_favorites`/`user_memories`/`guild_roles`/`chat_history` + transactions + reminders), `shop_items.py` (danh mục theme/pet/buff/quà thiện cảm/web themes), `characters.json` (275 nhân vật HoYoverse).
 - `web/`: `web_dashboard.py` (aiohttp API & OAuth2 + `/api/music/control`, `/api/affection/gift`, `/api/memories` + mount `/v1/*` AIRI bridge) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`).
 - `companion/`: Công cụ desktop Windows cho Project AIRI (`install_airi.ps1`, `airi_ws_client.py`, `game_vision_hotkey.py`, `generate_ayaka_vmd.py`, `local_tts_proxy.py`, `reset_airi_window.ps1`, `minecraft_setup.ps1`, `ayaka_character_card.json`, `SETUP_GUIDE.md` — loại trừ khỏi Docker Render).

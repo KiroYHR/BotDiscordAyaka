@@ -68,6 +68,15 @@ CLONE_ROLE: dict[str, Any] = {
 
 LEVEL_ROLE_TIERS: tuple[dict[str, Any], ...] = LEVEL_ACHIEVEMENTS
 
+LEGACY_LEVEL_ROLE_NAMES: tuple[str, ...] = (
+    "👑 Bạch Hạc Sương Hoa",
+    "🌸 Khách Quý Yashiro",
+    "⚔️ Hiệp Sĩ Inazuma",
+    "🌱 Tân Lữ Khách",
+)
+LEGACY_VOICE_REPLACE_NAMES: tuple[str, ...] = ("🌍 Phòng HoYoverse",)
+LEGACY_VOICE_OPTIONAL_CLEAN_NAMES: tuple[str, ...] = ("➕ Tạo Phòng Thoại", "🔇 Treo Máy (AFK)")
+
 GIFTCODE_TO_ROLE_KEY: dict[str, str] = {
     meta["giftcode_key"]: key
     for key, meta in GAME_SELF_ROLES.items()
@@ -80,15 +89,15 @@ VOICE_CATEGORIES_LAYOUT: tuple[dict[str, Any], ...] = (
         "channels": (
             {"name": "🎵 Phòng Nghe Nhạc", "is_hub": False, "user_limit": 0},
             {"name": "🍵 Sảnh Trà Trò Chuyện", "is_hub": False, "user_limit": 0},
-            {"name": "➕ Tạo Phòng Thoại", "is_hub": True, "user_limit": 0},
         ),
     },
     {
         "category": "🎮 PHÒNG CHƠI GAME",
         "channels": (
-            {"name": "🌍 Phòng HoYoverse", "is_hub": False, "user_limit": 0},
-            {"name": "⛏️ Phòng Minecraft", "is_hub": False, "user_limit": 0},
-            {"name": "🔇 Treo Máy (AFK)", "is_hub": False, "user_limit": 0},
+            {"name": "🌍 Genshin Impact", "is_hub": False, "user_limit": 0},
+            {"name": "🚂 Honkai: Star Rail", "is_hub": False, "user_limit": 0},
+            {"name": "📼 Zenless Zone Zero", "is_hub": False, "user_limit": 0},
+            {"name": "⛏️ Minecraft", "is_hub": False, "user_limit": 0},
         ),
     },
 )
@@ -195,17 +204,6 @@ def _group_specs(group: str) -> list[dict[str, Any]]:
                 "mentionable": False,
                 "admin": bool(meta.get("admin", False)),
             })
-    if g in ("all", "level"):
-        for tier in reversed(LEVEL_ROLE_TIERS):
-            specs.append({
-                "key": str(tier["key"]),
-                "type": "level",
-                "name": str(tier["name"]),
-                "color": int(tier["color"]),
-                "hoist": False,
-                "mentionable": False,
-                "admin": False,
-            })
     if g in ("all", "game"):
         for key, meta in GAME_SELF_ROLES.items():
             specs.append({
@@ -250,7 +248,7 @@ async def arrange_managed_role_positions(
     guild: Any,
     db: Any = None,
 ) -> tuple[int, Optional[str]]:
-    """Tự động xếp thứ tự Role thành viên (Level 10→2 > 4 Game > Clone) ngay dưới Role của Ayaka."""
+    """Tự động xếp thứ tự Role thành viên (4 Game > Clone) ngay dưới Role của Ayaka."""
     ok, perm_msg = check_bot_role_permission(guild)
     if not ok:
         return 0, perm_msg
@@ -394,46 +392,61 @@ async def sync_member_level_roles(
     level: int,
     db: Any = None,
 ) -> Optional[Any]:
-    """Đồng bộ Role thành tựu theo Level (Lv.2 / 5 / 8 / 10 👑)."""
-    guild = getattr(member, "guild", None)
-    if guild is None:
-        return None
-    active_db = db if db is not None else db_manager
-    if not hasattr(active_db, "get_guild_roles"):
-        return None
-
-    saved_map = await active_db.get_guild_roles(str(guild.id), role_type="level")
-    if not saved_map:
-        return None
-
-    ok, _ = check_bot_role_permission(guild)
-    if not ok:
-        return None
-
-    desired_tier = pick_level_tier_for_level(level)
-    current_ids = {getattr(r, "id", None) for r in (getattr(member, "roles", None) or [])}
-
-    desired_role = None
-    obsolete_roles: list[Any] = []
-    for tier in LEVEL_ROLE_TIERS:
-        t_key = str(tier["key"])
-        role = resolve_guild_role(guild, t_key, str(tier["name"]), saved_map)
-        if role is None:
-            continue
-        ok_r, _ = check_bot_role_permission(guild, role)
-        if not ok_r:
-            continue
-        if desired_tier and t_key == desired_tier["key"]:
-            desired_role = role
-        elif getattr(role, "id", None) in current_ids:
-            obsolete_roles.append(role)
-
-    if obsolete_roles:
-        await member.remove_roles(*obsolete_roles, reason="Ayaka Level Achievement Sync")
-    if desired_role is not None and getattr(desired_role, "id", None) not in current_ids:
-        await member.add_roles(desired_role, reason=f"Ayaka Level Achievement Sync (Lv.{level})")
-        return desired_role
+    """Các mốc Level nay chỉ là Thành Tựu trên !rank & Web Dashboard (không tạo/gắn Discord Role thừa)."""
     return None
+
+
+async def cleanup_legacy_level_roles(
+    guild: Any,
+    db: Any = None,
+) -> tuple[list[str], list[str]]:
+    """Xóa sạch 4 Role mốc level cũ thừa khỏi Discord và dọn mapping role_type='level' trong DB."""
+    ok, perm_msg = check_bot_role_permission(guild)
+    if not ok:
+        return [], [perm_msg]
+
+    active_db = db if db is not None else db_manager
+    saved_level = (
+        await active_db.get_guild_roles(str(guild.id), role_type="level")
+        if hasattr(active_db, "get_guild_roles")
+        else {}
+    )
+    legacy_ids = {
+        int(entry["role_id"])
+        for entry in (saved_level or {}).values()
+        if str(entry.get("role_id") or "").isdigit()
+    }
+    legacy_names_low = {name.strip().lower() for name in LEGACY_LEVEL_ROLE_NAMES}
+
+    matched_roles: list[Any] = []
+    seen_ids: set[int] = set()
+    for role in list(getattr(guild, "roles", None) or []):
+        rid = int(getattr(role, "id", 0) or 0)
+        if rid in seen_ids:
+            continue
+        rname_low = str(getattr(role, "name", "") or "").strip().lower()
+        if rid in legacy_ids or rname_low in legacy_names_low:
+            seen_ids.add(rid)
+            matched_roles.append(role)
+
+    deleted: list[str] = []
+    errors: list[str] = []
+    for role in matched_roles:
+        rname = str(getattr(role, "name", "Role cũ"))
+        ok_r, r_msg = check_bot_role_permission(guild, role)
+        if not ok_r:
+            errors.append(r_msg)
+            continue
+        try:
+            await role.delete(reason="Ayaka: bỏ 4 Role mốc level thừa, chuyển sang Thành Tựu trên !rank/Web")
+            deleted.append(rname)
+        except Exception as exc:
+            errors.append(f"Không xóa được Role **{rname}**: {str(exc)[:80]}")
+
+    if hasattr(active_db, "clear_guild_roles"):
+        await active_db.clear_guild_roles(str(guild.id), role_type="level")
+
+    return deleted, errors
 
 
 async def resolve_giftcode_ping_role(
@@ -517,8 +530,9 @@ async def setup_voice_categories(
     guild: Any,
     bot: Any = None,
     db: Any = None,
+    clean_legacy: bool = False,
 ) -> tuple[list[str], list[str]]:
-    """Tạo 2 mục kênh thoại cha + 6 phòng thoại nhỏ (chống tạo trùng) & nối tự động Temp Voice Hub."""
+    """Tạo/cập nhật 2 mục kênh thoại cha + 6 phòng thoại nhỏ (3 game HoYoverse + Minecraft), chống tạo trùng."""
     me = getattr(guild, "me", None)
     perms = getattr(me, "guild_permissions", None) if me is not None else None
     if not getattr(perms, "manage_channels", False):
@@ -527,6 +541,7 @@ async def setup_voice_categories(
     active_db = db if db is not None else db_manager
     created: list[str] = []
     errors: list[str] = []
+    managed_cat_names_low = {str(g["category"]).strip().lower() for g in VOICE_CATEGORIES_LAYOUT}
     existing_cats = {
         str(getattr(c, "name", "")).strip().lower(): c
         for c in (getattr(guild, "categories", None) or [])
@@ -551,6 +566,18 @@ async def setup_voice_categories(
             or getattr(v, "category", None) is cat_obj
         }
 
+        # Đổi tên phòng cũ "⛏️ Phòng Minecraft" -> "⛏️ Minecraft" nếu chưa có phòng mới
+        if cat_name == "🎮 PHÒNG CHƠI GAME":
+            old_mc = existing_vcs.get("⛏️ phòng minecraft")
+            if old_mc is not None and "⛏️ minecraft" not in existing_vcs:
+                try:
+                    await old_mc.edit(name="⛏️ Minecraft", reason="Ayaka Voice Layout Update")
+                    existing_vcs.pop("⛏️ phòng minecraft", None)
+                    existing_vcs["⛏️ minecraft"] = old_mc
+                    created.append("  └ ✏️ Đổi tên ⛏️ Phòng Minecraft → ⛏️ Minecraft")
+                except Exception as exc:
+                    errors.append(f"Không đổi tên được phòng **⛏️ Phòng Minecraft**: {str(exc)[:80]}")
+
         for ch_spec in group["channels"]:
             ch_name = str(ch_spec["name"])
             vc_obj = existing_vcs.get(ch_name.lower())
@@ -562,6 +589,7 @@ async def setup_voice_categories(
                         user_limit=int(ch_spec.get("user_limit", 0)),
                         reason="Ayaka Voice Layout Setup",
                     )
+                    existing_vcs[ch_name.lower()] = vc_obj
                     created.append(f"  └ 🔊 {ch_name}")
                 except Exception as exc:
                     errors.append(f"Không tạo được phòng **{ch_name}**: {str(exc)[:80]}")
@@ -573,6 +601,55 @@ async def setup_voice_categories(
                 srv_cog = bot.get_cog("ServerCog") if bot and callable(getattr(bot, "get_cog", None)) else None
                 if srv_cog is not None and hasattr(srv_cog, "hub_channels"):
                     srv_cog.hub_channels[str(guild.id)] = str(vc_obj.id)
+
+        # Gỡ phòng cũ "🌍 Phòng HoYoverse" khi đang trống (đã tách thành 3 phòng riêng)
+        if cat_name == "🎮 PHÒNG CHƠI GAME":
+            for old_name in LEGACY_VOICE_REPLACE_NAMES:
+                old_vc = existing_vcs.get(old_name.strip().lower())
+                if old_vc is None:
+                    continue
+                if len(getattr(old_vc, "members", None) or []) == 0:
+                    try:
+                        await old_vc.delete(reason="Ayaka: thay bằng 3 phòng game HoYoverse riêng")
+                        existing_vcs.pop(old_name.strip().lower(), None)
+                        created.append(f"  └ 🗑️ Đã gỡ phòng cũ: {old_name}")
+                    except Exception as exc:
+                        errors.append(f"Không gỡ được phòng cũ **{old_name}**: {str(exc)[:80]}")
+                else:
+                    errors.append(f"Bỏ qua phòng cũ **{old_name}** vì đang có người ngồi trong đó.")
+
+    # Dọn tùy chọn các phòng phụ ("➕ Tạo Phòng Thoại", "🔇 Treo Máy (AFK)") CHỈ trong 2 category do bot quản lý
+    if clean_legacy:
+        opt_clean_low = {n.strip().lower() for n in LEGACY_VOICE_OPTIONAL_CLEAN_NAMES}
+        managed_cat_ids = {
+            getattr(existing_cats[cname], "id", None)
+            for cname in managed_cat_names_low
+            if cname in existing_cats
+        }
+        for vc in list(getattr(guild, "voice_channels", None) or []):
+            vc_cat_id = getattr(vc, "category_id", None)
+            if vc_cat_id is None and getattr(vc, "category", None) is not None:
+                vc_cat_id = getattr(vc.category, "id", None)
+            if vc_cat_id not in managed_cat_ids:
+                continue
+            vc_name = str(getattr(vc, "name", "") or "").strip()
+            vc_low = vc_name.lower()
+            if vc_low not in opt_clean_low:
+                continue
+            if len(getattr(vc, "members", None) or []) > 0:
+                errors.append(f"Bỏ qua phòng **{vc_name}** vì đang có người ngồi trong đó.")
+                continue
+            try:
+                await vc.delete(reason="Ayaka Voice Cleanup")
+                created.append(f"  └ 🗑️ Đã dọn phòng: {vc_name}")
+                if vc_low == "➕ tạo phòng thoại":
+                    if hasattr(active_db, "set_temp_voice_hub"):
+                        await active_db.set_temp_voice_hub(str(guild.id), "")
+                    srv_cog = bot.get_cog("ServerCog") if bot and callable(getattr(bot, "get_cog", None)) else None
+                    if srv_cog is not None and hasattr(srv_cog, "hub_channels"):
+                        srv_cog.hub_channels.pop(str(guild.id), None)
+            except Exception as exc:
+                errors.append(f"Không dọn được phòng **{vc_name}**: {str(exc)[:80]}")
 
     return created, errors
 
@@ -661,12 +738,19 @@ class RoleCog(commands.Cog):
 
     @commands.command(name="rolesetup", aliases=["setuprole", "taorole"])
     async def role_setup(self, ctx, group: str = "all"):
-        """Tạo/liên kết bộ Role tinh gọn: `!rolesetup [all|staff|game|clone|level]`."""
+        """Tạo/liên kết bộ Role tinh gọn (8 Role gốc): `!rolesetup [all|staff|game|clone]`."""
         if not await self._can_manage_roles(ctx):
             return
         g = (group or "all").strip().lower()
-        if g not in ("all", "staff", "game", "clone", "level"):
-            await ctx.reply("🏷️ Nhóm hợp lệ: `!rolesetup [all|staff|game|clone|level]`.")
+        if g == "level":
+            await ctx.reply(
+                "🏅 4 mốc Level nay đã chuyển thành **Thành Tựu trên thẻ `!rank` & Web Dashboard** (không tạo 4 Discord Role thừa nữa)!\n"
+                f"• Khi đạt **Lv.{MAX_LEVEL} 👑**, thành viên được tự do tạo & đổi **Role Danh Hiệu riêng** miễn phí qua **`!title <tên> [#màu]`**.\n"
+                "• Muốn dọn sạch 4 Role level cũ trong Discord, Chủ Phòng Trà hãy gõ **`!rolecleanup`** nhé!"
+            )
+            return
+        if g not in ("all", "staff", "game", "clone"):
+            await ctx.reply("🏷️ Nhóm hợp lệ: `!rolesetup [all|staff|game|clone]`.")
             return
 
         async with ctx.typing():
@@ -696,8 +780,10 @@ class RoleCog(commands.Cog):
             title=f"✅ Đã Thiết Lập Role Tinh Gọn ({g.upper()})",
             description=(
                 f"Đã tạo/liên kết **{len(resolved)} Role**:\n{role_lines}\n\n"
-                "• **Bước tiếp theo:** Gõ **`!setmanager @K.Rio`** để gắn Quản Lý Phòng Trà, **`!setclone @acc_phụ`** cho Clone,\n"
-                "  **`!channelsetup`** để khóa kênh thông báo chỉ bot nhắn tin, và **`!voicesetup`** để tạo mục kênh thoại!"
+                "• **Ghi chú gọn gàng:** 4 mốc Level hiển thị dưới dạng **Thành Tựu trên `!rank` & Web** (không tạo Role thừa). "
+                "Đạt **Lv.10 👑** sẽ tự mở quyền tạo/đổi Role Danh Hiệu tự do qua **`!title`**!\n"
+                "• **Bước tiếp theo:** Gõ **`!setmanager @K.Rio`** để gắn Quản Lý, **`!setclone @acc_phụ`** cho Clone, "
+                "**`!channelsetup`** để khóa kênh thông báo, và **`!voicesetup`** để cập nhật 3 phòng game HoYoverse + Minecraft!"
                 f"{warn_txt}"
             ),
             color=0x7ED6A8,
@@ -834,55 +920,63 @@ class RoleCog(commands.Cog):
             lines.extend(f"⚠️ {e}" for e in errors)
         await ctx.reply("\n".join(lines) or "Không có thay đổi nào.")
 
-    @commands.command(name="voicesetup", aliases=["setupvoice", "taokenhthoai"])
-    async def voice_setup(self, ctx):
-        """Tạo 2 mục kênh thoại cha + 6 phòng thoại nhỏ & nối tự động Temp Voice Hub."""
-        if not await self._can_manage_roles(ctx):
+    @commands.command(name="rolecleanup", aliases=["donrole", "xoarolecu"])
+    async def role_cleanup(self, ctx):
+        """[Chỉ Chủ Phòng Trà] Xóa sạch 4 Role mốc level cũ thừa khỏi Discord."""
+        if not await self._is_owner_only(ctx):
             return
         async with ctx.typing():
-            created, errors = await setup_voice_categories(ctx.guild, bot=self.bot, db=db_manager)
+            deleted, errors = await cleanup_legacy_level_roles(ctx.guild, db=db_manager)
+        lines = []
+        if deleted:
+            lines.append("🗑️ **Đã xóa các Role mốc level cũ:** " + ", ".join(f"**{name}**" for name in deleted))
+        else:
+            lines.append("✅ Không còn Role mốc level cũ nào cần xóa (đã dọn sạch mapping DB).")
+        lines.append("✨ Server giờ chỉ giữ gọn **8 Role cốt lõi** (+ các Role Danh Hiệu cá nhân tạo qua `!title`).")
+        if errors:
+            lines.extend(f"⚠️ {e}" for e in errors)
+        await ctx.reply("\n".join(lines))
+
+    @commands.command(name="voicesetup", aliases=["setupvoice", "taokenhthoai"])
+    async def voice_setup(self, ctx, mode: str = ""):
+        """Tạo/cập nhật 2 mục kênh thoại cha + 6 phòng thoại nhỏ (3 game HoYoverse + Minecraft). Thêm `clean` để dọn phòng phụ."""
+        if not await self._can_manage_roles(ctx):
+            return
+        clean_legacy = (mode or "").strip().lower() in ("clean", "don", "cleanup")
+        async with ctx.typing():
+            created, errors = await setup_voice_categories(ctx.guild, bot=self.bot, db=db_manager, clean_legacy=clean_legacy)
         lines = []
         if created:
-            lines.append("🔊 **Đã thiết lập xong các mục kênh thoại:**\n" + "\n".join(created))
+            lines.append("🔊 **Đã cập nhật các mục kênh thoại:**\n" + "\n".join(created))
         else:
-            lines.append("✅ Toàn bộ 2 mục kênh thoại cha và 6 phòng thoại nhỏ đã tồn tại sẵn (đã đồng bộ Temp Voice Hub).")
+            lines.append("✅ Toàn bộ 2 mục kênh thoại cha và 6 phòng thoại nhỏ đã chuẩn sẵn rồi (không tạo trùng).")
+        if not clean_legacy:
+            lines.append("💡 *Nếu muốn dọn thêm **`➕ Tạo Phòng Thoại`** và **`🔇 Treo Máy (AFK)`** (khi trống), gõ **`!voicesetup clean`** nhé!*")
         if errors:
             lines.extend(f"⚠️ {e}" for e in errors)
         await ctx.reply("\n".join(lines))
 
     @commands.command(name="rolesort", aliases=["sapxeprole"])
     async def role_sort(self, ctx):
-        """Tự động sắp thứ tự Role (Thành tựu Lv.10→2 > Game > Clone) ngay dưới Ayaka."""
+        """Tự động sắp thứ tự Role (4 Game > Clone) ngay dưới Ayaka."""
         if not await self._can_manage_roles(ctx):
             return
         moved, err_msg = await arrange_managed_role_positions(ctx.guild, db=db_manager)
         if err_msg:
             await ctx.reply(f"⚠️ {err_msg}")
             return
-        await ctx.reply(f"✅ Đã sắp xếp **{moved} Role** theo thứ tự: **Thành Tựu (Lv.10 → 2) > Game > Clone**!")
+        await ctx.reply(f"✅ Đã sắp xếp **{moved} Role** theo thứ tự: **4 Game > Clone**!")
 
     @commands.command(name="syncallroles", aliases=["syncmembers", "dongbotatca"])
     async def sync_all_roles(self, ctx):
-        """Đồng bộ Role thành tựu Level (Lv.2 / 5 / 8 / 10) cho toàn bộ thành viên hiện có."""
+        """Thông báo cơ chế Thành Tựu Level mới (không gắn Role level thừa)."""
         if not await self._can_manage_roles(ctx):
             return
-        ok, perm_msg = check_bot_role_permission(ctx.guild)
-        if not ok:
-            await ctx.reply(f"❌ {perm_msg}")
-            return
-        updated = 0
-        async with ctx.typing():
-            for member in list(getattr(ctx.guild, "members", None) or []):
-                if getattr(member, "bot", False):
-                    continue
-                try:
-                    stats = await db_manager.get_user_stats(str(member.id))
-                    lvl = min(MAX_LEVEL, int((stats or {}).get("level") or 1))
-                    if await sync_member_level_roles(member, lvl, db=db_manager) is not None:
-                        updated += 1
-                except Exception as err:
-                    logger.warning(f"Lỗi đồng bộ Role cho {member}: {err}")
-        await ctx.reply(f"✅ Đã đồng bộ xong Role thành tựu Level cho **{updated}** thành viên!")
+        await ctx.reply(
+            "🏅 Các mốc Level (**Lv.2 / 5 / 8 / 10 👑**) nay tự động hiển thị dưới dạng **Thành Tựu** trên thẻ **`!rank`** và **Web Dashboard** "
+            "— không còn gắn 4 Role thừa lên danh sách Discord nữa!\n"
+            "• Muốn dọn 4 Role level cũ trong server, Chủ Phòng Trà gõ **`!rolecleanup`** nhé."
+        )
 
     @commands.command(name="rolepanel", aliases=["bangrole", "chonrole"])
     async def role_panel(self, ctx):
@@ -910,6 +1004,11 @@ class RoleCog(commands.Cog):
                 out.append(f"• {role.mention}" if role else f"• *{name} (chưa setup)*")
             return "\n".join(out)
 
+        ach_lines = [
+            f"• **Lv.{t['min_level']}** — {t['name']}"
+            + (" *(mở khóa đổi `!title` tự do miễn phí!)*" if int(t["min_level"]) >= MAX_LEVEL else "")
+            for t in LEVEL_ROLE_TIERS
+        ]
         embed = discord.Embed(
             title=f"🏷️ Trạng Thái Role Tinh Gọn — {ctx.guild.name}",
             description=f"**Quyền bot:** {perm_line}\n**Role cao nhất của Ayaka:** {top_role.mention if top_role else 'Không rõ'}",
@@ -917,39 +1016,42 @@ class RoleCog(commands.Cog):
         )
         embed.add_field(name="👑 Quản Trị", value=_fmt([(k, m["name"]) for k, m in STAFF_ROLES.items()]), inline=False)
         embed.add_field(
-            name="🏅 Thành Tựu Level (Tối đa Lv.10 👑)",
-            value=_fmt([(t["key"], f"{t['name']} (Lv.{t['min_level']})") for t in reversed(LEVEL_ROLE_TIERS)]),
-            inline=False,
-        )
-        embed.add_field(
             name="🎮 Role Game (Nhận Giftcode)",
             value=_fmt([(k, m["name"]) for k, m in GAME_SELF_ROLES.items()]),
             inline=False,
         )
         embed.add_field(name="🎭 Khác", value=_fmt([(str(CLONE_ROLE["key"]), str(CLONE_ROLE["name"]))]), inline=False)
-        embed.set_footer(text="!rolesetup • !setmanager • !setclone • !title • !channelsetup • !voicesetup")
+        embed.add_field(
+            name="🏅 Thành Tựu Level (Hiển thị trên !rank & Web — không tạo Role)",
+            value="\n".join(ach_lines),
+            inline=False,
+        )
+        embed.set_footer(text="!rolesetup • !rolecleanup • !setmanager • !setclone • !title • !channelsetup • !voicesetup")
         await ctx.reply(embed=embed)
 
-    @commands.command(name="myrole", aliases=["dongborole", "levelrole"])
+    @commands.command(name="myrole", aliases=["dongborole", "levelrole", "thanhtuu"])
     async def my_role(self, ctx):
-        """Tự đồng bộ Role thành tựu theo Level hiện tại của cậu."""
+        """Xem Thành Tựu Level & Danh Hiệu cá nhân hiện tại của cậu."""
         if not ctx.guild or not isinstance(ctx.author, discord.Member):
             await ctx.reply("🌸 Lệnh này chỉ dùng trong máy chủ Discord thôi cậu nhé!")
             return
-        stats = await db_manager.get_user_stats(str(ctx.author.id))
-        lvl = min(MAX_LEVEL, int((stats or {}).get("level") or 1))
-        saved = await db_manager.get_guild_roles(str(ctx.guild.id), role_type="level")
-        if not saved:
-            await ctx.reply("ℹ️ Server chưa bật Role thành tựu Level. Chủ Phòng Trà hãy gõ `!rolesetup level` nhé!")
-            return
-        new_role = await sync_member_level_roles(ctx.author, lvl, db=db_manager)
+        profile = await db_manager.get_user_profile(str(ctx.author.id)) or {}
+        lvl = min(MAX_LEVEL, max(1, int(profile.get("level") or 1)))
+        custom_title = str(profile.get("custom_title") or "").strip()
         tier = pick_level_tier_for_level(lvl)
-        if new_role:
-            await ctx.reply(f"🏅 Đã cập nhật thành tựu **Cấp {lvl}** của cậu thành {new_role.mention}!")
-        elif tier:
-            await ctx.reply(f"✅ Thành tựu **Cấp {lvl}** (**{tier['name']}**) của cậu đã đồng bộ sẵn rồi!")
+
+        lines = [f"🏅 **Cấp độ của {ctx.author.display_name}:** **Lv. {lvl} / {MAX_LEVEL}**" + (" 👑" if lvl >= MAX_LEVEL else "")]
+        if tier:
+            lines.append(f"• **Thành tựu hiện tại (trên `!rank` & Web):** {tier['name']}")
         else:
-            await ctx.reply(f"🌱 Cậu đang ở **Cấp {lvl}** — đạt **Cấp 2** sẽ mở thành tựu đầu tiên nhé!")
+            lines.append("• **Thành tựu:** Đạt **Lv.2** để mở mốc thành tựu đầu tiên nhé! 🌱")
+        if custom_title:
+            lines.append(f"• **Danh hiệu riêng (`!title`):** `{custom_title}`")
+        if lvl >= MAX_LEVEL:
+            lines.append("• ✨ **Đặc quyền Lv.10:** Đổi danh hiệu tự do **miễn phí** bằng `!title <tên> [#màu]`!")
+        else:
+            lines.append(f"• 💡 Đổi danh hiệu sớm bằng **1 Vé Đổi Danh Hiệu** (`!buy title_ticket`) hoặc **{TITLE_CHANGE_PRICE:,} 💎** qua `!title <tên> [#màu]`.")
+        await ctx.reply("\n".join(lines))
 
     @commands.command(name="rolereset", aliases=["resetrole"])
     async def role_reset(self, ctx, group: str = "all"):
@@ -958,7 +1060,7 @@ class RoleCog(commands.Cog):
             return
         g = (group or "all").strip().lower()
         if g not in ("all", "staff", "game", "clone", "level"):
-            await ctx.reply("🏷️ Nhóm hợp lệ: `!rolereset [all|staff|game|clone|level]`.")
+            await ctx.reply("🏷️ Nhóm hợp lệ: `!rolereset [all|staff|game|clone]`.")
             return
         rtype = None if g == "all" else g
         deleted = await db_manager.clear_guild_roles(str(ctx.guild.id), role_type=rtype)

@@ -27,6 +27,7 @@ from data.shop_items import (
     SHOP_PETS,
     WEB_CHARACTER_THEMES,
     get_affection_tier,
+    get_level_achievement,
 )
 
 logger = logging.getLogger("AyakaWeb")
@@ -247,6 +248,7 @@ class WebDashboard:
             else "https://cdn.discordapp.com/embed/avatars/0.png"
         )
 
+        lvl = min(MAX_LEVEL, max(1, int(db_profile.get("level") or 1)))
         return web.json_response({
             "authenticated": True,
             "is_owner": is_owner,
@@ -255,9 +257,10 @@ class WebDashboard:
             "global_name": discord_data.get("global_name"),
             "custom_display_name": db_profile.get("custom_display_name") or "",
             "custom_title": db_profile.get("custom_title") or "",
+            "achievement": get_level_achievement(lvl),
             "avatar": avatar_url,
             "exp": db_profile.get("exp", 0),
-            "level": min(MAX_LEVEL, max(1, int(db_profile.get("level") or 1))),
+            "level": lvl,
             "max_level": MAX_LEVEL,
             "streak": db_profile.get("streak", 0),
             "primogems": db_profile.get("primogems", 0),

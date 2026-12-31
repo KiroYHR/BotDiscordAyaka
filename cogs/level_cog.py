@@ -241,23 +241,20 @@ class LevelCog(commands.Cog):
             result = await db_manager.add_exp(user_id, exp_to_add)
             if result.get("leveled_up"):
                 new_level = result["new_level"]
-                role_txt = ""
-                role_cog = self.bot.get_cog("RoleCog")
-                if role_cog and hasattr(role_cog, "sync_member_level_roles"):
-                    try:
-                        new_role = await role_cog.sync_member_level_roles(message.author, new_level)
-                        if new_role is not None:
-                            role_txt = f"\n🏅 Đã nhận danh hiệu mới: {new_role.mention}!"
-                    except Exception as role_err:
-                        logger.warning(f"Không đồng bộ được Role danh hiệu cho {message.author}: {role_err}")
+                ach = get_level_achievement(new_level)
+                ach_txt = (
+                    f"\n🏅 Mở khóa thành tựu mới trên `!rank` & Web: **{ach['name']}**!"
+                    if ach and int(ach["min_level"]) == new_level
+                    else ""
+                )
                 max_txt = (
-                    f"\n👑 **CẤP TỐI ĐA (Lv.{MAX_LEVEL})!** Cậu đã mở khóa quyền đổi Danh Hiệu **`!title <tên>` miễn phí** không giới hạn!"
+                    f"\n👑 **CẤP TỐI ĐA (Lv.{MAX_LEVEL})!** Cậu đã mở khóa quyền tự do tạo & đổi Danh Hiệu **`!title <tên> [#màu]` miễn phí** không giới hạn!"
                     if new_level >= MAX_LEVEL
                     else ""
                 )
                 embed = discord.Embed(
                     title="🎉 Lên Cấp!" if new_level < MAX_LEVEL else f"👑 Đạt Cấp Tối Đa Lv.{MAX_LEVEL}!",
-                    description=f"Chúc mừng {message.author.mention}! Cậu vừa đột phá lên **Cấp {new_level}**! 🌸{role_txt}{max_txt}",
+                    description=f"Chúc mừng {message.author.mention}! Cậu vừa đột phá lên **Cấp {new_level}**! 🌸{ach_txt}{max_txt}",
                     color=discord.Color.gold()
                 )
                 await message.channel.send(embed=embed)

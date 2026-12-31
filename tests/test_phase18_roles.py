@@ -17,11 +17,14 @@ from cogs.level_cog import render_rank_card
 from cogs.role_cog import (
     CLONE_ROLE,
     GAME_SELF_ROLES,
-    LEVEL_ROLE_TIERS,
+    LEGACY_LEVEL_ROLE_NAMES,
     STAFF_ROLES,
+    _group_specs,
     arrange_managed_role_positions,
     check_bot_role_permission,
+    cleanup_legacy_level_roles,
     configure_readonly_announcement_channels,
+    ensure_roles_exist,
     pick_level_tier_for_level,
     setup_voice_categories,
     sync_member_level_roles,
@@ -161,7 +164,13 @@ class TestPhase18LeanRolesAndTitles(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pick_level_tier_for_level(5)["key"], "ach_lv5")
         self.assertEqual(pick_level_tier_for_level(8)["key"], "ach_lv8")
         self.assertEqual(pick_level_tier_for_level(10)["key"], "ach_lv10")
+        self.assertEqual(pick_level_tier_for_level(10)["name"], "👑 Đỉnh Phong Phòng Trà")
         self.assertEqual(pick_level_tier_for_level(99)["key"], "ach_lv10")
+
+        # _group_specs("all") chỉ trả 7 Role quản lý (không tạo 4 Role mốc Level thừa)
+        all_specs = _group_specs("all")
+        self.assertEqual(len(all_specs), 7)
+        self.assertTrue(all(s["type"] != "level" for s in all_specs))
 
         png = render_rank_card(
             avatar_bytes=None,
@@ -182,31 +191,71 @@ class TestPhase18LeanRolesAndTitles(unittest.IsolatedAsyncioTestCase):
         db = AyakaDatabase()
         db.pool = None
         roles = [
-            _FakeRole(1, LEVEL_ROLE_TIERS[0]["name"], 1),
-            _FakeRole(2, LEVEL_ROLE_TIERS[3]["name"], 2),
-            _FakeRole(3, GAME_SELF_ROLES["game_genshin"]["name"], 8),
-            _FakeRole(4, CLONE_ROLE["name"], 9),
+            _FakeRole(1, GAME_SELF_ROLES["game_genshin"]["name"], 5),
+            _FakeRole(2, GAME_SELF_ROLES["game_hkrpg"]["name"], 6),
+            _FakeRole(3, GAME_SELF_ROLES["game_nap"]["name"], 7),
+            _FakeRole(4, GAME_SELF_ROLES["game_minecraft"]["name"], 8),
+            _FakeRole(5, CLONE_ROLE["name"], 9),
         ]
         guild, member = _make_guild_and_member(bot_pos=20, extra_roles=roles)
-        await db.set_guild_role(str(guild.id), "ach_lv2", "1", "level")
-        await db.set_guild_role(str(guild.id), "ach_lv10", "2", "level")
-        await db.set_guild_role(str(guild.id), "game_genshin", "3", "game")
-        await db.set_guild_role(str(guild.id), "misc_clone", "4", "clone")
+        await db.set_guild_role(str(guild.id), "game_genshin", "1", "game")
+        await db.set_guild_role(str(guild.id), "game_hkrpg", "2", "game")
+        await db.set_guild_role(str(guild.id), "game_nap", "3", "game")
+        await db.set_guild_role(str(guild.id), "game_minecraft", "4", "game")
+        await db.set_guild_role(str(guild.id), "misc_clone", "5", "clone")
 
         captured = {}
         guild.edit_role_positions = AsyncMock(side_effect=lambda positions: captured.update(positions))
         moved, err = await arrange_managed_role_positions(guild, db=db)
         self.assertIsNone(err)
-        self.assertEqual(moved, 4)
-        self.assertGreater(captured[roles[1]], captured[roles[0]])  # Lv.10 > Lv.2
-        self.assertGreater(captured[roles[0]], captured[roles[2]])  # Lv.2 > Game
-        self.assertGreater(captured[roles[2]], captured[roles[3]])  # Game > Clone
+        self.assertEqual(moved, 5)
+        self.assertGreater(captured[roles[0]], captured[roles[3]])  # Genshin > Minecraft
+        self.assertGreater(captured[roles[3]], captured[roles[4]])  # Minecraft > Clone
 
-        got2 = await sync_member_level_roles(member, 2, db=db)
-        self.assertIs(got2, roles[0])
-        got10 = await sync_member_level_roles(member, 10, db=db)
-        self.assertIs(got10, roles[1])
-        self.assertNotIn(roles[0], member.roles)
+        # Level milestones không gắn Role Discord nữa
+        self.assertIsNone(await sync_member_level_roles(member, 10, db=db))
+        self.assertEqual(member.roles, [])
+
+    async def test_ensure_roles_and_cleanup_legacy_level_roles(self):
+        db = AyakaDatabase()
+        db.pool = None
+
+        created_roles = []
+        guild, _ = _make_guild_and_member(bot_pos=30)
+
+        async def fake_create_role(**kwargs):
+            r = _FakeRole(3000 + len(created_roles), kwargs["name"], 1)
+            r.delete = AsyncMock()
+            created_roles.append(r)
+            guild.roles.append(r)
+            return r
+
+        guild.create_role = AsyncMock(side_effect=fake_create_role)
+        guild.edit_role_positions = AsyncMock()
+        resolved, warnings = await ensure_roles_exist(guild, "all", db=db)
+        self.assertEqual(warnings, [])
+        self.assertEqual(len(resolved), 7)
+        self.assertTrue(all(not k.startswith("ach_") for k in resolved))
+
+        # Thêm 4 Role level cũ + 1 Role danh hiệu cá nhân (!title)
+        legacy_roles = []
+        for idx, name in enumerate(LEGACY_LEVEL_ROLE_NAMES):
+            lr = _FakeRole(4000 + idx, name, 2 + idx)
+            lr.delete = AsyncMock()
+            legacy_roles.append(lr)
+            guild.roles.append(lr)
+        custom_title_role = _FakeRole(5000, "Kiếm Khách Sương Hoa", 10)
+        custom_title_role.delete = AsyncMock()
+        guild.roles.append(custom_title_role)
+        await db.set_guild_role(str(guild.id), "ach_lv10", str(legacy_roles[0].id), "level")
+
+        deleted, errs = await cleanup_legacy_level_roles(guild, db=db)
+        self.assertEqual(errs, [])
+        self.assertEqual(len(deleted), 4)
+        for lr in legacy_roles:
+            lr.delete.assert_awaited_once()
+        custom_title_role.delete.assert_not_awaited()
+        self.assertEqual(await db.get_guild_roles(str(guild.id), role_type="level"), {})
 
     async def test_custom_title_validation_and_cost_rules(self):
         self.assertFalse(validate_custom_title("Admin Tối Cao")[0])
@@ -270,9 +319,30 @@ class TestPhase18LeanRolesAndTitles(unittest.IsolatedAsyncioTestCase):
             last_call = ch.set_permissions.await_args_list[-1]
             self.assertTrue(last_call.kwargs["overwrite"].send_messages)
 
-        # Voice categories idempotent
+        # Voice categories idempotent + rename Phòng Minecraft + gỡ Phòng HoYoverse + clean_legacy
         created_cats = []
         created_vcs = []
+
+        def _make_vc(vid, name, category, members=None):
+            vc = SimpleNamespace(
+                id=vid,
+                name=name,
+                category=category,
+                category_id=category.id,
+                members=list(members or []),
+            )
+
+            async def _edit(**kwargs):
+                if "name" in kwargs:
+                    vc.name = kwargs["name"]
+
+            async def _delete(reason=None):
+                if vc in guild.voice_channels:
+                    guild.voice_channels.remove(vc)
+
+            vc.edit = AsyncMock(side_effect=_edit)
+            vc.delete = AsyncMock(side_effect=_delete)
+            return vc
 
         async def fake_create_cat(name, reason=None):
             c = SimpleNamespace(id=1000 + len(created_cats), name=name)
@@ -281,29 +351,73 @@ class TestPhase18LeanRolesAndTitles(unittest.IsolatedAsyncioTestCase):
             return c
 
         async def fake_create_vc(name, category=None, user_limit=0, reason=None):
-            v = SimpleNamespace(id=2000 + len(created_vcs), name=name, category=category, category_id=category.id)
+            v = _make_vc(2000 + len(created_vcs), name, category)
             created_vcs.append(v)
             guild.voice_channels.append(v)
             return v
 
+        # Kênh riêng của user ("Lẩu Bánh Kem") không bao giờ được đụng tới
+        user_cat = SimpleNamespace(id=900, name="Kênh Thoại")
+        lau_banh_kem = _make_vc(901, "Lẩu Bánh Kem", user_cat)
+        guild.categories.append(user_cat)
+        guild.voice_channels.append(lau_banh_kem)
+
         guild.create_category = AsyncMock(side_effect=fake_create_cat)
         guild.create_voice_channel = AsyncMock(side_effect=fake_create_vc)
-        srv_cog = SimpleNamespace(hub_channels={})
+        srv_cog = SimpleNamespace(hub_channels={str(guild.id): "7001"})
         bot = SimpleNamespace(get_cog=lambda name: srv_cog if name == "ServerCog" else None)
 
         c1, e1 = await setup_voice_categories(guild, bot=bot, db=db)
         self.assertEqual(e1, [])
         self.assertEqual(len(created_cats), 2)
         self.assertEqual(len(created_vcs), 6)
-        self.assertIn(str(guild.id), srv_cog.hub_channels)
+        self.assertEqual(
+            [v.name for v in created_vcs],
+            [
+                "🎵 Phòng Nghe Nhạc",
+                "🍵 Sảnh Trà Trò Chuyện",
+                "🌍 Genshin Impact",
+                "🚂 Honkai: Star Rail",
+                "📼 Zenless Zone Zero",
+                "⛏️ Minecraft",
+            ],
+        )
         self.assertTrue(len(c1) >= 8)
 
         # Chạy lần 2 không tạo trùng
         c2, e2 = await setup_voice_categories(guild, bot=bot, db=db)
         self.assertEqual(e2, [])
         self.assertEqual(c2, [])
-        self.assertEqual(len(created_cats), 2)
-        self.assertEqual(len(created_vcs), 6)
+
+        # Kiểm thử nâng cấp phòng cũ: đổi tên "⛏️ Phòng Minecraft", gỡ "🌍 Phòng HoYoverse" trống, giữ phòng có người, dọn clean_legacy
+        music_cat = created_cats[0]
+        game_cat = created_cats[1]
+        # Gỡ phòng mới Minecraft để mô phỏng trạng thái server cũ chỉ có "⛏️ Phòng Minecraft"
+        mc_new = next(v for v in guild.voice_channels if v.name == "⛏️ Minecraft")
+        guild.voice_channels.remove(mc_new)
+        old_mc = _make_vc(7002, "⛏️ Phòng Minecraft", game_cat)
+        old_hoyo_empty = _make_vc(7003, "🌍 Phòng HoYoverse", game_cat)
+        old_hub = _make_vc(7001, "➕ Tạo Phòng Thoại", music_cat)
+        old_afk_busy = _make_vc(7004, "🔇 Treo Máy (AFK)", game_cat, members=[SimpleNamespace(id=123)])
+        guild.voice_channels.extend([old_mc, old_hoyo_empty, old_hub, old_afk_busy])
+
+        c3, e3 = await setup_voice_categories(guild, bot=bot, db=db, clean_legacy=True)
+        self.assertEqual(old_mc.name, "⛏️ Minecraft")
+        old_mc.edit.assert_awaited_once()
+        old_hoyo_empty.delete.assert_awaited_once()
+        old_hub.delete.assert_awaited_once()
+        old_afk_busy.delete.assert_not_awaited()
+        lau_banh_kem.delete.assert_not_awaited()
+        self.assertNotIn(str(guild.id), srv_cog.hub_channels)
+        self.assertTrue(any("🔇 Treo Máy (AFK)" in err for err in e3))
+        self.assertTrue(any("Đổi tên" in line for line in c3))
+
+        # Kiểm tra "🌍 Phòng HoYoverse" đang có người thì KHÔNG xóa
+        old_hoyo_busy = _make_vc(7005, "🌍 Phòng HoYoverse", game_cat, members=[SimpleNamespace(id=456)])
+        guild.voice_channels.append(old_hoyo_busy)
+        _, e4 = await setup_voice_categories(guild, bot=bot, db=db, clean_legacy=False)
+        old_hoyo_busy.delete.assert_not_awaited()
+        self.assertTrue(any("🌍 Phòng HoYoverse" in err for err in e4))
 
 
 class TestWebDashboardOwnerSecurity(AioHTTPTestCase):
@@ -352,11 +466,13 @@ class TestWebDashboardOwnerSecurity(AioHTTPTestCase):
                 "user_id": "777",
                 "discord_data": {"username": "Kiro", "global_name": "Kiro"},
             }
-            with patch("web.web_dashboard.db_manager.get_session", AsyncMock(return_value=real_session)):
+            with patch("web.web_dashboard.db_manager.get_session", AsyncMock(return_value=real_session)), \
+                    patch("web.web_dashboard.db_manager.get_user_profile", AsyncMock(return_value={"level": 10, "exp": 3000, "primogems": 0})):
                 r_me_ok = await self.client.request("GET", "/api/me", cookies={"session_token": "ok"})
                 me_ok = await r_me_ok.json()
                 self.assertTrue(me_ok["is_owner"])
                 self.assertEqual(me_ok["max_level"], 10)
+                self.assertEqual(me_ok["achievement"]["name"], "👑 Đỉnh Phong Phòng Trà")
 
                 r_stat_ok = await self.client.request("GET", "/api/status", cookies={"session_token": "ok"})
                 stat_ok = await r_stat_ok.json()

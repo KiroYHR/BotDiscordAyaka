@@ -243,11 +243,12 @@ SHOP_BUFFS: dict[str, ShopBuff] = {
     },
 }
 
+# 4 mốc thành tựu hiển thị trong bot (!rank / !myrole / Web Dashboard) — KHÔNG tạo Discord Role thừa.
 LEVEL_ACHIEVEMENTS: tuple[dict[str, Any], ...] = (
     {"key": "ach_lv2", "min_level": 2, "name": "🌱 Tân Lữ Khách", "color": 0x7ED6A8},
     {"key": "ach_lv5", "min_level": 5, "name": "⚔️ Hiệp Sĩ Inazuma", "color": 0x8ACBEB},
     {"key": "ach_lv8", "min_level": 8, "name": "🌸 Khách Quý Yashiro", "color": 0xFFB7C5},
-    {"key": "ach_lv10", "min_level": 10, "name": "👑 Bạch Hạc Sương Hoa", "color": 0xF2C666},
+    {"key": "ach_lv10", "min_level": 10, "name": "👑 Đỉnh Phong Phòng Trà", "color": 0xF2C666},
 )
 
 

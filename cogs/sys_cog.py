@@ -591,8 +591,11 @@ class HelpSelect(discord.ui.Select):
                 "• `!poll Câu hỏi | A | B` (`!binhchon`): Bình chọn bằng nút bấm (tối đa 5 lựa chọn).\n"
                 "• `!remind <thời_gian> <nội_dung>` (`!nhac`): Đặt nhắc hẹn cá nhân (`15m`, `2h`, `1d`).\n"
                 "• `!reminders` / `!delremind <id>`: Xem hoặc hủy lời nhắc của bạn.\n"
-                "• `!tempvoice setup` (`off`, `status`): Tạo kênh Hub tự mở phòng thoại riêng.\n"
-                "• `!vname`, `!vlimit`, `!vlock`, `!vunlock`: Chủ phòng thoại tự đổi tên, giới hạn & khóa phòng.\n"
+                "• `!rolesetup [all|staff|game|clone]`: Thiết lập bộ **8 Role cốt lõi** (4 Role Game nhận Giftcode).\n"
+                "• `!rolepanel` / `!rolestatus` / `!rolecleanup`: Bảng nút Role Game, xem trạng thái & xóa 4 Role level cũ.\n"
+                "• `!setmanager @user` / `!setclone @user`: Gắn Quản Lý Phòng Trà (chỉ Chủ) hoặc nhãn Clone.\n"
+                "• `!channelsetup` / `!voicesetup [clean]`: Khóa kênh thông báo & chia 3 phòng game HoYoverse + Minecraft.\n"
+                "• `!tempvoice setup` (`off`, `status`): Tạo kênh Hub tự mở phòng thoại riêng (`!vname`, `!vlimit`, `!vlock`, `!vunlock`).\n"
                 "• `@Kamisato Ayaka <câu hỏi>`: Hỏi hướng dẫn Server & kiến thức game HoYoverse (nhân vật, reset, nhựa, pity)."
             )
         elif self.values[0] == "music":
@@ -621,8 +624,10 @@ class HelpSelect(discord.ui.Select):
         elif self.values[0] == "level":
             embed.title = "🏆 Cấp Độ, Kinh Tế & Cửa Hàng"
             embed.description = (
-                "• Tương tác (nhắn tin) trong server sẽ giúp cậu nhận được EXP.\n"
-                "• `!rank [@user]` (`!level`, `!capdo`): Xem Thẻ Cấp Độ kèm nền & thú cưng.\n"
+                "• Tương tác (nhắn tin) trong server sẽ giúp cậu nhận được EXP (tối đa **Lv.10 👑**).\n"
+                "• `!rank [@user]` (`!level`, `!capdo`): Xem Thẻ Cấp Độ kèm nền, thú cưng & thành tựu.\n"
+                "• `!myrole` (`!thanhtuu`): Xem thành tựu Level & danh hiệu cá nhân hiện tại.\n"
+                "• `!title <tên> [#màu]` (`!danhhieu`): Tự do đổi Danh Hiệu riêng (miễn phí ở Lv.10 👑, hoặc 1 vé `title_ticket` / 1.600 💎).\n"
                 "• `!daily` (`!diemdanh`): Điểm danh hằng ngày nhận **160 💎** (+thưởng thú cưng) & duy trì chuỗi.\n"
                 "• `!monthly` (`!thang`): Nhận quà hằng tháng + 1600 💎.\n"
                 "• `!give @bạn <số_lượng>` (`!tang`): Tặng Nguyên Thạch (tối đa 500 💎/tháng/người).\n"
