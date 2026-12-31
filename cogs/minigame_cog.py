@@ -758,7 +758,7 @@ class CaroBoardView(discord.ui.View):
         self.status_note = ""
 
         for idx in range(self.SIZE * self.SIZE):
-            r, c = divmod(idx, self.SIZE)
+            r, _ = divmod(idx, self.SIZE)
             btn = discord.ui.Button(label="·", style=discord.ButtonStyle.secondary, row=r)
             btn.callback = self._make_cell_callback(idx)
             self.add_item(btn)

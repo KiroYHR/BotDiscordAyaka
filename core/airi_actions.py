@@ -47,6 +47,13 @@ _AIRI_NOTICE_TAIL_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
+
+def strip_airi_runtime_context(text: str) -> str:
+    """Loại bỏ block [Context] / [Speak about this notice...] do AIRI Desktop v0.16.2 tự nối vào tin nhắn user."""
+    cleaned = _AIRI_NOTICE_TAIL_RE.sub("", text or "")
+    cleaned = _AIRI_CONTEXT_TAIL_RE.sub("", cleaned)
+    return cleaned.strip()
+
 _PLAY_RAW_RE = re.compile(
     r"^\s*(?:"
     r"!?(?:play|ytm|p)\s+(.+)"
@@ -159,8 +166,7 @@ def is_unified_owner(user_id: str, bot: Any, guild: Optional[Any] = None) -> boo
 
 
 def _clean_music_query(raw_query: str) -> str:
-    q = _AIRI_NOTICE_TAIL_RE.sub("", raw_query or "")
-    q = _AIRI_CONTEXT_TAIL_RE.sub("", q).strip(" .,!?")
+    q = strip_airi_runtime_context(raw_query).strip(" .,!?")
     for _ in range(4):
         prev = q
         q = _TRAILING_PARTICLE_RE.sub("", q).strip(" .,!?")
@@ -232,8 +238,7 @@ async def execute_airi_discord_action(
     owner_ctx: dict[str, Any],
 ) -> Optional[str]:
     """Thực thi hành động Discord bằng giọng nói từ AIRI 3D. Trả None nếu là câu chat thông thường."""
-    raw = _AIRI_NOTICE_TAIL_RE.sub("", text or "")
-    raw = _AIRI_CONTEXT_TAIL_RE.sub("", raw).strip()
+    raw = strip_airi_runtime_context(text)
     if not raw:
         return None
     norm = strip_accents(raw)

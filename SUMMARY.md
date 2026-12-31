@@ -1,6 +1,6 @@
 # 🌸 Báo Cáo Tổng Kết Dự Án: Kamisato Ayaka Bot
 
-Đây là tài liệu tóm tắt chi tiết toàn bộ các tính năng và hệ thống mà chúng ta đã dày công xây dựng từ những viên gạch đầu tiên cho đến nay (Hoàn tất Giai đoạn 15).
+Đây là tài liệu tóm tắt chi tiết toàn bộ các tính năng và hệ thống mà chúng ta đã dày công xây dựng từ những viên gạch đầu tiên cho đến nay (Hoàn tất Giai đoạn 16).
 
 ---
 
@@ -246,15 +246,18 @@
   - Khử tên server cứng (`Phòng Trà Inazuma`) khỏi prompt AI (`core/llm_client.py`), welcome/smalltalk (`core/concierge.py`), và refusal (`core/guardrails.py`).
   - Bảo vệ các API lịch trình (`POST`/`DELETE` `/api/schedules`, `POST /api/schedules/test`) bằng kiểm tra thành viên server / `DISCORD_OWNER_ID` (trả `HTTP 403` cho người ngoài server).
   - Sửa `FISH_AUDIO_MODEL=s2.1-pro-free` trong `.env.example`, bổ sung `DISCORD_OWNER_ID` & `PRIMARY_GUILD_ID`, sửa kiểu trả về `fetch_lyrics() -> Optional[str]` (`cogs/music_cog.py`).
-- **Sửa VMD Ôm Sát Giáp + 5 Cử Chỉ Cảm Xúc (`companion/generate_ayaka_vmd.py`)**:
-  - Tạo **`Ayaka_Thinking_v4.vmd`** và **`Ayaka_LadyPose_v5.vmd`** ép sát mặt trước giáp ngực (đã kiểm chứng FK trên cả `Base` lẫn `Springbloom Missive`, 0% xuyên áo & 0% dính/chéo tay).
-  - Bổ sung 5 cử chỉ 1 lần (30/30 khớp ngón `１/２/３` + morph chung): **`Ayaka_Happy_v1.vmd`**, **`Ayaka_Curious_v1.vmd`**, **`Ayaka_Surprised_v1.vmd`**, **`Ayaka_Bow_v1.vmd`**, **`Ayaka_Nod_v1.vmd`**.
-- **Ra Lệnh Discord Bằng Giọng Nói & Ký Ức Hợp Nhất (`core/airi_actions.py`, `core/airi_bridge.py`, `core/bot.py`)**:
-  - Nói với Ayaka 3D để `!daily`, `!monthly`, xem Nguyên Thạch/Level/Pity, bật/qua/dừng/tắt nhạc voice Discord, xem ai online/trong voice và đặt báo thức Discord với `channel_id` thật.
+- **Sửa VMD Ôm Sát Giáp, Chống Lỗi Mắt & Zoom Nửa Thân (`companion/generate_ayaka_vmd.py`)**:
+  - Tạo bộ VMD mới (loại bỏ morph nhắm mắt chồng chéo `まばたき`/`笑い`/`なごみ` để chớp mắt tự nhiên) + preset nửa thân cố định **`Ayaka_Thinking_HalfBody_v1.vmd`** (khắc phục reset camera khi khởi động AIRI Desktop).
+  - Bổ sung 5 cử chỉ 1 lần (30/30 khớp ngón `１/２/３` + morph chung): `Ayaka_Bow_v2`, `Ayaka_Curious_v2`, `Ayaka_Happy_v2`, `Ayaka_Nod_v1`, `Ayaka_Surprised_v1`.
+- **Ra Lệnh Discord Bằng Giọng Nói, Ký Ức Hợp Nhất & 1 Nguồn Nhạc YouTube Music (`core/airi_actions.py`, `core/airi_bridge.py`, `cogs/music_cog.py`)**:
+  - Bóc sạch block `\n[Context]\n...` của AIRI Desktop v0.16.2 và hỗ trợ ra lệnh tự nhiên (`"mở bài sóng gió"`, `"mở giúp tớ bài ... trong discord nha"`, `!daily`, `!monthly`, xem Nguyên Thạch/Level/Pity, online/voice, đặt báo thức Discord với `channel_id` thật).
+  - Đồng bộ **1 nguồn duy nhất YouTube Music**: lấy lời đồng bộ LRC (`ytmusicapi.get_lyrics(timestamps=True)`) từ đúng `videoId` đang phát, trả qua `/v1/music/now-playing` kèm `YOUTUBE_COOKIES_B64` an toàn trên Render và ưu tiên bản gốc khi fallback SoundCloud (`scsearch8` + siết lệch thời lượng).
   - Hợp nhất trí nhớ `ayaka:unified:<owner_id>` giữa Discord và AIRI 3D cho riêng chủ bot (các thành viên khác vẫn cô lập theo kênh/người dùng).
-- **Cầu Nối WebSocket AIRI (`companion/airi_ws_client.py`, `companion/game_vision_hotkey.py`, `airi-minecraft`)**:
-  - Giao tiếp chuẩn `@proj-airi/server-sdk` (`ws://127.0.0.1:6121/ws`) — đẩy trực tiếp Screen Vision + nhắc uống nước/nghỉ mắt (60 phút) + nhắc Nhựa/Reset (21:30 & 02:30) sang Ayaka 3D để nhép miệng đọc giọng Nhật Vietsub.
-  - Kết nối `E:\DuAnCaNhan\Minecraft\airi-minecraft` sang AIRI WS (sự kiện `spawn`/`death`/máu thấp/chat với cooldown 30s).
+- **Minecraft Companion Yên Lặng & Đồng Bộ `LyricsPlus` 3D (`airi-minecraft`, `ServerMinecraft`)**:
+  - Triển khai `AiriWsClient` chuẩn SuperJSON + auth token + heartbeat cho AIRI Desktop v0.16.2; **gỡ bỏ hoàn toàn tường thuật Minecraft** (`spawn`/`death`/máu thấp/chat) để Ayaka 3D không làm phiền khi chơi.
+  - Khóa quyền chủ nhân (`BOT_OWNER=Kiro`, `BOT_PRIVATE_CHAT=true` chỉ whisper), chặn rò rỉ Hán tự, mod server-side `ayaka-keepinv-1.0.0.jar`, launcher 1 chạm `GoiAyakaMinecraft.bat`, và `DiscordLyricsBridge` (bù trễ RTT 500ms + ghi sẵn `<hash>.lrc` khớp chuẩn SHA-1 vào `LyricsPlus` `cache-v5`).
+- **Kiểm Thử Tự Động**:
+  - **`51/51`** unit test Python (`tests/test_phase14.py`, `tests/test_phase15_airi.py`, `tests/test_phase16.py`) & **`11/11`** unit test offline `airi-minecraft` (`ayaka-fixes.test.ts`).
 
 ---
 

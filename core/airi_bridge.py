@@ -19,11 +19,13 @@ from typing import Any, Optional
 import aiohttp
 from aiohttp import web
 
+from cogs.music_cog import empty_now_playing_state
 from core import config
 from core.airi_actions import (
     control_discord_music,
     execute_airi_discord_action,
     resolve_airi_owner_and_guild,
+    strip_airi_runtime_context,
 )
 from core.concierge import (
     CORE_ARCHON_FACTS,
@@ -78,18 +80,6 @@ _MARKDOWN_NOISE_RE = re.compile(r"[*_`~#>]+")
 _MULTI_SPACE_RE = re.compile(r"\s+")
 _JP_CHAR_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9faf]")
 _SSE_SPLIT_RE = re.compile(r"(?<=[.!?\n…。！？])\s+")
-_AIRI_RUNTIME_CONTEXT_RE = re.compile(r"(?:\r?\n|\s)*\[Context\]\r?\n[\s\S]*$", flags=re.IGNORECASE)
-_AIRI_NOTICE_HINT_RE = re.compile(
-    r"(?:\r?\n|\s)*\[Speak about this notice only if it fits now, or stay quiet\.\]\s*$",
-    flags=re.IGNORECASE,
-)
-
-
-def strip_airi_runtime_context(text: str) -> str:
-    """Loại bỏ block [Context] / [Speak about this notice...] do AIRI Desktop v0.16.2 tự nối vào tin nhắn user."""
-    cleaned = _AIRI_NOTICE_HINT_RE.sub("", text or "")
-    cleaned = _AIRI_RUNTIME_CONTEXT_RE.sub("", cleaned)
-    return cleaned.strip()
 
 
 def _openai_error_response(message: str, status: int, err_type: str = "invalid_request_error") -> web.Response:
@@ -904,35 +894,14 @@ def register_airi_routes(app: web.Application, bot: Any) -> None:
             )
         return web.json_response(result, headers=CORS_HEADERS)
 
-    def _empty_now_playing() -> dict[str, Any]:
-        return {
-            "active": False,
-            "is_playing": False,
-            "is_paused": False,
-            "title": "",
-            "clean_title": "",
-            "artist": "",
-            "album": "",
-            "duration_ms": 0,
-            "position_ms": 0,
-            "art_url": "",
-            "webpage_url": "",
-            "source": "",
-            "audio_mode": "",
-            "queue_len": 0,
-            "video_id": "",
-            "synced_lrc": "",
-            "lyrics_source": "",
-        }
-
     def _get_now_playing_payload() -> dict[str, Any]:
         owner_ctx = resolve_airi_owner_and_guild(bot)
         guild = owner_ctx.get("guild")
         if guild is None:
-            return _empty_now_playing()
+            return empty_now_playing_state()
         music_cog = bot.get_cog("MusicCog") if bot and callable(getattr(bot, "get_cog", None)) else None
         if music_cog is None or not callable(getattr(music_cog, "get_now_playing_state", None)):
-            return _empty_now_playing()
+            return empty_now_playing_state()
         return music_cog.get_now_playing_state(guild.id)
 
     async def handle_music_now_playing(request: web.Request) -> web.Response:

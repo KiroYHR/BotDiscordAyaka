@@ -134,6 +134,29 @@ def ytmusic_lyrics_to_lrc(lyrics_payload: Optional[dict]) -> str:
     return "\n".join(out) if text_lines >= 3 else ""
 
 
+def empty_now_playing_state(queue_len: int = 0) -> dict[str, Any]:
+    """Trả payload chuẩn khi chưa có bài hát nào đang phát (dùng chung MusicCog & AIRI Bridge)."""
+    return {
+        "active": False,
+        "is_playing": False,
+        "is_paused": False,
+        "title": "",
+        "clean_title": "",
+        "artist": "",
+        "album": "",
+        "duration_ms": 0,
+        "position_ms": 0,
+        "art_url": "",
+        "webpage_url": "",
+        "source": "",
+        "audio_mode": "",
+        "queue_len": queue_len,
+        "video_id": "",
+        "synced_lrc": "",
+        "lyrics_source": "",
+    }
+
+
 def strip_lrc_timestamps(lrc_text: str) -> str:
     """Bỏ thẻ [MM:SS.xx] để hiển thị lời thường gọn gàng trên Discord."""
     lines: list[str] = []
@@ -1253,25 +1276,7 @@ class MusicCog(commands.Cog):
         queue_len = len(self.get_queue(guild_id))
 
         if not song:
-            return {
-                "active": False,
-                "is_playing": False,
-                "is_paused": False,
-                "title": "",
-                "clean_title": "",
-                "artist": "",
-                "album": "",
-                "duration_ms": 0,
-                "position_ms": 0,
-                "art_url": "",
-                "webpage_url": "",
-                "source": "",
-                "audio_mode": "",
-                "queue_len": queue_len,
-                "video_id": "",
-                "synced_lrc": "",
-                "lyrics_source": "",
-            }
+            return empty_now_playing_state(queue_len)
 
         is_paused = bool(vc.is_paused()) if vc is not None else (guild_id in self.track_paused_at)
         is_playing = bool(vc.is_playing()) if vc is not None else bool(self.is_playing.get(guild_id) and not is_paused)
