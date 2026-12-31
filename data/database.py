@@ -7,7 +7,13 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 import pytz
 
-from data.shop_items import SHOP_CATALOG, SHOP_PETS, WEB_CHARACTER_THEMES
+from data.shop_items import (
+    AYAKA_GIFTS,
+    SHOP_CATALOG,
+    SHOP_PETS,
+    WEB_CHARACTER_THEMES,
+    get_affection_tier,
+)
 
 logger = logging.getLogger("AyakaDatabase")
 
@@ -46,6 +52,12 @@ class AyakaDatabase:
         self.pool = None
         self._ram_chat_history: dict[str, list[dict[str, str]]] = {}
         self._ram_seen_giftcodes: dict[str, set[str]] = {}
+        self._ram_music_history: dict[str, list[dict[str, Any]]] = {}
+        self._ram_music_favorites: dict[str, list[dict[str, Any]]] = {}
+        self._ram_user_memories: dict[str, list[dict[str, Any]]] = {}
+        self._ram_memory_seq: int = 0
+        self._ram_affection: dict[str, int] = {}
+        self._ram_guild_roles: dict[str, dict[str, dict[str, str]]] = {}
 
     async def init_db(self):
         """Khởi tạo database và các bảng nếu chưa có."""
@@ -196,6 +208,62 @@ class AyakaDatabase:
                     )
                 ''')
 
+                # Bảng Lịch Sử Nghe Nhạc (Giai đoạn 17)
+                await db.execute('''
+                    CREATE TABLE IF NOT EXISTS music_history (
+                        id SERIAL PRIMARY KEY,
+                        guild_id TEXT NOT NULL,
+                        user_id TEXT NOT NULL DEFAULT '',
+                        video_id TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        artist TEXT DEFAULT '',
+                        webpage_url TEXT NOT NULL,
+                        thumbnail TEXT DEFAULT '',
+                        duration INTEGER DEFAULT 0,
+                        play_count INTEGER DEFAULT 1,
+                        last_played_at REAL NOT NULL,
+                        UNIQUE(guild_id, webpage_url)
+                    )
+                ''')
+
+                # Bảng Bài Hát Yêu Thích (Giai đoạn 17)
+                await db.execute('''
+                    CREATE TABLE IF NOT EXISTS music_favorites (
+                        id SERIAL PRIMARY KEY,
+                        user_id TEXT NOT NULL,
+                        video_id TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        artist TEXT DEFAULT '',
+                        webpage_url TEXT NOT NULL,
+                        thumbnail TEXT DEFAULT '',
+                        duration INTEGER DEFAULT 0,
+                        added_at REAL NOT NULL,
+                        UNIQUE(user_id, webpage_url)
+                    )
+                ''')
+
+                # Bảng Trí Nhớ Dài Hạn Về Người Dùng (Giai đoạn 17)
+                await db.execute('''
+                    CREATE TABLE IF NOT EXISTS user_memories (
+                        id SERIAL PRIMARY KEY,
+                        user_id TEXT NOT NULL,
+                        fact TEXT NOT NULL,
+                        created_at REAL NOT NULL,
+                        updated_at REAL NOT NULL
+                    )
+                ''')
+
+                # Bảng Cấu Hình Chia Role Tự Động Theo Server (Giai đoạn 18)
+                await db.execute('''
+                    CREATE TABLE IF NOT EXISTS guild_roles (
+                        guild_id TEXT NOT NULL,
+                        role_key TEXT NOT NULL,
+                        role_id TEXT NOT NULL,
+                        role_type TEXT NOT NULL DEFAULT 'game',
+                        PRIMARY KEY (guild_id, role_key)
+                    )
+                ''')
+
                 # Bật Row-Level Security (RLS) để khóa truy cập công khai qua Supabase API
                 for table in (
                     "users",
@@ -209,6 +277,10 @@ class AyakaDatabase:
                     "give_transfers",
                     "reminders",
                     "seen_giftcodes",
+                    "music_history",
+                    "music_favorites",
+                    "user_memories",
+                    "guild_roles",
                 ):
                     try:
                         await db.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
@@ -531,10 +603,17 @@ class AyakaDatabase:
             )
             if not row:
                 await db.execute(
-                    'INSERT INTO users (user_id, streak, last_daily_claim, primogems) VALUES ($1, $2, $3, $4)',
-                    user_id, 1, now_ts, 160,
+                    'INSERT INTO users (user_id, streak, last_daily_claim, primogems, affection) VALUES ($1, $2, $3, $4, $5)',
+                    user_id, 1, now_ts, 160, 5,
                 )
-                return {"success": True, "streak": 1, "primos_gained": 160, "pet_bonus": 0, "pet_name": ""}
+                return {
+                    "success": True,
+                    "streak": 1,
+                    "primos_gained": 160,
+                    "pet_bonus": 0,
+                    "pet_name": "",
+                    "affection_gained": 5,
+                }
 
             last_claim = row['last_daily_claim'] or 0
             streak = row['streak'] or 0
@@ -556,7 +635,8 @@ class AyakaDatabase:
             await db.execute(
                 '''
                 UPDATE users
-                SET streak = $1, last_daily_claim = $2, primogems = primogems + $3
+                SET streak = $1, last_daily_claim = $2, primogems = primogems + $3,
+                    affection = COALESCE(affection, 0) + 5
                 WHERE user_id = $4
                 ''',
                 streak, now_ts, primos_gained, user_id,
@@ -568,6 +648,7 @@ class AyakaDatabase:
                 "primos_gained": primos_gained,
                 "pet_bonus": pet_bonus,
                 "pet_name": pet_name,
+                "affection_gained": 5,
             }
 
     async def claim_monthly(self, user_id: str) -> dict[str, Any]:
@@ -977,6 +1058,546 @@ class AyakaDatabase:
         except Exception as e:
             logger.error(f"Lỗi transfer_primogems: {e}")
             return {"success": False, "msg": "Có lỗi xảy ra khi chuyển Nguyên Thạch."}
+
+    # --- Các hàm Lịch Sử Nghe Nhạc & Bài Hát Yêu Thích (Giai đoạn 17) ---
+    @staticmethod
+    def _extract_song_row(song: dict[str, Any]) -> Optional[dict[str, Any]]:
+        webpage_url = str(song.get("webpage_url") or song.get("url") or "").strip()
+        title = str(song.get("clean_title") or song.get("title") or "").strip()
+        if not webpage_url or not title:
+            return None
+        return {
+            "video_id": str(song.get("video_id") or "").strip()[:32],
+            "title": title[:240],
+            "artist": str(song.get("artist") or "").strip()[:160],
+            "webpage_url": webpage_url[:500],
+            "thumbnail": str(song.get("thumbnail") or song.get("art_url") or "").strip()[:500],
+            "duration": max(0, int(round(float(song.get("duration") or 0)))),
+        }
+
+    async def record_music_play(self, guild_id: str, user_id: str, song: dict[str, Any]) -> None:
+        """Ghi nhận 1 lượt phát bài hát vào bảng music_history (tăng play_count nếu trùng URL)."""
+        row = self._extract_song_row(song)
+        if not row:
+            return
+        gid = str(guild_id or "").strip()
+        uid = str(user_id or "").strip()
+        now_ts = datetime.now(pytz.timezone("Asia/Ho_Chi_Minh")).timestamp()
+
+        if not self.pool:
+            items = self._ram_music_history.setdefault(gid, [])
+            for existing in items:
+                if existing["webpage_url"] == row["webpage_url"]:
+                    existing["play_count"] = int(existing.get("play_count", 1)) + 1
+                    existing["last_played_at"] = now_ts
+                    existing["user_id"] = uid or existing.get("user_id", "")
+                    existing.update({k: v for k, v in row.items() if v})
+                    return
+            items.append({
+                "guild_id": gid,
+                "user_id": uid,
+                **row,
+                "play_count": 1,
+                "last_played_at": now_ts,
+            })
+            if len(items) > 100:
+                items.sort(key=lambda x: x["last_played_at"], reverse=True)
+                del items[100:]
+            return
+
+        try:
+            async with self.pool.acquire() as db:
+                await db.execute(
+                    '''
+                    INSERT INTO music_history (
+                        guild_id, user_id, video_id, title, artist, webpage_url, thumbnail, duration, play_count, last_played_at
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9)
+                    ON CONFLICT (guild_id, webpage_url) DO UPDATE SET
+                        user_id = CASE WHEN EXCLUDED.user_id <> '' THEN EXCLUDED.user_id ELSE music_history.user_id END,
+                        video_id = CASE WHEN EXCLUDED.video_id <> '' THEN EXCLUDED.video_id ELSE music_history.video_id END,
+                        title = EXCLUDED.title,
+                        artist = CASE WHEN EXCLUDED.artist <> '' THEN EXCLUDED.artist ELSE music_history.artist END,
+                        thumbnail = CASE WHEN EXCLUDED.thumbnail <> '' THEN EXCLUDED.thumbnail ELSE music_history.thumbnail END,
+                        duration = CASE WHEN EXCLUDED.duration > 0 THEN EXCLUDED.duration ELSE music_history.duration END,
+                        play_count = music_history.play_count + 1,
+                        last_played_at = EXCLUDED.last_played_at
+                    ''',
+                    gid, uid, row["video_id"], row["title"], row["artist"],
+                    row["webpage_url"], row["thumbnail"], row["duration"], float(now_ts),
+                )
+        except Exception as e:
+            logger.error(f"Lỗi record_music_play: {e}")
+
+    async def get_music_history(self, guild_id: str, limit: int = 20, sort_by: str = "recent") -> list[dict[str, Any]]:
+        """Lấy danh sách bài hát đã từng nghe (recent = gần nhất, top = nghe nhiều nhất)."""
+        gid = str(guild_id or "").strip()
+        lim = max(1, min(50, int(limit)))
+        if not self.pool:
+            items = list(self._ram_music_history.get(gid, []))
+            if sort_by == "top":
+                items.sort(key=lambda x: (int(x.get("play_count", 0)), float(x.get("last_played_at", 0))), reverse=True)
+            else:
+                items.sort(key=lambda x: float(x.get("last_played_at", 0)), reverse=True)
+            return items[:lim]
+
+        order_sql = "play_count DESC, last_played_at DESC" if sort_by == "top" else "last_played_at DESC"
+        try:
+            async with self.pool.acquire() as db:
+                rows = await db.fetch(
+                    f'''
+                    SELECT video_id, title, artist, webpage_url, thumbnail, duration, play_count, last_played_at
+                    FROM music_history
+                    WHERE guild_id = $1
+                    ORDER BY {order_sql}
+                    LIMIT $2
+                    ''',
+                    gid, lim,
+                )
+                return [dict(r) for r in rows]
+        except Exception as e:
+            logger.error(f"Lỗi get_music_history: {e}")
+            return []
+
+    async def add_music_favorite(self, user_id: str, song: dict[str, Any]) -> bool:
+        """Lưu bài hát vào danh sách yêu thích của user. Trả True nếu thêm mới, False nếu đã tồn tại."""
+        row = self._extract_song_row(song)
+        if not row:
+            return False
+        uid = str(user_id or "").strip()
+        now_ts = datetime.now(pytz.timezone("Asia/Ho_Chi_Minh")).timestamp()
+
+        if not self.pool:
+            favs = self._ram_music_favorites.setdefault(uid, [])
+            if any(f["webpage_url"] == row["webpage_url"] for f in favs):
+                return False
+            favs.append({"user_id": uid, **row, "added_at": now_ts})
+            return True
+
+        try:
+            async with self.pool.acquire() as db:
+                res = await db.execute(
+                    '''
+                    INSERT INTO music_favorites (
+                        user_id, video_id, title, artist, webpage_url, thumbnail, duration, added_at
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    ON CONFLICT (user_id, webpage_url) DO NOTHING
+                    ''',
+                    uid, row["video_id"], row["title"], row["artist"],
+                    row["webpage_url"], row["thumbnail"], row["duration"], float(now_ts),
+                )
+                return res != "INSERT 0 0"
+        except Exception as e:
+            logger.error(f"Lỗi add_music_favorite: {e}")
+            return False
+
+    async def remove_music_favorite(self, user_id: str, webpage_url: str) -> bool:
+        """Xóa 1 bài hát khỏi danh sách yêu thích theo URL."""
+        uid = str(user_id or "").strip()
+        url = str(webpage_url or "").strip()
+        if not url:
+            return False
+        if not self.pool:
+            favs = self._ram_music_favorites.get(uid, [])
+            before = len(favs)
+            self._ram_music_favorites[uid] = [f for f in favs if f["webpage_url"] != url]
+            return len(self._ram_music_favorites[uid]) < before
+
+        try:
+            async with self.pool.acquire() as db:
+                res = await db.execute(
+                    'DELETE FROM music_favorites WHERE user_id = $1 AND webpage_url = $2',
+                    uid, url,
+                )
+                return res != "DELETE 0"
+        except Exception as e:
+            logger.error(f"Lỗi remove_music_favorite: {e}")
+            return False
+
+    async def get_music_favorites(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        """Lấy danh sách bài hát yêu thích của user (mới lưu lên đầu)."""
+        uid = str(user_id or "").strip()
+        lim = max(1, min(100, int(limit)))
+        if not self.pool:
+            favs = list(self._ram_music_favorites.get(uid, []))
+            favs.sort(key=lambda x: float(x.get("added_at", 0)), reverse=True)
+            return favs[:lim]
+
+        try:
+            async with self.pool.acquire() as db:
+                rows = await db.fetch(
+                    '''
+                    SELECT video_id, title, artist, webpage_url, thumbnail, duration, added_at
+                    FROM music_favorites
+                    WHERE user_id = $1
+                    ORDER BY added_at DESC
+                    LIMIT $2
+                    ''',
+                    uid, lim,
+                )
+                return [dict(r) for r in rows]
+        except Exception as e:
+            logger.error(f"Lỗi get_music_favorites: {e}")
+            return []
+
+    async def is_music_favorite(self, user_id: str, webpage_url: str) -> bool:
+        uid = str(user_id or "").strip()
+        url = str(webpage_url or "").strip()
+        if not url:
+            return False
+        if not self.pool:
+            return any(f["webpage_url"] == url for f in self._ram_music_favorites.get(uid, []))
+        try:
+            async with self.pool.acquire() as db:
+                val = await db.fetchval(
+                    'SELECT 1 FROM music_favorites WHERE user_id = $1 AND webpage_url = $2',
+                    uid, url,
+                )
+                return val is not None
+        except Exception as e:
+            logger.error(f"Lỗi is_music_favorite: {e}")
+            return False
+
+    # --- Các hàm Trí Nhớ Dài Hạn Về Người Dùng (Giai đoạn 17) ---
+    async def add_user_memory(self, user_id: str, fact: str, max_items: int = 25) -> dict[str, Any]:
+        """Lưu 1 mẩu trí nhớ dài hạn về user (chống trùng, giới hạn max_items)."""
+        uid = str(user_id or "").strip()
+        clean = " ".join(str(fact or "").strip().split())[:240]
+        if not uid or not clean:
+            return {"success": False, "msg": "Nội dung cần ghi nhớ không hợp lệ."}
+        now_ts = datetime.now(pytz.timezone("Asia/Ho_Chi_Minh")).timestamp()
+        norm_cmp = clean.lower()
+
+        if not self.pool:
+            items = self._ram_user_memories.setdefault(uid, [])
+            for existing in items:
+                if existing["fact"].lower() == norm_cmp:
+                    existing["updated_at"] = now_ts
+                    return {"success": True, "id": existing["id"], "fact": existing["fact"], "duplicate": True}
+            self._ram_memory_seq += 1
+            entry = {
+                "id": self._ram_memory_seq,
+                "user_id": uid,
+                "fact": clean,
+                "created_at": now_ts,
+                "updated_at": now_ts,
+            }
+            items.append(entry)
+            if len(items) > max_items:
+                items.sort(key=lambda x: x["updated_at"])
+                del items[: len(items) - max_items]
+            return {"success": True, "id": entry["id"], "fact": clean, "duplicate": False}
+
+        try:
+            async with self.pool.acquire() as db:
+                existing = await db.fetchrow(
+                    'SELECT id, fact FROM user_memories WHERE user_id = $1 AND LOWER(fact) = LOWER($2) LIMIT 1',
+                    uid, clean,
+                )
+                if existing:
+                    await db.execute('UPDATE user_memories SET updated_at = $1 WHERE id = $2', float(now_ts), existing["id"])
+                    return {"success": True, "id": int(existing["id"]), "fact": str(existing["fact"]), "duplicate": True}
+
+                mem_id = await db.fetchval(
+                    '''
+                    INSERT INTO user_memories (user_id, fact, created_at, updated_at)
+                    VALUES ($1, $2, $3, $3)
+                    RETURNING id
+                    ''',
+                    uid, clean, float(now_ts),
+                )
+                # Giữ tối đa max_items bản ghi mới nhất
+                await db.execute(
+                    '''
+                    DELETE FROM user_memories
+                    WHERE user_id = $1 AND id NOT IN (
+                        SELECT id FROM user_memories WHERE user_id = $1 ORDER BY updated_at DESC, id DESC LIMIT $2
+                    )
+                    ''',
+                    uid, int(max_items),
+                )
+                return {"success": True, "id": int(mem_id), "fact": clean, "duplicate": False}
+        except Exception as e:
+            logger.error(f"Lỗi add_user_memory: {e}")
+            return {"success": False, "msg": "Không thể lưu trí nhớ lúc này."}
+
+    async def get_user_memories(self, user_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Lấy các mẩu trí nhớ dài hạn mới nhất của user."""
+        uid = str(user_id or "").strip()
+        lim = max(1, min(50, int(limit)))
+        if not self.pool:
+            items = list(self._ram_user_memories.get(uid, []))
+            items.sort(key=lambda x: (float(x.get("updated_at", 0)), int(x.get("id", 0))), reverse=True)
+            return items[:lim]
+
+        try:
+            async with self.pool.acquire() as db:
+                rows = await db.fetch(
+                    '''
+                    SELECT id, fact, created_at, updated_at
+                    FROM user_memories
+                    WHERE user_id = $1
+                    ORDER BY updated_at DESC, id DESC
+                    LIMIT $2
+                    ''',
+                    uid, lim,
+                )
+                return [dict(r) for r in rows]
+        except Exception as e:
+            logger.error(f"Lỗi get_user_memories: {e}")
+            return []
+
+    async def delete_user_memory(self, user_id: str, query_or_id: str) -> dict[str, Any]:
+        """Xóa trí nhớ dài hạn theo ID hoặc từ khóa (hỗ trợ cả có/không dấu tiếng Việt)."""
+        from core.guardrails import strip_accents
+
+        uid = str(user_id or "").strip()
+        raw = str(query_or_id or "").strip()
+        if not uid or not raw:
+            return {"deleted": 0, "removed_facts": []}
+
+        target_id = int(raw) if raw.isdigit() else None
+        norm_kw = strip_accents(raw)
+
+        if not self.pool:
+            items = self._ram_user_memories.get(uid, [])
+            kept: list[dict[str, Any]] = []
+            removed: list[str] = []
+            for item in items:
+                if target_id is not None:
+                    matched = int(item["id"]) == target_id
+                else:
+                    matched = bool(norm_kw) and norm_kw in strip_accents(item["fact"])
+                if matched:
+                    removed.append(str(item["fact"]))
+                else:
+                    kept.append(item)
+            self._ram_user_memories[uid] = kept
+            return {"deleted": len(removed), "removed_facts": removed}
+
+        try:
+            async with self.pool.acquire() as db:
+                if target_id is not None:
+                    rows = await db.fetch(
+                        'DELETE FROM user_memories WHERE user_id = $1 AND id = $2 RETURNING fact',
+                        uid, target_id,
+                    )
+                    removed = [str(r["fact"]) for r in rows]
+                    return {"deleted": len(removed), "removed_facts": removed}
+
+                rows = await db.fetch('SELECT id, fact FROM user_memories WHERE user_id = $1', uid)
+                to_del = [r for r in rows if norm_kw and norm_kw in strip_accents(str(r["fact"]))]
+                if not to_del:
+                    return {"deleted": 0, "removed_facts": []}
+                ids = [int(r["id"]) for r in to_del]
+                await db.execute('DELETE FROM user_memories WHERE user_id = $1 AND id = ANY($2::int[])', uid, ids)
+                return {"deleted": len(to_del), "removed_facts": [str(r["fact"]) for r in to_del]}
+        except Exception as e:
+            logger.error(f"Lỗi delete_user_memory: {e}")
+            return {"deleted": 0, "removed_facts": []}
+
+    # --- Các hàm Độ Thiện Cảm & Tặng Quà Ayaka (Giai đoạn 17) ---
+    async def add_affection(self, user_id: str, delta: int) -> dict[str, Any]:
+        """Cộng điểm Thiện Cảm với Kamisato Ayaka."""
+        uid = str(user_id or "").strip()
+        inc = int(delta or 0)
+        if not self.pool:
+            old_pts = int(self._ram_affection.get(uid, 0))
+            new_pts = max(0, old_pts + inc)
+            self._ram_affection[uid] = new_pts
+            old_tier = get_affection_tier(old_pts)
+            new_tier = get_affection_tier(new_pts)
+            return {"affection": new_pts, "tier": new_tier, "leveled_up": new_tier["level"] > old_tier["level"]}
+
+        try:
+            async with self.pool.acquire() as db:
+                await db.execute('INSERT INTO users (user_id, affection) VALUES ($1, 0) ON CONFLICT (user_id) DO NOTHING', uid)
+                old_pts = int(await db.fetchval('SELECT COALESCE(affection, 0) FROM users WHERE user_id = $1', uid) or 0)
+                new_pts = int(await db.fetchval(
+                    'UPDATE users SET affection = GREATEST(0, COALESCE(affection, 0) + $1) WHERE user_id = $2 RETURNING affection',
+                    inc, uid,
+                ) or 0)
+            old_tier = get_affection_tier(old_pts)
+            new_tier = get_affection_tier(new_pts)
+            return {"affection": new_pts, "tier": new_tier, "leveled_up": new_tier["level"] > old_tier["level"]}
+        except Exception as e:
+            logger.error(f"Lỗi add_affection: {e}")
+            tier = get_affection_tier(0)
+            return {"affection": 0, "tier": tier, "leveled_up": False}
+
+    async def give_ayaka_gift(self, user_id: str, gift_id: str) -> dict[str, Any]:
+        """Tặng quà bằng Nguyên Thạch để tăng Độ Thiện Cảm với Ayaka."""
+        key = str(gift_id or "").strip().lower()
+        gift = AYAKA_GIFTS.get(key)
+        if not gift:
+            return {"success": False, "msg": f"Không tìm thấy món quà mã `{gift_id}`. Gõ `!affection` để xem danh sách quà nhé!"}
+        if not self.pool:
+            return {"success": False, "msg": "Không thể kết nối cơ sở dữ liệu."}
+
+        uid = str(user_id or "").strip()
+        price = int(gift["price"])
+        gain = int(gift["affection"])
+        try:
+            async with self.pool.acquire() as db:
+                async with db.transaction():
+                    await db.execute(
+                        'INSERT INTO users (user_id, primogems, affection) VALUES ($1, 0, 0) ON CONFLICT (user_id) DO NOTHING',
+                        uid,
+                    )
+                    row = await db.fetchrow(
+                        'SELECT primogems, COALESCE(affection, 0) AS affection FROM users WHERE user_id = $1 FOR UPDATE',
+                        uid,
+                    )
+                    primos = int(row["primogems"] or 0)
+                    old_aff = int(row["affection"] or 0)
+                    if primos < price:
+                        return {
+                            "success": False,
+                            "msg": f"Cậu cần **{price:,} 💎** để tặng **{gift['name']}**, nhưng hiện chỉ có **{primos:,} 💎**.",
+                        }
+                    updated = await db.fetchrow(
+                        '''
+                        UPDATE users
+                        SET primogems = primogems - $1, affection = COALESCE(affection, 0) + $2
+                        WHERE user_id = $3
+                        RETURNING primogems, affection
+                        ''',
+                        price, gain, uid,
+                    )
+                    new_bal = int(updated["primogems"] or 0)
+                    new_aff = int(updated["affection"] or 0)
+
+            old_tier = get_affection_tier(old_aff)
+            new_tier = get_affection_tier(new_aff)
+            leveled_up = new_tier["level"] > old_tier["level"]
+            return {
+                "success": True,
+                "gift": gift,
+                "affection": new_aff,
+                "balance": new_bal,
+                "tier": new_tier,
+                "leveled_up": leveled_up,
+                "msg": f"Cảm ơn cậu đã tặng **{gift['icon']} {gift['name']}** (+{gain} ❤️ Thiện Cảm)!",
+            }
+        except Exception as e:
+            logger.error(f"Lỗi give_ayaka_gift: {e}")
+            return {"success": False, "msg": "Có lỗi xảy ra khi tặng quà lúc này."}
+
+    # --- Các hàm Cấu Hình Role Tự Động Theo Server (Giai đoạn 18) ---
+    async def set_guild_role(
+        self,
+        guild_id: str,
+        role_key: str,
+        role_id: str,
+        role_type: str = "game",
+    ) -> bool:
+        gid = str(guild_id or "").strip()
+        rkey = str(role_key or "").strip().lower()
+        rid = str(role_id or "").strip()
+        rtype = str(role_type or "game").strip().lower()
+        if not (gid and rkey and rid):
+            return False
+        self._ram_guild_roles.setdefault(gid, {})[rkey] = {"role_id": rid, "role_type": rtype}
+        if not self.pool:
+            return True
+        try:
+            async with self.pool.acquire() as db:
+                await db.execute(
+                    '''
+                    INSERT INTO guild_roles (guild_id, role_key, role_id, role_type)
+                    VALUES ($1, $2, $3, $4)
+                    ON CONFLICT (guild_id, role_key)
+                    DO UPDATE SET role_id = EXCLUDED.role_id, role_type = EXCLUDED.role_type
+                    ''',
+                    gid, rkey, rid, rtype,
+                )
+            return True
+        except Exception as e:
+            logger.error(f"Lỗi set_guild_role: {e}")
+            return False
+
+    async def get_guild_roles(
+        self,
+        guild_id: str,
+        role_type: Optional[str] = None,
+    ) -> dict[str, dict[str, str]]:
+        gid = str(guild_id or "").strip()
+        rtype_filter = str(role_type).strip().lower() if role_type else None
+        if not self.pool:
+            bucket = self._ram_guild_roles.get(gid, {})
+            return {
+                k: dict(v)
+                for k, v in bucket.items()
+                if rtype_filter is None or v.get("role_type") == rtype_filter
+            }
+        try:
+            async with self.pool.acquire() as db:
+                if rtype_filter:
+                    rows = await db.fetch(
+                        'SELECT role_key, role_id, role_type FROM guild_roles WHERE guild_id = $1 AND role_type = $2',
+                        gid, rtype_filter,
+                    )
+                else:
+                    rows = await db.fetch(
+                        'SELECT role_key, role_id, role_type FROM guild_roles WHERE guild_id = $1',
+                        gid,
+                    )
+                return {
+                    str(r["role_key"]): {"role_id": str(r["role_id"]), "role_type": str(r["role_type"])}
+                    for r in rows
+                }
+        except Exception as e:
+            logger.error(f"Lỗi get_guild_roles: {e}")
+            return {}
+
+    async def delete_guild_role(self, guild_id: str, role_key: str) -> bool:
+        gid = str(guild_id or "").strip()
+        rkey = str(role_key or "").strip().lower()
+        removed_ram = self._ram_guild_roles.get(gid, {}).pop(rkey, None) is not None
+        if not self.pool:
+            return removed_ram
+        try:
+            async with self.pool.acquire() as db:
+                res = await db.execute(
+                    'DELETE FROM guild_roles WHERE guild_id = $1 AND role_key = $2',
+                    gid, rkey,
+                )
+                return res != "DELETE 0"
+        except Exception as e:
+            logger.error(f"Lỗi delete_guild_role: {e}")
+            return False
+
+    async def clear_guild_roles(self, guild_id: str, role_type: Optional[str] = None) -> int:
+        gid = str(guild_id or "").strip()
+        rtype_filter = str(role_type).strip().lower() if role_type else None
+        if not self.pool:
+            bucket = self._ram_guild_roles.get(gid, {})
+            if rtype_filter is None:
+                count = len(bucket)
+                self._ram_guild_roles.pop(gid, None)
+                return count
+            keys = [k for k, v in bucket.items() if v.get("role_type") == rtype_filter]
+            for k in keys:
+                bucket.pop(k, None)
+            return len(keys)
+        try:
+            async with self.pool.acquire() as db:
+                if rtype_filter:
+                    res = await db.execute(
+                        'DELETE FROM guild_roles WHERE guild_id = $1 AND role_type = $2',
+                        gid, rtype_filter,
+                    )
+                else:
+                    res = await db.execute(
+                        'DELETE FROM guild_roles WHERE guild_id = $1',
+                        gid,
+                    )
+                parts = str(res or "").split()
+                return int(parts[-1]) if parts and parts[-1].isdigit() else 0
+        except Exception as e:
+            logger.error(f"Lỗi clear_guild_roles: {e}")
+            return 0
 
     async def update_web_profile(self, user_id: str, custom_display_name: Optional[str] = None, selected_character: Optional[str] = None) -> dict[str, Any]:
         """Cập nhật tên hiển thị tùy chỉnh và nhân vật chủ đề giao diện Web."""

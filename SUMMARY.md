@@ -1,6 +1,6 @@
 # 🌸 Báo Cáo Tổng Kết Dự Án: Kamisato Ayaka Bot
 
-Đây là tài liệu tóm tắt chi tiết toàn bộ các tính năng và hệ thống mà chúng ta đã dày công xây dựng từ những viên gạch đầu tiên cho đến nay (Hoàn tất Giai đoạn 16).
+Đây là tài liệu tóm tắt chi tiết toàn bộ các tính năng và hệ thống mà chúng ta đã dày công xây dựng từ những viên gạch đầu tiên cho đến nay (Hoàn tất Giai đoạn 18).
 
 ---
 
@@ -261,16 +261,52 @@
 
 ---
 
-## 📁 Kiến Trúc Thư Mục Hiện Tại
+## 🌟 Giai Đoạn 17: Hệ Sinh Thái Nâng Cao (Playlist, Trí Nhớ Dài Hạn, Minecraft Bodyguard/Waypoints, Web Music & Thiện Cảm) (Hoàn Thành)
+*Hoàn thiện trọn bộ 4 đợt nâng cấp xuyên suốt Discord Bot, AIRI 3D, Minecraft Companion và Web Dashboard — vẫn giữ cực nhẹ cho Render 512MB RAM.*
 
-- `main.py`: Điểm khởi chạy Bot Discord.
-- `core/`: `bot.py` (khởi tạo Bot & Cogs + unified owner memory), `guardrails.py` (lá chắn Priority-0 & hậu kiểm đầu ra), `server_context.py` (ngữ cảnh live đa server), `llm_client.py` (Groq/Cloudflare + Vision + Tools + Whisper + JP dub), `airi_actions.py` (ra lệnh Discord bằng giọng nói từ AIRI 3D), `airi_bridge.py` (cầu nối OpenAI-compatible `/v1/*` cho Project AIRI), `concierge.py` (pipeline Hybrid Ayaka + fallback nội bộ), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
-- `cogs/`: `music_cog.py`, `sys_cog.py` (báo thức 06:00 & 22:00, thời tiết đa nguồn, lịch trình, `!help`, `!sysinfo`, `!testalarm`), `server_cog.py` (`!poll`, `!remind`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
-- `data/`: `database.py` (Supabase PostgreSQL pool + RLS + `chat_history` + transactions + reminders), `shop_items.py` (danh mục theme/pet/buff/web themes), `characters.json` (275 nhân vật HoYoverse).
-- `web/`: `web_dashboard.py` (aiohttp API & OAuth2 + mount `/v1/*` AIRI bridge) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`).
-- `companion/`: Công cụ desktop Windows cho Project AIRI (`install_airi.ps1`, `airi_ws_client.py`, `game_vision_hotkey.py`, `generate_ayaka_vmd.py`, `local_tts_proxy.py`, `reset_airi_window.ps1`, `minecraft_setup.ps1`, `ayaka_character_card.json`, `SETUP_GUIDE.md` — loại trừ khỏi Docker Render).
-- `tests/`: `test_phase14.py`, `test_phase15_airi.py` & `test_phase16.py` (unit test tự động cho Giai đoạn 14–16).
+- **Đợt 1 — Hệ Thống List Nhạc & Vá Fish Audio `429` (`data/database.py`, `cogs/music_cog.py`, `core/airi_actions.py`, `core/airi_bridge.py`):**
+  - Thêm 2 bảng PostgreSQL (bật RLS): `music_history` (lưu lượt nghe & số lần phát) và `music_favorites` (list yêu thích riêng từng user).
+  - Áp dụng **Lazy-Queue**: chỉ giải mã trước bài đầu để nhạc lên nhanh (~2s), các bài còn lại giữ metadata nhẹ trong hàng đợi.
+  - Hỗ trợ đầy đủ: link playlist YouTube/YTMusic, tìm list theo ca sĩ/chủ đề (`!playlist`), lịch sử đã nghe (`!history [play|top]`), yêu thích (`!fav`, nút `❤️ Lưu`), **Autoplay/Radio** (`!autoplay`, nút `♾️ Radio`), `!queue`, `!shuffle`, `!loop`, `!volume`.
+  - Mở rộng `control_discord_music()` và `execute_airi_discord_action()` lên **15 hành động nhạc**; sửa `_synthesize_fish_audio()` tự nhảy `s2.1-pro-free` → `s3-pro-free` khi gặp `HTTP 429` mà không đánh dấu chết model.
+- **Đợt 2 — Trí Nhớ Dài Hạn, Voice AIRI Mở Rộng & Web Search Nhẹ (`core/web_search.py`, `core/actions.py`, `core/concierge.py`, `cogs/sys_cog.py`, `cogs/server_cog.py`):**
+  - Thêm bảng `user_memories` (RLS, chống trùng, giới hạn 25 mục/user), lệnh `!remember`/`!memories`/`!forget`, helper nói tự nhiên `handle_memory_command()` (chạy sau Priority-0 Guardrail) và nạp tự động vào prompt AI.
+  - Mở rộng giọng nói AIRI 3D: đặt/xem nhắc hẹn, hỏi thời tiết theo thành phố (`SysCog.get_weather_text()`), giờ reset HoYoverse, giftcode sống, quay Gacha (`1`/`10` nháy), xem Thiện Cảm & tặng quà.
+  - Tạo `core/web_search.py` tra cứu nhanh bằng DuckDuckGo Instant Answer + Wikipedia VI/EN (cache 15 phút, 0 gói ngoài).
+- **Đợt 3 — Đồng Hành Minecraft (`airi-minecraft`):**
+  - Tạo `src/plugins/bodyguard.ts` (tự vệ đánh quái thù địch quanh chủ nhân/bot + tránh Creeper + tự ăn ưu tiên đồ hồi nhiều), `src/skills/waypoints.ts` (nhớ/dẫn đường tọa độ hỗ trợ tiếng Việt không dấu), `src/plugins/proactive.ts` (cảnh báo máu thấp, trời tối, nhặt khoáng sản hiếm — mặc định tắt `BOT_PROACTIVE_MODE=false` để giữ yên lặng).
+  - Vá `generateStatusPrompt()` đọc đúng `bot.heldItem` thật; mở rộng `discordMusic` lên 15 action + 6 tool mới (`saveWaypoint`, `goToWaypoint`, `listWaypoints`, `deleteWaypoint`, `setBodyguardMode`, `setProactiveMode`).
+- **Đợt 4 — Web Dashboard & Hệ Thống Độ Thiện Cảm (`data/shop_items.py`, `cogs/level_cog.py`, `web/web_dashboard.py`, `web/dashboard/*`):**
+  - Thêm danh mục `AYAKA_GIFTS` (4 món quà), 5 mốc `AFFECTION_TIERS` & `get_affection_tier()`, lệnh `!affection`/`!gift`, tự cộng `+5 ❤️` mỗi lần `!daily`, và nạp mốc thiện cảm vào prompt AI.
+  - Web Dashboard nâng cấp `GET /api/music`, thêm `POST /api/music/control`, `POST /api/affection/gift`, `POST/DELETE /api/memories`: điều khiển nhạc đầy đủ, khung lời bài hát, danh sách Lịch sử & Yêu thích 1 chạm, panel Độ Thiện Cảm + Quà tặng và quản lý Trí nhớ dài hạn.
 
 ---
 
-> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **16 Giai đoạn** thành một hệ thống **1 Bộ Não — 3 Cơ Thể (Discord Bot + AIRI Desktop 3D + Minecraft Companion)** chạy 24/7 trên Render (512MB RAM) và PostgreSQL Supabase! 🌸❄️
+## 🏷️ Giai Đoạn 18: Hệ Thống Chia Role Discord Tự Động & Tùy Chọn (Hoàn Thành)
+*Bổ sung Self-Role Game/Màu tên và Role Danh hiệu theo Level hoàn toàn tùy chọn, fail-safe và bền vững sau khi Render restart.*
+
+- **Cơ Sở Dữ Liệu (`data/database.py`):** Thêm bảng `guild_roles` (bật RLS + fallback RAM) lưu mapping `(guild_id, role_key) → (role_id, role_type)` cùng 4 hàm `set_guild_role`, `get_guild_roles`, `delete_guild_role`, `clear_guild_roles`.
+- **Module Chia Role (`cogs/role_cog.py`, đăng ký trong `core/bot.py`):**
+  - 3 nhóm chuẩn: **5 Role Game** (`Genshin Impact`, `Honkai: Star Rail`, `Zenless Zone Zero`, `Minecraft`, `Nghe Nhạc`), **6 Role Màu Tên** (mỗi lúc chỉ đeo 1 màu + nút `Bỏ màu`), và **4 Role Danh Hiệu theo Level** (`Lv.5 / 10 / 20 / 35`).
+  - Kiểm tra an toàn quyền `Manage Roles` & thứ tự **Role Hierarchy** (`target.position < bot.top_role.position`), báo hướng dẫn tiếng Việt rõ ràng nếu thiếu quyền.
+  - **Persistent Button Views** (`timeout=None`, đăng ký trong `cog_load()`) đảm bảo bảng nút bấm vẫn sống mượt sau khi Render restart.
+  - Lệnh: `!rolesetup [all|game|color|level]`, `!rolepanel [all|game|color]`, `!rolestatus`, `!myrole`, `!rolereset [all|game|color|level]`.
+- **Liên Kết Tự Động:**
+  - `cogs/server_cog.py` (`poll_new_giftcodes`): tự tag đúng Role `@Genshin Impact` / `@Honkai: Star Rail` / `@Zenless Zone Zero` khi có Giftcode mới (nếu server đã bật).
+  - `cogs/level_cog.py` (`on_message`): tự đồng bộ & thông báo Role danh hiệu mới khi thành viên đột phá mốc Level.
+
+---
+
+## 📁 Kiến Trúc Thư Mục Hiện Tại
+
+- `main.py`: Điểm khởi chạy Bot Discord.
+- `core/`: `bot.py` (khởi tạo Bot & Cogs + unified owner memory), `guardrails.py` (lá chắn Priority-0 & hậu kiểm đầu ra), `server_context.py` (ngữ cảnh live đa server), `web_search.py` (tra cứu DuckDuckGo Instant + Wikipedia nhẹ), `actions.py` (báo thức, gợi ý nhạc & trí nhớ tự nhiên), `llm_client.py` (Groq/Cloudflare + Vision + Tools + Whisper + JP dub), `airi_actions.py` (15 action nhạc + giọng nói điều khiển Discord từ AIRI 3D), `airi_bridge.py` (cầu nối OpenAI-compatible `/v1/*` cho Project AIRI), `concierge.py` (pipeline Hybrid Ayaka + fallback nội bộ), `config.py` (cấu hình env), `card_utils.py` (helper vẽ thẻ Pillow + font `Be Vietnam Pro`).
+- `cogs/`: `music_cog.py` (Lazy-Queue, playlist, history, favorites, autoplay, YTMusic LRC), `sys_cog.py` (báo thức 06:00 & 22:00, thời tiết đa nguồn + `get_weather_text`, lịch trình, `!help`, `!sysinfo`, `!testalarm`), `server_cog.py` (`!poll`, `!remind`, `!remember`/`!memories`/`!forget`, `!tempvoice`, `!giftcode`, `!hoyoreset`), `role_cog.py` (Self-Role Game/Màu tên, Level Roles, Persistent Panels, `!rolesetup`/`!rolepanel`/`!rolestatus`/`!myrole`/`!rolereset`), `game_cog.py` (HoyoLab), `image_cog.py` (`!filter`, `!rmbg`), `level_cog.py` (`!rank`, `!daily`, `!monthly`, `!give`, `!shop`, `!buy`, `!bag`, `!equip`, `!affection`, `!gift`), `gacha_cog.py`, `welcome_cog.py`, `minigame_cog.py` (`!trivia`, `!coinflip`, `!rps`, `!wheel`, `!caro`).
+- `data/`: `database.py` (Supabase PostgreSQL pool + RLS + `music_history`/`music_favorites`/`user_memories`/`guild_roles`/`chat_history` + transactions + reminders), `shop_items.py` (danh mục theme/pet/buff/quà thiện cảm/web themes), `characters.json` (275 nhân vật HoYoverse).
+- `web/`: `web_dashboard.py` (aiohttp API & OAuth2 + `/api/music/control`, `/api/affection/gift`, `/api/memories` + mount `/v1/*` AIRI bridge) + `dashboard/` (`index.html`, `style.css`, `app.js`, `gacha.js`).
+- `companion/`: Công cụ desktop Windows cho Project AIRI (`install_airi.ps1`, `airi_ws_client.py`, `game_vision_hotkey.py`, `generate_ayaka_vmd.py`, `local_tts_proxy.py`, `reset_airi_window.ps1`, `minecraft_setup.ps1`, `ayaka_character_card.json`, `SETUP_GUIDE.md` — loại trừ khỏi Docker Render).
+- `tests/`: `test_phase14.py`, `test_phase15_airi.py`, `test_phase16.py`, `test_phase17.py` & `test_phase18_roles.py` (unit test tự động cho Giai đoạn 14–18).
+
+---
+
+> **🚀 Tổng Kết**: Từ một bot Discord cơ bản ban đầu, Kamisato Ayaka đã hoàn thiện trọn vẹn **18 Giai đoạn** thành một hệ thống **1 Bộ Não — 3 Cơ Thể (Discord Bot + AIRI Desktop 3D + Minecraft Companion)** chạy 24/7 trên Render (512MB RAM) và PostgreSQL Supabase! 🌸❄️

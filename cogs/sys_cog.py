@@ -402,6 +402,25 @@ class SysCog(commands.Cog):
             return f"{cached} *(bản lưu gần nhất)*"
         return ""
 
+    async def get_weather_text(self, location: str = "") -> str:
+        """Lấy thông tin thời tiết dạng văn bản cho 1 địa điểm (dùng chung cho AIRI 3D / lệnh ngoài)."""
+        raw_loc = (location or "").strip()
+        norm_loc = strip_accents(raw_loc)
+        lat: Optional[float] = None
+        lon: Optional[float] = None
+        if not raw_loc or any(k in norm_loc for k in ("sai gon", "tphcm", "tp hcm", "ho chi minh", "hcm")):
+            raw_loc = "Ho Chi Minh City,VN"
+            lat, lon = 10.7769, 106.7009
+        elif "ha noi" in norm_loc or norm_loc == "hanoi":
+            raw_loc = "Hanoi,VN"
+            lat, lon = 21.0285, 105.8542
+        elif "da nang" in norm_loc:
+            raw_loc = "Da Nang,VN"
+            lat, lon = 16.0544, 108.2022
+
+        async with aiohttp.ClientSession() as session:
+            return await self._fetch_weather_single(session, raw_loc, lat=lat, lon=lon)
+
     async def fetch_weather_batch(self, locations: list[tuple[str, float, float]]) -> list[str]:
         """Lấy thời tiết hàng loạt qua 1 request Open-Meteo chung, tự fallback sang các nguồn khác nếu thiếu."""
         if not locations:

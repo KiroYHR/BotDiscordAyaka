@@ -36,6 +36,7 @@ async def setup_hook():
         'music_cog',
         'sys_cog',
         'server_cog',
+        'role_cog',
         'game_cog',
         'image_cog',
         'level_cog',

@@ -6,13 +6,22 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!poll <câu hỏi> | <lựa chọn 1> | <lựa chọn 2> [| ... tối đa 5]`** (hoặc `!binhchon`, `!vote`): Tạo bình chọn tương tác bằng nút bấm (nếu chỉ nhập câu hỏi sẽ mặc định Đồng ý / Không đồng ý).
 - **`!remind <thời_gian> <nội_dung>`** (hoặc `!nhac`, `!hengio`): Đặt nhắc hẹn cá nhân bền vững (hỗ trợ `s`, `m`/`p`, `h`/`g`, `d`).
 - **`!reminders`** (hoặc `!dsnhac`) & **`!delremind <id>`** (hoặc `!xoanhac`): Xem danh sách hoặc hủy nhắc hẹn cá nhân.
+- **`!remember <nội dung>`** (hoặc `!nho`), **`!memories`** (hoặc `!trinho`), **`!forget <ID|từ khóa>`** (hoặc `!quen`): Lưu, xem hoặc xóa trí nhớ dài hạn của Ayaka về cậu (đồng bộ Discord ↔ AIRI 3D).
 - **`!tempvoice [setup|off|status]`** (hoặc `!voicehub`): Quản lý kênh Hub tự tạo phòng thoại riêng (tự xóa khi trống).
 - **`!vname <tên>`**, **`!vlimit <số>`**, **`!vlock`**, **`!vunlock`**: Chủ phòng thoại tạm tự đổi tên, giới hạn người hoặc khóa/mở phòng.
+- **`!rolesetup [all|game|color|level]`** (hoặc `!setuprole`, `!taorole` — *cần quyền `Manage Roles`*): Tự động tạo/gắn Role Game (`Genshin`, `HSR`, `ZZZ`, `Minecraft`, `Nghe Nhạc` — tự tag khi có Giftcode mới), Role Màu tên & Role Danh hiệu theo Level (`5 / 10 / 20 / 35`).
+- **`!rolepanel [all|game|color]`** (hoặc `!bangrole`, `!chonrole`): Gửi bảng nút bấm Persistent để thành viên tự chọn/gỡ Role.
+- **`!rolestatus`** (`!xemrole`), **`!myrole`** (`!dongborole`), **`!rolereset [all|game|color|level]`**: Xem trạng thái quyền & Role, đồng bộ danh hiệu theo Level hoặc xóa liên kết DB (giữ nguyên Role gốc trong Discord).
 - **Tag `@Kamisato Ayaka <câu hỏi>`** / DM: Trợ lý Hybrid Kamisato Ayaka (có lá chắn an toàn Priority-0, đọc live ngữ cảnh đa server, trả lời tự nhiên về Server & HoYoverse bằng Groq/Cloudflare miễn phí + nhớ lịch sử `chat_history` và tự fallback về bộ NLP nội bộ khi chưa gắn key).
 
 ## 🎵 2. Trình Phát Nhạc (Music)
 - **`!join`** (hoặc `!j`): Gọi Ayaka tham gia vào kênh thoại (Voice Channel) mà cậu đang có mặt.
-- **`!play <từ khóa/link>`** (hoặc `!p`): Tìm kiếm và phát nhạc từ YouTube / link YouTube Music / SoundCloud. (VD: `!play nhạc lofi`)
+- **`!play <từ khóa/link>`** (hoặc `!p`): Tìm kiếm và phát nhạc từ YouTube / link YouTube Music / SoundCloud (hỗ trợ nạp cả link playlist bằng Lazy-Queue). (VD: `!play nhạc lofi`)
+- **`!playlist <ca sĩ/chủ đề/link>`** (hoặc `!pl`, `!list`, `!mix`): Phát list nhạc theo ca sĩ (vd: `!playlist Đạt Ka`), chủ đề hoặc link playlist YouTube/YTMusic.
+- **`!history [play|top]`** (hoặc `!lichsu`, `!danghe`, `!recent`): Xem lịch sử bài đã nghe, top nghe nhiều nhất hoặc phát trộn lại (`!history play`).
+- **`!fav [add|play|remove <số>]`** (hoặc `!yeuthich`, `!favorite`): Lưu bài đang phát (hoặc bấm nút `❤️ Lưu` trên bảng nhạc), xem, xóa hoặc phát list nhạc yêu thích.
+- **`!autoplay`** (hoặc `!radio`, `!ap`): Bật/tắt chế độ Radio tự tìm bài cùng gu trên YouTube Music khi hết hàng đợi.
+- **`!queue`** (hoặc `!q`, `!hangdoi`), **`!shuffle`** (`!tron`), **`!loop [off|one|all]`**, **`!volume <10-100>`** (`!vol`): Xem hàng đợi, trộn nhạc, đổi chế độ lặp và chỉnh âm lượng.
 - **`!ytm <từ khóa/link>`** (hoặc `!ytmusic`, `!ym`): Tìm và phát bản audio chính thức trên YouTube Music (Opus Passthrough / 192 kbps).
 - **`!pause`**: Tạm dừng bài hát đang phát.
 - **`!resume`**: Tiếp tục phát nhạc sau khi tạm dừng.
@@ -37,6 +46,8 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!buy <mã>`** (hoặc `!mua`): Mua vật phẩm trong cửa hàng.
 - **`!bag`** (hoặc `!inventory`, `!tuido`): Xem túi đồ và các buff hiện có.
 - **`!equip <mã>`** (hoặc `!trangbi`): Trang bị nền thẻ `!rank` hoặc thú cưng (`!equip none` để cất thú cưng).
+- **`!affection`** (hoặc `!thiencam`, `!haocam`, `!bond`): Xem điểm & danh hiệu Độ Thiện Cảm với Ayaka cùng danh sách quà tặng.
+- **`!gift <mã_quà>`** (hoặc `!tangqua`, `!quatang`): Tặng quà (`gift_tea`, `gift_mochi`, `gift_fan`, `gift_hairpin`) bằng Nguyên Thạch để tăng Độ Thiện Cảm.
 - **Tương tác**: Nhận 5 EXP mỗi phút khi nhắn tin trên server; xem Bảng Xếp Hạng & Hồ Sơ đầy đủ trên Web Dashboard.
 
 ## 🎮 5. Tiện Ích HoYoverse & Xử Lý Ảnh
@@ -56,4 +67,4 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!checkcode`** *(Chỉ chủ bot)*: Quét kiểm tra Giftcode mới của cả 3 game (Genshin / HSR / ZZZ) ngay lập tức.
 
 ---
-*Lưu ý: Để sử dụng lệnh nhạc, cậu cần tham gia một kênh thoại trước. Với lệnh `!filter`, hãy đính kèm hoặc Reply tin nhắn có ảnh tương ứng.*
+*Lưu ý: Để sử dụng lệnh nhạc, cậu cần tham gia một kênh thoại trước. Mọi tính năng nhạc, lịch sử, yêu thích, trí nhớ dài hạn, nhắc hẹn, thời tiết, giftcode/reset, gacha và thiện cảm đều có thể điều khiển qua giọng nói **AIRI 3D**, chat riêng **Minecraft** hoặc **Web Dashboard**.*

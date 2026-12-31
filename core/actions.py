@@ -364,3 +364,72 @@ class MusicSuggestView(discord.ui.View):
             await interaction.followup.send(f"{prefix} {msg}", ephemeral=True)
 
         return callback
+
+
+_MEM_SAVE_RE = re.compile(
+    r"^\s*(?:(?:ayaka(?:\s*(?:ơi|oi))?|cậu|bạn|em)[,\s]+)*"
+    r"(?:hãy\s+)?"
+    r"(?:ghi\s+nhớ|nhớ\s+(?:giúp|hộ|dùm|giùm)\s+(?:tớ|mình|tôi|tui|anh|em|chị)|hãy\s+nhớ|nhớ\s+(?:rằng|là))"
+    r"(?:\s+(?:giúp|hộ|dùm|giùm)\s+(?:tớ|mình|tôi|tui|anh|em|chị))?"
+    r"(?:\s+(?:rằng|là))?\s+(.+)$",
+    flags=re.IGNORECASE,
+)
+_MEM_LIST_KWS = (
+    "cau nho gi ve to",
+    "ban nho gi ve minh",
+    "ban nho gi ve toi",
+    "ayaka nho gi ve to",
+    "xem tri nho",
+    "danh sach tri nho",
+    "tri nho cua cau",
+    "tri nho dai han",
+)
+_MEM_DELETE_RE = re.compile(
+    r"^\s*(?:(?:ayaka(?:\s*(?:ơi|oi))?|cậu|bạn|em)[,\s]+)*"
+    r"(?:hãy\s+)?"
+    r"(?:quên\s+(?:giúp\s+(?:tớ|mình|tôi|tui)\s+)?(?:việc|chuyện|cái|điều|về)?\s*|xóa\s+trí\s+nhớ\s+(?:về\s+)?)"
+    r"(.+?)(?:\s+(?:đi|nhé|nha|nhe|giúp\s+(?:tớ|mình|tôi|tui)))?\s*[.!?]*$",
+    flags=re.IGNORECASE,
+)
+
+
+async def handle_memory_command(text: str, user_id: str, db: Any) -> Optional[str]:
+    """Xử lý lưu / xem / xóa trí nhớ dài hạn bằng tiếng Việt tự nhiên (chạy sau Priority-0)."""
+    raw = (text or "").strip()
+    if not raw or not user_id or not db:
+        return None
+    norm = strip_accents(raw)
+
+    if any(has_phrase(norm, kw) for kw in _MEM_LIST_KWS):
+        if not hasattr(db, "get_user_memories"):
+            return None
+        items = await db.get_user_memories(str(user_id), limit=15)
+        if not items:
+            return "Hiện tớ chưa lưu ghi chú trí nhớ nào về cậu cả. Cậu có thể nói *\"Ayaka nhớ giúp tớ là...\"* nhé! 🌸"
+        lines = [f"{idx}. {it['fact']}" for idx, it in enumerate(items, start=1)]
+        return "Những điều tớ đang ghi nhớ về cậu nè:\n" + "\n".join(lines)
+
+    m_save = _MEM_SAVE_RE.match(raw)
+    if m_save and hasattr(db, "add_user_memory"):
+        fact = m_save.group(1).strip(" .!?,")
+        if len(fact) < 2:
+            return "Cậu muốn tớ ghi nhớ điều gì nè? Hãy nói rõ hơn một chút nhé! 🌸"
+        res = await db.add_user_memory(str(user_id), fact)
+        if res.get("success"):
+            if res.get("duplicate"):
+                return f"Tớ vẫn đang nhớ điều đó rồi nè: **{res['fact']}** 🌸"
+            return f"Tớ đã ghi nhớ vào sổ tay rồi nha: **{res['fact']}** 🌸"
+        return str(res.get("msg") or "Tớ chưa lưu được ghi nhớ này lúc này.")
+
+    m_del = _MEM_DELETE_RE.match(raw)
+    if m_del and hasattr(db, "delete_user_memory"):
+        kw = m_del.group(1).strip(" .!?,")
+        if len(kw) < 2:
+            return None
+        res = await db.delete_user_memory(str(user_id), kw)
+        deleted = int(res.get("deleted") or 0)
+        if deleted > 0:
+            return f"Tớ đã quên **{deleted}** ghi nhớ liên quan đến **{kw}** rồi nhé! 🍃"
+        return f"Tớ chưa thấy ghi nhớ nào khớp với **{kw}** để quên cả."
+
+    return None

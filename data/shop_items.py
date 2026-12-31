@@ -1,6 +1,6 @@
-"""Danh mục dùng chung cho Cửa hàng, Theme thẻ !rank, Thú cưng, Buff và Theme Web."""
+"""Danh mục dùng chung cho Cửa hàng, Theme thẻ !rank, Thú cưng, Buff, Quà Thiện Cảm và Theme Web."""
 
-from typing import NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 
 RGBColor = tuple[int, int, int]
@@ -63,6 +63,15 @@ class WebCharacterTheme(TypedDict):
     secondary: str
     accent_text: str
     bg_light: str
+
+
+class AyakaGift(TypedDict):
+    id: str
+    name: str
+    icon: str
+    price: int
+    affection: int
+    desc: str
 
 
 RANK_THEMES: dict[str, RankTheme] = {
@@ -330,3 +339,104 @@ WEB_CHARACTER_THEMES: dict[str, WebCharacterTheme] = {
         "bg_light": "#E9F2FD",
     },
 }
+
+AYAKA_GIFTS: dict[str, AyakaGift] = {
+    "gift_tea": {
+        "id": "gift_tea",
+        "name": "Trà Xanh Inazuma",
+        "icon": "🍵",
+        "price": 40,
+        "affection": 15,
+        "desc": "Chén trà thanh mát giúp Ayaka thư giãn sau công việc Hiệp Hội Yashiro.",
+    },
+    "gift_mochi": {
+        "id": "gift_mochi",
+        "name": "Bánh Sakura Mochi",
+        "icon": "🍡",
+        "price": 80,
+        "affection": 35,
+        "desc": "Món bánh ngọt yêu thích của Tiểu thư Kamisato.",
+    },
+    "gift_fan": {
+        "id": "gift_fan",
+        "name": "Quạt Xếp Gia Tộc Kamisato",
+        "icon": "🪭",
+        "price": 160,
+        "affection": 80,
+        "desc": "Chiếc quạt tinh xảo mang họa tiết bạch hạc tuyết hoa.",
+    },
+    "gift_hairpin": {
+        "id": "gift_hairpin",
+        "name": "Trâm Bạch Hạc Tuyết Hoa",
+        "icon": "❄️",
+        "price": 320,
+        "affection": 180,
+        "desc": "Món quà trân quý biểu trưng cho tình bạn bền chặt với Ayaka.",
+    },
+}
+
+AFFECTION_TIERS: tuple[dict[str, Any], ...] = (
+    {
+        "min_points": 0,
+        "level": 1,
+        "title": "Người Quen Mới",
+        "icon": "🌱",
+        "tone_hint": "lịch sự, dịu dàng và ân cần như người bạn mới quen",
+    },
+    {
+        "min_points": 50,
+        "level": 2,
+        "title": "Bạn Trò Chuyện",
+        "icon": "🍵",
+        "tone_hint": "thân thiện, ấm áp và cởi mở hơn khi chia sẻ chuyện hằng ngày",
+    },
+    {
+        "min_points": 150,
+        "level": 3,
+        "title": "Khách Quý Phòng Trà",
+        "icon": "🌸",
+        "tone_hint": "gần gũi, trân trọng và luôn sẵn lòng chăm sóc chu đáo",
+    },
+    {
+        "min_points": 350,
+        "level": 4,
+        "title": "Tri Kỷ Inazuma",
+        "icon": "❄️",
+        "tone_hint": "thân thiết, tin cậy sâu sắc và thường bộc lộ cảm xúc chân thành",
+    },
+    {
+        "min_points": 700,
+        "level": 5,
+        "title": "Bạch Hạc Đồng Hành",
+        "icon": "💠",
+        "tone_hint": "gắn bó tri âm đặc biệt, ấm áp, tinh tế và hết lòng đồng hành",
+    },
+)
+
+
+def get_affection_tier(points: int) -> dict[str, Any]:
+    """Tính cấp độ, danh hiệu và tiến độ Độ Thiện Cảm hiện tại với Kamisato Ayaka."""
+    pts = max(0, int(points or 0))
+    current_idx = 0
+    for idx, tier in enumerate(AFFECTION_TIERS):
+        if pts >= int(tier["min_points"]):
+            current_idx = idx
+    cur = AFFECTION_TIERS[current_idx]
+    cur_min = int(cur["min_points"])
+    if current_idx + 1 < len(AFFECTION_TIERS):
+        next_threshold: int | None = int(AFFECTION_TIERS[current_idx + 1]["min_points"])
+        span = max(1, next_threshold - cur_min)
+        progress_pct = min(100, max(0, int(round((pts - cur_min) / span * 100))))
+    else:
+        next_threshold = None
+        progress_pct = 100
+    return {
+        "level": int(cur["level"]),
+        "title": str(cur["title"]),
+        "icon": str(cur["icon"]),
+        "points": pts,
+        "current_min": cur_min,
+        "next_threshold": next_threshold,
+        "progress_pct": progress_pct,
+        "tone_hint": str(cur["tone_hint"]),
+    }

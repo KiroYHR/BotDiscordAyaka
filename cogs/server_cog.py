@@ -398,13 +398,22 @@ class ServerCog(commands.Cog):
                 await target_db.mark_giftcodes_seen(game_key, [c["code"] for c in new_codes])
                 discovered[game_key] = new_codes
                 embed = build_giftcode_embed(game_key, new_codes, is_new_alert=True)
+                from cogs.role_cog import resolve_giftcode_ping_role
+
                 for guild in getattr(self.bot, "guilds", None) or []:
                     target_ch = find_giftcode_channel(guild)
                     if not target_ch:
                         logger.warning(f"[GiftcodePoller] Không tìm thấy kênh #code-game hoặc #bản-tin tại {guild.name}.")
                         continue
                     try:
-                        await target_ch.send(embed=embed)
+                        ping_role = await resolve_giftcode_ping_role(guild, game_key, db=target_db)
+                        if ping_role is not None:
+                            await target_ch.send(
+                                content=f"{ping_role.mention} có Giftcode **{HOYO_GAME_META[game_key]['title']}** mới nè! 🎁",
+                                embed=embed,
+                            )
+                        else:
+                            await target_ch.send(embed=embed)
                         logger.info(f"[GiftcodePoller] Đã gửi {len(new_codes)} code mới ({game_key}) tới #{target_ch.name} ({guild.name}).")
                     except Exception as exc:
                         logger.error(f"[GiftcodePoller] Lỗi gửi code tới #{target_ch.name} ({guild.name}): {exc}")
@@ -746,6 +755,60 @@ class ServerCog(commands.Cog):
         embed = build_giftcode_embed(key, codes, is_new_alert=False)
         view = GiftcodeSwitchView(self, key)
         await ctx.reply(embed=embed, view=view)
+
+    # ------------------------------------------------------------------ TRÍ NHỚ DÀI HẠN
+    @commands.command(name="remember", aliases=["nho"])
+    async def remember(self, ctx, *, fact: Optional[str] = None):
+        """Lưu 1 mẩu trí nhớ dài hạn về cậu: `!remember tớ thích nhạc Đạt Ka`."""
+        from core.guardrails import build_refusal_reply, check_safety_and_scope
+
+        content = (fact or "").strip()
+        if not content:
+            await ctx.reply("🧠 Dùng: `!remember <điều muốn Ayaka nhớ>` (VD: `!remember tớ main Ayaka ở Genshin`).")
+            return
+        block = check_safety_and_scope(content)
+        if block is not None:
+            _, msg = build_refusal_reply(block.category)
+            await ctx.reply(msg)
+            return
+        res = await db_manager.add_user_memory(str(ctx.author.id), content)
+        if res.get("success"):
+            if res.get("duplicate"):
+                await ctx.reply(f"🌸 Tớ vẫn đang nhớ điều đó rồi nè: **{res['fact']}**")
+            else:
+                await ctx.reply(f"🌸 Tớ đã ghi nhớ vào sổ tay rồi nha: **{res['fact']}** (`#{res['id']}`)")
+        else:
+            await ctx.reply(f"❌ {res.get('msg') or 'Không thể lưu trí nhớ lúc này.'}")
+
+    @commands.command(name="memories", aliases=["trinho"])
+    async def memories(self, ctx):
+        """Xem các mẩu trí nhớ dài hạn Ayaka đang lưu về cậu."""
+        items = await db_manager.get_user_memories(str(ctx.author.id), limit=25)
+        if not items:
+            await ctx.reply("🧠 Tớ chưa có ghi chú trí nhớ nào về cậu cả. Dùng `!remember <nội dung>` nhé!")
+            return
+        lines = [f"**`#{it['id']}`** — {it['fact']}" for it in items]
+        embed = discord.Embed(
+            title=f"🧠 Trí Nhớ Dài Hạn Về {ctx.author.display_name}",
+            description="\n".join(lines),
+            color=0x8ACBEB,
+        )
+        embed.set_footer(text="Dùng !forget <ID hoặc từ khóa> để xóa ghi nhớ")
+        await ctx.reply(embed=embed)
+
+    @commands.command(name="forget", aliases=["quen"])
+    async def forget(self, ctx, *, target: Optional[str] = None):
+        """Xóa ghi nhớ dài hạn theo ID hoặc từ khóa: `!forget <ID|từ khóa>`."""
+        raw = (target or "").strip()
+        if not raw:
+            await ctx.reply("🍃 Dùng: `!forget <ID hoặc từ khóa>` (xem danh sách bằng `!memories`).")
+            return
+        res = await db_manager.delete_user_memory(str(ctx.author.id), raw)
+        deleted = int(res.get("deleted") or 0)
+        if deleted > 0:
+            await ctx.reply(f"🍃 Tớ đã xóa **{deleted}** ghi nhớ khớp với `{raw}` rồi nhé!")
+        else:
+            await ctx.reply(f"Tớ không tìm thấy ghi nhớ nào khớp với `{raw}`.")
 
 
 async def setup(bot):

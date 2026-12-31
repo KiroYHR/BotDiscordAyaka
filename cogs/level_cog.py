@@ -18,7 +18,7 @@ from core.card_utils import (
     load_font,
 )
 from data.database import db_manager
-from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_PETS
+from data.shop_items import AYAKA_GIFTS, RANK_THEMES, SHOP_BUFFS, SHOP_PETS, get_affection_tier
 
 logger = logging.getLogger("AyakaLevel")
 
@@ -203,9 +203,18 @@ class LevelCog(commands.Cog):
             result = await db_manager.add_exp(user_id, exp_to_add)
             if result.get("leveled_up"):
                 new_level = result["new_level"]
+                role_txt = ""
+                role_cog = self.bot.get_cog("RoleCog")
+                if role_cog and hasattr(role_cog, "sync_member_level_roles"):
+                    try:
+                        new_role = await role_cog.sync_member_level_roles(message.author, new_level)
+                        if new_role is not None:
+                            role_txt = f"\n🏅 Đã nhận danh hiệu mới: {new_role.mention}!"
+                    except Exception as role_err:
+                        logger.warning(f"Không đồng bộ được Role danh hiệu cho {message.author}: {role_err}")
                 embed = discord.Embed(
-                    title="🎉 Lên Cấp!", 
-                    description=f"Chúc mừng {message.author.mention}! Cậu vừa đột phá lên **Cấp {new_level}**! 🌸",
+                    title="🎉 Lên Cấp!",
+                    description=f"Chúc mừng {message.author.mention}! Cậu vừa đột phá lên **Cấp {new_level}**! 🌸{role_txt}",
                     color=discord.Color.gold()
                 )
                 await message.channel.send(embed=embed)
@@ -496,6 +505,68 @@ class LevelCog(commands.Cog):
         res = await db_manager.equip_item(str(ctx.author.id), item_id)
         prefix = "✅" if res.get("success") else "❌"
         await ctx.reply(f"{prefix} {res.get('msg')}")
+
+    @commands.command(name="affection", aliases=["thiencam", "haocam", "bond"])
+    async def view_affection(self, ctx):
+        """Xem Độ Thiện Cảm với Kamisato Ayaka và danh sách quà tặng."""
+        profile = await db_manager.get_user_profile(str(ctx.author.id)) or {}
+        pts = int(profile.get("affection") or 0)
+        primos = int(profile.get("primogems") or 0)
+        tier = get_affection_tier(pts)
+        filled = max(0, min(10, tier["progress_pct"] // 10))
+        bar = "❤️" * filled + "🤍" * (10 - filled)
+        next_txt = (
+            f"Cần thêm **{tier['next_threshold'] - pts}** điểm để lên cấp kế tiếp"
+            if tier.get("next_threshold") is not None
+            else "Đã đạt mốc thân thiết cao nhất! 💠"
+        )
+        gift_lines = [
+            f"• {g['icon']} **`{gid}`** — **{g['name']}** (`{g['price']} 💎` → `+{g['affection']} ❤️`)\n  *{g['desc']}*"
+            for gid, g in AYAKA_GIFTS.items()
+        ]
+        embed = discord.Embed(
+            title=f"{tier['icon']} Độ Thiện Cảm Của {ctx.author.display_name} Với Ayaka",
+            description=(
+                f"**Danh hiệu:** {tier['title']} *(Cấp {tier['level']})*\n"
+                f"**Điểm hiện tại:** **{pts}** ❤️ — {next_txt}\n"
+                f"{bar} `{tier['progress_pct']}%`\n"
+                f"**Nguyên Thạch:** **{primos:,} 💎**"
+            ),
+            color=0xFF8FB1,
+        )
+        embed.add_field(name="🎁 Quà Tặng Ayaka (`!gift <mã>`)", value="\n".join(gift_lines), inline=False)
+        embed.set_footer(text="Điểm danh !daily mỗi ngày cũng tự cộng +5 ❤️ Thiện Cảm!")
+        await ctx.reply(embed=embed)
+
+    @commands.command(name="gift", aliases=["tangqua", "quatang"])
+    async def gift_ayaka(self, ctx, gift_id: Optional[str] = None):
+        """Tặng quà cho Ayaka để tăng Độ Thiện Cảm: `!gift <gift_tea|gift_mochi|gift_fan|gift_hairpin>`."""
+        if not gift_id:
+            await ctx.reply("🎁 Gõ `!affection` để xem danh sách quà, rồi dùng `!gift <mã_quà>` (VD: `!gift gift_mochi`).")
+            return
+        res = await db_manager.give_ayaka_gift(str(ctx.author.id), gift_id)
+        if not res.get("success"):
+            await ctx.reply(f"❌ {res.get('msg')}")
+            return
+        gift = res["gift"]
+        tier = res["tier"]
+        lvl_banner = (
+            f"\n\n🎉 **Đột Phá Thiện Cảm!** Mối quan hệ vừa lên **Cấp {tier['level']} — {tier['icon']} {tier['title']}**!"
+            if res.get("leveled_up")
+            else ""
+        )
+        embed = discord.Embed(
+            title=f"💝 Cảm Ơn Món Quà {gift['icon']} {gift['name']}!",
+            description=(
+                f"{ctx.author.mention} ơi, cảm ơn cậu rất nhiều! Ayaka rất trân trọng **{gift['name']}**.\n"
+                f"• **Thiện Cảm:** **{res['affection']}** ❤️ (`+{gift['affection']}`)\n"
+                f"• **Danh hiệu:** {tier['icon']} {tier['title']} *(Cấp {tier['level']})*"
+                f"{lvl_banner}"
+            ),
+            color=0xFF8FB1,
+        )
+        embed.set_footer(text=f"Số dư còn lại: {res['balance']:,} Nguyên Thạch")
+        await ctx.reply(embed=embed)
 
 
 class ShopView(discord.ui.View):

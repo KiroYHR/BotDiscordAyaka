@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kamisato Ayaka - Bảng Điều Khiển</title>
     <link rel="icon" type="image/jpeg" href="/assets/emojis/AyakaEmoji.jpg">
-    <link rel="stylesheet" href="style.css?v=7">
+    <link rel="stylesheet" href="style.css?v=8">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -118,11 +118,34 @@
 
                 <section class="modules">
                     <div class="card full-width glass">
-                        <h2><i class="fa-solid fa-music"></i> Âm Nhạc Đang Phát</h2>
+                        <h2><i class="fa-solid fa-music"></i> Âm Nhạc Đang Phát &amp; Điều Khiển</h2>
+                        <div class="music-quick-bar">
+                            <input type="text" id="web-music-query" placeholder="Nhập tên bài hát, ca sĩ (vd: Đạt Ka) hoặc link playlist...">
+                            <div class="music-quick-actions">
+                                <button type="button" class="btn-mini-accent" onclick="sendWebMusicFromInput('play')"><i class="fa-solid fa-play"></i> Phát Bài</button>
+                                <button type="button" class="btn-mini-accent" onclick="sendWebMusicFromInput('playlist')"><i class="fa-solid fa-list-music"></i> Phát List</button>
+                                <button type="button" class="btn-mini-accent" onclick="sendWebMusicControl('history', '')">🕘 Đã Nghe</button>
+                                <button type="button" class="btn-mini-accent" onclick="sendWebMusicControl('favorites', '')">❤️ Yêu Thích</button>
+                            </div>
+                        </div>
                         <div id="music-container" class="music-list">
                             <div class="empty-state">
                                 <i class="fa-solid fa-compact-disc fa-spin"></i>
                                 <p>Không có âm điệu nào đang được gảy...</p>
+                            </div>
+                        </div>
+                        <div class="music-collections-grid">
+                            <div class="music-collection-box">
+                                <h3><i class="fa-solid fa-clock-rotate-left"></i> Lịch Sử Đã Nghe</h3>
+                                <div id="music-history-list" class="music-mini-list">
+                                    <p class="music-empty-mini">Chưa có bài hát nào được ghi nhận.</p>
+                                </div>
+                            </div>
+                            <div class="music-collection-box">
+                                <h3><i class="fa-solid fa-heart"></i> Bài Hát Yêu Thích</h3>
+                                <div id="music-favorites-list" class="music-mini-list">
+                                    <p class="music-empty-mini">Đăng nhập Discord để xem danh sách yêu thích.</p>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -372,6 +395,33 @@
                     </div>
 
                     <div class="card full-width glass profile-section-card">
+                        <h2><i class="fa-solid fa-heart"></i> Độ Thiện Cảm Với Kamisato Ayaka</h2>
+                        <div class="affection-header-row">
+                            <div>
+                                <strong id="affection-tier-label" class="affection-tier-title">🌱 Người Quen Mới (Cấp 1)</strong>
+                                <p id="affection-points-sub" class="profile-subhead">0 điểm • Điểm danh !daily mỗi ngày tự cộng +5 ❤️ Thiện Cảm.</p>
+                            </div>
+                            <span id="affection-pct-pill" class="shop-price-tag">0%</span>
+                        </div>
+                        <div class="music-progress-track affection-track">
+                            <div id="affection-progress-fill" class="affection-progress-fill" style="width: 0%;"></div>
+                        </div>
+                        <div id="affection-gifts-grid" class="shop-grid"></div>
+                    </div>
+
+                    <div class="card full-width glass profile-section-card">
+                        <h2><i class="fa-solid fa-brain"></i> Trí Nhớ Dài Hạn Của Ayaka</h2>
+                        <p class="profile-subhead">Những sở thích hoặc thông tin cá nhân Ayaka luôn ghi nhớ khi trò chuyện với cậu trên cả Discord lẫn AIRI 3D.</p>
+                        <div class="profile-form-row">
+                            <input type="text" id="memory-input" maxlength="240" placeholder="Vd: Tớ thích nghe nhạc Đạt Ka khi chơi Minecraft...">
+                            <button type="button" class="btn-primary profile-save-btn" onclick="addWebMemory()">
+                                <i class="fa-solid fa-plus"></i> Ghi Nhớ
+                            </button>
+                        </div>
+                        <div id="memories-list" class="memories-list"></div>
+                    </div>
+
+                    <div class="card full-width glass profile-section-card">
                         <div class="section-head-split">
                             <h2><i class="fa-solid fa-paintbrush"></i> Tùy Biến Giao Diện Web</h2>
                             <span class="free-scope-badge">MIỄN PHÍ • Chỉ đổi giao diện Web</span>
@@ -500,6 +550,6 @@
 
     <!-- Thư viện Gacha & App -->
     <script src="gacha.js?v=5"></script>
-    <script src="app.js?v=15"></script>
+    <script src="app.js?v=17"></script>
 </body>
 </html>

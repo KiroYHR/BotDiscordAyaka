@@ -464,7 +464,7 @@ async def _synthesize_fish_audio(text: str, timeout_sec: float = 10.0) -> Option
                         if resp.status in (400, 404):
                             _DEAD_FISH_MODELS[model_name] = time.time()
                             continue
-                        if resp.status != 402:
+                        if resp.status not in (402, 429):
                             return None
                 except Exception as inner_exc:
                     logger.warning(f"Lỗi gọi Fish Audio ({model_name or 'default'}): {type(inner_exc).__name__}: {inner_exc}")

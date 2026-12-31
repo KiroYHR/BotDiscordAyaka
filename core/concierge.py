@@ -15,8 +15,15 @@ from core.actions import (
     AlarmCancelView,
     MusicSuggestView,
     detect_music_intent,
+    handle_memory_command,
     parse_natural_alarm,
 )
+from core.web_search import (
+    detect_web_search_query,
+    format_web_search_fact,
+    web_search_snippets,
+)
+from data.shop_items import get_affection_tier
 from core.guardrails import (
     build_refusal_reply,
     check_safety_and_scope,
@@ -787,7 +794,7 @@ def _build_live_server_embed_sync(guild: Optional[discord.Guild], bot: Optional[
     )
     if getattr(guild, "icon", None):
         embed.set_thumbnail(url=guild.icon.url)
-    embed.set_footer(text="Server không chia Role — mọi thành viên đều dùng tự do các tính năng giải trí!")
+    embed.set_footer(text="Mọi thành viên đều dùng đầy đủ lệnh • Hỗ trợ Self-Role tùy chọn (!rolesetup / !rolepanel)")
     return embed
 
 
@@ -1054,10 +1061,14 @@ async def generate_concierge_response(
             used_llm=False,
         )
 
-    # TẦNG 1A: Đặt báo thức / nhắc hẹn bằng ngôn ngữ tự nhiên
+    # TẦNG 1A: Đặt báo thức / nhắc hẹn & ghi nhớ dài hạn bằng ngôn ngữ tự nhiên
     alarm_res = await _handle_natural_alarm(text, user_id, channel_id, guild, db)
     if alarm_res is not None:
         return alarm_res
+
+    mem_res = await handle_memory_command(text, user_id, db)
+    if mem_res is not None:
+        return ConciergeResult(content=mem_res, show_dashboard_btn=False)
 
     norm = strip_accents(text)
 
@@ -1133,6 +1144,42 @@ async def generate_concierge_response(
                 wiki_embed = build_wiki_entity_embed(wiki_entity)
                 wiki_fact = format_wiki_entity_fact(wiki_entity)
 
+    # TẦNG 1F: Tra cứu web nhẹ (DuckDuckGo Instant + Wikipedia) khi user hỏi rõ ý định tìm kiếm
+    web_results: list[dict[str, str]] = []
+    web_fact = ""
+    web_query = detect_web_search_query(text)
+    if web_query and not skip_wiki and wiki_entity is None:
+        web_results = await web_search_snippets(web_query, limit=3)
+        if web_results:
+            web_fact = format_web_search_fact(web_query, web_results)
+
+    # Nạp Trí Nhớ Dài Hạn & Mốc Độ Thiện Cảm cho Hybrid LLM
+    memory_fact = ""
+    if db and user_id and hasattr(db, "get_user_memories"):
+        try:
+            mem_rows = await db.get_user_memories(str(user_id), limit=15)
+            if mem_rows:
+                memory_fact = "[TRÍ NHỚ DÀI HẠN VỀ NHÀ LỮ HÀNH]:\n" + "\n".join(
+                    f"- {m['fact']}" for m in mem_rows if m.get("fact")
+                )
+        except Exception:
+            memory_fact = ""
+
+    affection_fact = ""
+    if db and user_id and hasattr(db, "get_user_profile"):
+        try:
+            prof = await db.get_user_profile(str(user_id))
+            if isinstance(prof, dict):
+                pts = int(prof.get("affection") or 0)
+                if pts > 0:
+                    tier = get_affection_tier(pts)
+                    affection_fact = (
+                        f"[ĐỘ THIỆN CẢM HIỆN TẠI]: Cấp {tier['level']} — {tier['title']} ({pts} điểm). "
+                        f"Sắc thái trò chuyện: {tier['tone_hint']}."
+                    )
+        except Exception:
+            affection_fact = ""
+
     # TẦNG 2: Hybrid LLM miễn phí (Groq -> Cloudflare) + nhớ 5–6 lượt trong bảng chat_history
     if has_any_llm_key() and norm:
         extra_facts: list[str] = []
@@ -1150,10 +1197,18 @@ async def generate_concierge_response(
             extra_facts.append(wiki_fact)
             companion_embed = wiki_embed
             is_server_topic = False
+        if web_fact:
+            extra_facts.append(web_fact)
+            companion_embed = None
+            is_server_topic = False
         if music_fact:
             extra_facts.append(music_fact)
             companion_embed = None
             is_server_topic = False
+        if memory_fact:
+            extra_facts.append(memory_fact)
+        if affection_fact:
+            extra_facts.append(affection_fact)
         if extra_facts:
             fact_context = ("\n\n".join(extra_facts) + ("\n\n" + fact_context if fact_context else "")).strip()
         session_key = session_key_override or f"ayaka:{channel_id}:{user_id}"
@@ -1237,6 +1292,19 @@ async def generate_concierge_response(
 
     if wiki_embed is not None:
         return ConciergeResult(embed=wiki_embed, show_dashboard_btn=False)
+
+    if web_results:
+        lines = [
+            f"**{i}. [{it['title']}]({it['url']})** — {it['snippet']}" if it.get("url") else f"**{i}. {it['title']}** — {it['snippet']}"
+            for i, it in enumerate(web_results[:3], start=1)
+        ]
+        embed = discord.Embed(
+            title=f"🔎 Kết Quả Tra Cứu: {web_query}",
+            description="\n\n".join(lines),
+            color=0x8ACBEB,
+        )
+        embed.set_footer(text="Nguồn: DuckDuckGo Instant / Wikipedia")
+        return ConciergeResult(embed=embed, show_dashboard_btn=False)
 
     # TẦNG 3: Local Fallback mượt mà khi chưa gắn key hoặc API gặp sự cố
     return _build_local_fallback_result(norm, server_answer, guild_name=snapshot.get("guild_name", ""))

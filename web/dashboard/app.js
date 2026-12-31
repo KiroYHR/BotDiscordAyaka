@@ -37,12 +37,22 @@ const COMMANDS_CATALOG = [
     { cmd: '@Kamisato Ayaka <câu hỏi>', aliases: 'Reply / DM', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Hỏi đáp nhanh về dịch vụ Server và kiến thức game HoYoverse (nhân vật, cơ chế, cốt truyện).' },
 
     { cmd: '!join', aliases: '!j', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Mời Ayaka tham gia kênh thoại bạn đang đứng.' },
-    { cmd: '!play <tên bài/link>', aliases: '!p', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tìm kiếm và phát nhạc từ YouTube / link YouTube Music / SoundCloud kèm bảng điều khiển.' },
+    { cmd: '!play <tên bài/link>', aliases: '!p', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tìm kiếm và phát nhạc (hoặc link playlist) từ YouTube / YouTube Music / SoundCloud.' },
+    { cmd: '!playlist <ca sĩ/chủ đề/link>', aliases: '!pl, !list, !mix', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Phát list nhạc theo ca sĩ (vd: Đạt Ka), chủ đề chill hoặc link playlist (Lazy-Queue).' },
+    { cmd: '!history [play|top]', aliases: '!lichsu, !danghe', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Xem hoặc phát trộn lại những bài đã từng nghe trong server.' },
+    { cmd: '!fav [add|play|remove]', aliases: '!yeuthich', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Lưu bài đang phát, xem, xóa hoặc phát list nhạc Yêu thích.' },
+    { cmd: '!autoplay', aliases: '!radio, !ap', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Bật/tắt Radio tự động phát bài cùng gu trên YouTube Music khi hết hàng đợi.' },
+    { cmd: '!queue / !shuffle / !loop / !volume', aliases: '!q, !tron, !vol', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Xem hàng đợi, trộn nhạc, đổi chế độ lặp (off/one/all) và chỉnh âm lượng (10–100%).' },
     { cmd: '!ytm <tên bài/link>', aliases: '!ytmusic, !ym', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tìm và phát bản audio chính thức trên YouTube Music (Opus Passthrough / 192 kbps).' },
     { cmd: '!pause / !resume', aliases: 'Nút ⏯️', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tạm dừng hoặc tiếp tục phát bản nhạc hiện tại.' },
     { cmd: '!skip', aliases: '!s', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Bỏ qua bài đang phát để chuyển sang bài kế tiếp trong hàng đợi.' },
     { cmd: '!stop', aliases: '!leave, !disconnect', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Dừng phát nhạc, xóa hàng đợi và rời khỏi kênh thoại.' },
-    { cmd: '!lyrics', aliases: '!loibaihat', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tra cứu lời bài hát đang phát qua LRCLIB.' },
+    { cmd: '!lyrics', aliases: '!loibaihat', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tra cứu lời bài hát đang phát.' },
+    { cmd: '!remember / !memories / !forget', aliases: '!nho, !trinho, !quen', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Lưu, xem hoặc xóa trí nhớ dài hạn của Ayaka về cậu (đồng bộ Discord ↔ AIRI 3D).' },
+    { cmd: '!rolesetup [all|game|color|level]', aliases: '!setuprole, !taorole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tự động tạo/gắn Role Game (tag Giftcode), Role Màu tên & Role Danh hiệu theo Level.' },
+    { cmd: '!rolepanel [all|game|color]', aliases: '!bangrole, !chonrole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Gửi bảng nút bấm tự chọn Role Game & Màu tên (nút bền vững sau restart).' },
+    { cmd: '!rolestatus / !myrole / !rolereset', aliases: '!xemrole, !dongborole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Kiểm tra trạng thái quyền Role, đồng bộ danh hiệu theo Level hoặc gỡ liên kết DB.' },
+    { cmd: '!affection / !gift <mã>', aliases: '!thiencam, !tangqua', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Xem Độ Thiện Cảm với Ayaka và tặng quà bằng Nguyên Thạch.' },
 
     { cmd: '!gacha [1|10]', aliases: '!quay, !roll', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Cầu nguyện nhân vật đa vũ trụ (Genshin, HSR, ZZZ) với tỉ lệ L/SSR/SR/R.' },
     { cmd: '!daily', aliases: '!diemdanh', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Điểm danh hằng ngày nhận 160 Nguyên Thạch (+thưởng thú cưng) & giữ chuỗi, reset 03:00.' },
@@ -206,11 +216,83 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     let currentMusicHTML = '';
+    let currentHistoryHTML = '';
+    let currentFavsHTML = '';
+    let webLyricsOpen = false;
+
+    window.toggleWebLyrics = function() {
+        webLyricsOpen = !webLyricsOpen;
+        const box = document.getElementById('web-lyrics-box');
+        if (box) box.style.display = webLyricsOpen ? 'block' : 'none';
+    };
+
+    window.sendWebMusicControl = async function(action, query = '', guildId = '') {
+        try {
+            const res = await fetch('/api/music/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action, query, guild_id: guildId || window.latestPrimaryGuildId || '' }),
+            });
+            if (res.status === 401) {
+                window.showLoginRequiredModal('điều khiển phát nhạc Discord');
+                return;
+            }
+            const data = await res.json();
+            if (!data.ok && data.message) {
+                window.showModal('Thông Báo 🎵', data.message);
+            } else if (['play', 'playlist', 'history', 'favorites', 'favorite_current', 'remove_favorite'].includes(action) && data.message) {
+                window.showModal('Âm Nhạc Discord 🎵', data.message);
+            }
+            fetchMusic();
+        } catch (err) {
+            window.showModal('Lỗi', 'Không thể kết nối máy chủ để điều khiển nhạc.');
+        }
+    };
+
+    window.sendWebMusicFromInput = function(action) {
+        const inp = document.getElementById('web-music-query');
+        const q = inp ? inp.value.trim() : '';
+        if (!q) {
+            window.showModal('Thông Báo', 'Cậu hãy nhập tên bài hát, ca sĩ hoặc link playlist trước nhé!');
+            return;
+        }
+        window.sendWebMusicControl(action, q);
+    };
+
+    function renderMusicMiniList(containerId, items, mode) {
+        const el = document.getElementById(containerId);
+        if (!el) return '';
+        if (!items || items.length === 0) {
+            return mode === 'fav'
+                ? '<p class="music-empty-mini">Chưa có bài yêu thích (bấm ❤️ Lưu khi đang phát nhạc).</p>'
+                : '<p class="music-empty-mini">Chưa có bài hát nào trong lịch sử.</p>';
+        }
+        return items.slice(0, 10).map(it => {
+            const url = String(it.webpage_url || it.title || '');
+            const sub = it.artist ? ` — ${escapeHtml(it.artist)}` : '';
+            const countBadge = mode === 'history' && it.play_count ? `<span class="track-badge">${it.play_count} lượt</span>` : '';
+            const removeBtn = mode === 'fav'
+                ? `<button type="button" class="btn-mini-danger" data-url="${escapeHtml(url)}" onclick="sendWebMusicControl('remove_favorite', this.dataset.url)" title="Xóa">🗑️</button>`
+                : '';
+            return `
+                <div class="music-mini-row">
+                    <div class="music-mini-meta">
+                        <strong>${escapeHtml(it.title || 'Bài hát')}</strong>${sub} ${countBadge}
+                    </div>
+                    <div class="music-mini-btns">
+                        <button type="button" class="btn-mini-play" data-url="${escapeHtml(url)}" onclick="sendWebMusicControl('play', this.dataset.url)" title="Phát ngay">▶️</button>
+                        ${removeBtn}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
 
     async function fetchMusic() {
         try {
             const response = await fetch('/api/music');
             const data = await response.json();
+            if (data.primary_guild_id) window.latestPrimaryGuildId = data.primary_guild_id;
 
             const musicContainer = document.getElementById('music-container');
             if (!musicContainer) return;
@@ -219,6 +301,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.playing && data.tracks.length > 0) {
                 data.tracks.forEach(track => {
                     const dur = formatDurationSec(track.duration);
+                    const pos = formatDurationSec((track.position_ms || 0) / 1000);
+                    const pct = track.duration_ms > 0 ? Math.min(100, Math.max(0, Math.round((track.position_ms / track.duration_ms) * 100))) : 0;
                     const sourceLabels = {
                         ytmusic: 'YouTube Music',
                         youtube: 'YouTube',
@@ -227,28 +311,54 @@ document.addEventListener('DOMContentLoaded', () => {
                     const sourceName = sourceLabels[track.source] || track.source || '';
                     const sourceBadge = sourceName ? `<span class="track-badge">${escapeHtml(sourceName)}</span>` : '';
                     const audioModeBadge = track.audio_mode ? `<span class="track-badge">${escapeHtml(track.audio_mode)}</span>` : '';
+                    const loopLabels = ['Lặp: Tắt', '🔂 1 Bài', '🔁 Hàng Đợi'];
+                    const loopLabel = loopLabels[Number(track.loop_mode) || 0] || 'Lặp: Tắt';
                     const queueInfo = track.queue_count > 0 ? `<span><i class="fa-solid fa-list"></i> +${track.queue_count} bài chờ</span>` : '';
-                    const durInfo = dur ? `<span><i class="fa-solid fa-clock"></i> ${dur}</span>` : '';
+                    const durInfo = dur ? `<span><i class="fa-solid fa-clock"></i> ${pos || '00:00'} / ${dur}</span>` : '';
                     const thumbHTML = track.thumbnail
                         ? `<img src="${escapeHtml(track.thumbnail)}" alt="Cover" class="track-thumb" onerror="this.style.display='none'">`
                         : `<div class="track-icon"><i class="fa-solid fa-music"></i></div>`;
+                    const gid = escapeHtml(track.guild_id || '');
+                    const queueItemsHtml = (track.queue || []).slice(0, 6).map(q =>
+                        `<li><strong>${q.index}.</strong> ${escapeHtml(q.clean_title || q.title)}${q.artist ? ` — <em>${escapeHtml(q.artist)}</em>` : ''}</li>`
+                    ).join('');
+                    const lyricsHtml = track.plain_lyrics
+                        ? `<pre class="web-lyrics-pre">${escapeHtml(track.plain_lyrics)}</pre>`
+                        : '<p class="music-empty-mini">Chưa có lời đồng bộ cho bản phối này.</p>';
 
                     newHTML += `
-                        <div class="track-item">
-                            ${thumbHTML}
-                            <div class="track-info">
-                                <h4>${escapeHtml(track.title)}</h4>
-                                <div class="track-meta">
-                                    <span><i class="fa-solid fa-server"></i> ${escapeHtml(track.server)}</span>
-                                    ${durInfo}
-                                    ${queueInfo}
-                                    ${sourceBadge}
-                                    ${audioModeBadge}
+                        <div class="track-item track-item-expanded">
+                            <div class="track-main-row">
+                                ${thumbHTML}
+                                <div class="track-info">
+                                    <h4>${escapeHtml(track.clean_title || track.title)}</h4>
+                                    <div class="track-meta">
+                                        <span><i class="fa-solid fa-server"></i> ${escapeHtml(track.server)}</span>
+                                        ${durInfo}
+                                        ${queueInfo}
+                                        ${sourceBadge}
+                                        ${audioModeBadge}
+                                    </div>
+                                    <div class="music-progress-track">
+                                        <div class="music-progress-fill" style="width: ${pct}%;"></div>
+                                    </div>
                                 </div>
                             </div>
-                            <div style="margin-left: auto;">
-                                <i class="fa-solid fa-compact-disc fa-spin" style="color: var(--primary-color); font-size: 1.3rem;"></i>
+                            <div class="music-control-row">
+                                <button type="button" class="btn-music-ctrl" onclick="sendWebMusicControl('${track.is_paused ? 'resume' : 'pause'}', '', '${gid}')">${track.is_paused ? '▶️ Tiếp tục' : '⏸️ Tạm dừng'}</button>
+                                <button type="button" class="btn-music-ctrl" onclick="sendWebMusicControl('skip', '', '${gid}')">⏭️ Qua bài</button>
+                                <button type="button" class="btn-music-ctrl danger" onclick="sendWebMusicControl('stop', '', '${gid}')">⏹️ Dừng</button>
+                                <button type="button" class="btn-music-ctrl" onclick="sendWebMusicControl('shuffle', '', '${gid}')">🔀 Trộn</button>
+                                <button type="button" class="btn-music-ctrl" onclick="sendWebMusicControl('loop', '', '${gid}')">${loopLabel}</button>
+                                <button type="button" class="btn-music-ctrl ${track.autoplay ? 'active' : ''}" onclick="sendWebMusicControl('autoplay', '', '${gid}')">♾️ Radio: ${track.autoplay ? 'Bật' : 'Tắt'}</button>
+                                <button type="button" class="btn-music-ctrl" onclick="sendWebMusicControl('favorite_current', '', '${gid}')">❤️ Lưu</button>
+                                <button type="button" class="btn-music-ctrl" onclick="sendWebMusicControl('volume', '-10', '${gid}')">🔉</button>
+                                <span class="music-vol-label">${Number(track.volume ?? 100)}%</span>
+                                <button type="button" class="btn-music-ctrl" onclick="sendWebMusicControl('volume', '+10', '${gid}')">🔊</button>
+                                <button type="button" class="btn-music-ctrl" onclick="toggleWebLyrics()">📜 Lời bài hát</button>
                             </div>
+                            <div id="web-lyrics-box" class="web-lyrics-box" style="display: ${webLyricsOpen ? 'block' : 'none'};">${lyricsHtml}</div>
+                            ${queueItemsHtml ? `<div class="web-queue-box"><strong>Sắp phát:</strong><ul>${queueItemsHtml}</ul></div>` : ''}
                         </div>
                     `;
                 });
@@ -264,6 +374,20 @@ document.addEventListener('DOMContentLoaded', () => {
             if (currentMusicHTML !== newHTML) {
                 musicContainer.innerHTML = newHTML;
                 currentMusicHTML = newHTML;
+            }
+
+            const histEl = document.getElementById('music-history-list');
+            const newHist = renderMusicMiniList('music-history-list', data.history || [], 'history');
+            if (histEl && currentHistoryHTML !== newHist) {
+                histEl.innerHTML = newHist;
+                currentHistoryHTML = newHist;
+            }
+
+            const favEl = document.getElementById('music-favorites-list');
+            const newFavs = renderMusicMiniList('music-favorites-list', data.favorites || [], 'fav');
+            if (favEl && currentFavsHTML !== newFavs) {
+                favEl.innerHTML = newFavs;
+                currentFavsHTML = newFavs;
             }
         } catch (error) {
             console.error('Lỗi khi lấy thông tin nhạc:', error);
@@ -885,6 +1009,53 @@ window.renderProfileTab = function(data) {
         `).join('');
     }
 
+    // Độ Thiện Cảm & Quà Tặng Ayaka
+    const tier = data.affection_tier || { level: 1, title: 'Người Quen Mới', icon: '🌱', points: 0, progress_pct: 0, next_threshold: 50 };
+    const affLabel = document.getElementById('affection-tier-label');
+    const affSub = document.getElementById('affection-points-sub');
+    const affPct = document.getElementById('affection-pct-pill');
+    const affFill = document.getElementById('affection-progress-fill');
+    const giftsGrid = document.getElementById('affection-gifts-grid');
+    if (affLabel) affLabel.textContent = `${tier.icon} ${tier.title} (Cấp ${tier.level})`;
+    if (affSub) {
+        const nextTxt = tier.next_threshold != null
+            ? `cần thêm ${Math.max(0, tier.next_threshold - tier.points)} điểm để lên cấp tiếp theo`
+            : 'đã đạt mốc thân thiết cao nhất!';
+        affSub.textContent = `${tier.points} điểm ❤️ • ${nextTxt} • !daily tự cộng +5 ❤️`;
+    }
+    if (affPct) affPct.textContent = `${tier.progress_pct}%`;
+    if (affFill) affFill.style.width = `${tier.progress_pct}%`;
+    if (giftsGrid) {
+        giftsGrid.innerHTML = (catalogs.gifts || []).map(g => `
+            <div class="shop-item-card">
+                <div class="shop-item-head">
+                    <strong>${escapeHtml(g.icon)} ${escapeHtml(g.name)}</strong>
+                    <span class="shop-price-tag">+${g.affection} ❤️</span>
+                </div>
+                <p class="shop-item-desc">${escapeHtml(g.desc)}</p>
+                <button class="btn-primary shop-item-btn" type="button" onclick="sendAyakaGiftWeb('${escapeHtml(g.id)}')">🎁 Tặng (${g.price} 💎)</button>
+            </div>
+        `).join('');
+    }
+
+    // Trí Nhớ Dài Hạn
+    const memList = document.getElementById('memories-list');
+    if (memList) {
+        const mems = data.memories || [];
+        if (!isAuth) {
+            memList.innerHTML = '<p class="music-empty-mini">Đăng nhập Discord để quản lý trí nhớ dài hạn của Ayaka về cậu.</p>';
+        } else if (mems.length === 0) {
+            memList.innerHTML = '<p class="music-empty-mini">Chưa có ghi nhớ nào. Cậu có thể thêm ở ô trên hoặc nói "Ayaka nhớ giúp tớ..."!</p>';
+        } else {
+            memList.innerHTML = mems.map(m => `
+                <div class="memory-row">
+                    <span><strong>#${m.id}</strong> — ${escapeHtml(m.fact)}</span>
+                    <button type="button" class="btn-mini-danger" onclick="deleteWebMemory(${Number(m.id)})" title="Xóa">🗑️</button>
+                </div>
+            `).join('');
+        }
+    }
+
     const themesGrid = document.getElementById('shop-themes-grid');
     if (themesGrid) {
         themesGrid.innerHTML = themesList.map(item => {
@@ -1036,6 +1207,68 @@ window.equipShopItemWeb = async function(itemId) {
         }
         const data = await res.json();
         window.showModal(data.success ? 'Đã Trang Bị ✨' : 'Thông Báo', data.msg || 'Hoàn tất.');
+        if (data.success) window.fetchUserProfile();
+    } catch (e) {
+        window.showModal('Lỗi', 'Không thể kết nối máy chủ.');
+    }
+};
+
+window.sendAyakaGiftWeb = async function(giftId) {
+    try {
+        const res = await fetch('/api/affection/gift', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gift_id: giftId }),
+        });
+        if (res.status === 401) {
+            window.showLoginRequiredModal('tặng quà cho Ayaka');
+            return;
+        }
+        const data = await res.json();
+        window.showModal(data.success ? 'Cảm Ơn Cậu 🌸' : 'Thông Báo', data.msg || 'Hoàn tất.');
+        if (data.success) window.fetchUserProfile();
+    } catch (e) {
+        window.showModal('Lỗi', 'Không thể kết nối máy chủ.');
+    }
+};
+
+window.addWebMemory = async function() {
+    const inp = document.getElementById('memory-input');
+    const fact = inp ? inp.value.trim() : '';
+    if (!fact) {
+        window.showModal('Thông Báo', 'Hãy nhập điều cậu muốn Ayaka ghi nhớ nhé!');
+        return;
+    }
+    try {
+        const res = await fetch('/api/memories', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fact }),
+        });
+        if (res.status === 401) {
+            window.showLoginRequiredModal('lưu trí nhớ dài hạn');
+            return;
+        }
+        const data = await res.json();
+        if (data.success) {
+            if (inp) inp.value = '';
+            window.fetchUserProfile();
+        } else {
+            window.showModal('Thông Báo', data.msg || 'Không thể lưu trí nhớ.');
+        }
+    } catch (e) {
+        window.showModal('Lỗi', 'Không thể kết nối máy chủ.');
+    }
+};
+
+window.deleteWebMemory = async function(id) {
+    try {
+        const res = await fetch(`/api/memories?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (res.status === 401) {
+            window.showLoginRequiredModal('xóa trí nhớ');
+            return;
+        }
+        const data = await res.json();
         if (data.success) window.fetchUserProfile();
     } catch (e) {
         window.showModal('Lỗi', 'Không thể kết nối máy chủ.');

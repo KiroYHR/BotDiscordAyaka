@@ -156,4 +156,21 @@ Sau đó cậu có thể nói trực tiếp với Ayaka 3D:
 3. Mẹo: Đặt ngưỡng mic vừa đủ tránh tiếng quạt/phím cơ kích hoạt nhầm; nếu gặp lỗi tải mô hình offline thì kiểm tra kết nối mạng ở lần bật đầu tiên.
 
 ### E. Đồng bộ `airi-minecraft` → AIRI 3D
-`airi-minecraft` đã gắn sẵn sự kiện `spawn`, `death`, máu thấp (`<= 6/20`, cooldown 30s) và tin nhắn chat gửi thẳng về `ws://127.0.0.1:6121/ws` để Ayaka 3D bình luận trực tiếp bằng giọng Nhật khi cậu chơi Minecraft!
+Từ Giai đoạn 16–17, `airi-minecraft` giữ **chế độ yên lặng mặc định** (`BOT_PROACTIVE_MODE=false`, `BOT_PROACTIVE_VOICE=false`) để Ayaka 3D không tự bình luận làm phiền khi chơi. Cậu có thể bật/tắt bất cứ lúc nào trong `.env.local` hoặc chat riêng với bot!
+
+---
+
+## 7. Nâng cấp Giai đoạn 17 (List Nhạc, Trí Nhớ, Vệ Sĩ & Waypoints Minecraft)
+
+### A. Các biến môi trường mới cho `E:\DuAnCaNhan\Minecraft\airi-minecraft\.env.local`
+- `BOT_WAYPOINTS_FILE=waypoints.json`: file lưu các tọa độ đã nhớ (hỗ trợ tên tiếng Việt không dấu).
+- `BOT_BODYGUARD_DEFAULT=true`: tự động đánh quái thù địch quanh chủ nhân/bot và tự ăn đồ ăn tốt khi đói/mất máu.
+- `BOT_BODYGUARD_RANGE=8`: tầm bảo vệ (4–24 block).
+- `BOT_PROACTIVE_MODE=false`: bật `true` để bot whisper nhắc khi máu thấp, trời sắp tối, hoặc nhặt được kim cương/ngọc lục bảo/netherite (có cooldown chống spam).
+- `BOT_PROACTIVE_VOICE=false`: bật `true` nếu muốn đẩy các cảnh báo chủ động đó sang giọng nói AIRI 3D.
+
+### B. Các câu nói mẫu trong Minecraft & AIRI 3D
+- **Nhạc Discord (15 hành động):** *"Mở list nhạc của Đạt Ka"*, *"Phát những bài đã từng nghe"*, *"Mở list yêu thích"*, *"Lưu bài này vào yêu thích"*, *"Bật chế độ radio"*, *"Trộn hàng đợi"*, *"Lặp bài này"*, *"Giảm âm lượng nhạc"*, *"Hàng đợi có bài gì?"*.
+- **Waypoints Minecraft:** *"Nhớ chỗ này là nhà"*, *"Dẫn tớ về nhà"*, *"Danh sách tọa độ"*, *"Xóa tọa độ nhà"*.
+- **Vệ sĩ & Chủ động:** *"Tắt/Bật chế độ vệ sĩ"*, *"Tắt tự ăn"*, *"Bật cảnh báo chủ động"*.
+- **Trí nhớ, Thời tiết, Gacha & Thiện cảm (AIRI 3D):** *"Nhớ giúp tớ là tớ thích trà xanh"*, *"Cậu nhớ gì về tớ?"*, *"Thời tiết Sài Gòn thế nào?"*, *"Quay gacha 10 nháy"*, *"Tặng cậu bánh Sakura Mochi"*.

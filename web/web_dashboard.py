@@ -13,10 +13,20 @@ import discord
 import psutil
 
 from core import config
+from core.airi_actions import control_discord_music, resolve_airi_owner_and_guild
 from core.airi_bridge import register_airi_routes
+from core.guardrails import build_refusal_reply, check_safety_and_scope
 from core.llm_client import get_active_ai_mode_label
 from data.database import db_manager, normalize_character_id, normalize_schedule_time
-from data.shop_items import RANK_THEMES, SHOP_BUFFS, SHOP_PETS, WEB_CHARACTER_THEMES
+from data.shop_items import (
+    AFFECTION_TIERS,
+    AYAKA_GIFTS,
+    RANK_THEMES,
+    SHOP_BUFFS,
+    SHOP_PETS,
+    WEB_CHARACTER_THEMES,
+    get_affection_tier,
+)
 
 logger = logging.getLogger("AyakaWeb")
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +55,10 @@ class WebDashboard:
         self.app.router.add_get("/api/gacha/collection", self.api_gacha_collection)
         self.app.router.add_post("/api/gacha/roll", self.api_gacha_roll)
         self.app.router.add_get("/api/music", self.api_music)
+        self.app.router.add_post("/api/music/control", self.api_music_control)
+        self.app.router.add_post("/api/affection/gift", self.api_affection_gift)
+        self.app.router.add_post("/api/memories", self.api_add_memory)
+        self.app.router.add_delete("/api/memories", self.api_delete_memory)
         self.app.router.add_get("/api/channels", self.api_channels)
 
         # Project AIRI OpenAI-Compatible Bridge (Phase 15)
@@ -182,6 +196,8 @@ class WebDashboard:
                 for v in SHOP_BUFFS.values()
             ],
             "web_themes": list(WEB_CHARACTER_THEMES.values()),
+            "gifts": list(AYAKA_GIFTS.values()),
+            "affection_tiers": list(AFFECTION_TIERS),
         }
 
     async def api_me(self, request):
@@ -210,6 +226,8 @@ class WebDashboard:
         gacha_summary = await db_manager.get_gacha_summary(user_id)
         inv_rows = await db_manager.get_user_inventory(user_id)
         inventory = {r["item_id"]: int(r["quantity"] or 0) for r in inv_rows}
+        affection_pts = int(db_profile.get("affection") or 0)
+        memories = await db_manager.get_user_memories(user_id, limit=20)
 
         avatar_hash = discord_data.get("avatar")
         avatar_url = (
@@ -229,6 +247,9 @@ class WebDashboard:
             "level": db_profile.get("level", 1),
             "streak": db_profile.get("streak", 0),
             "primogems": db_profile.get("primogems", 0),
+            "affection": affection_pts,
+            "affection_tier": get_affection_tier(affection_pts),
+            "memories": memories,
             "character": db_profile.get("selected_character") or "ayaka",
             "rank_theme": db_profile.get("rank_theme") or "ayaka",
             "equipped_pet": db_profile.get("equipped_pet") or "",
@@ -360,43 +381,178 @@ class WebDashboard:
         })
 
     async def api_music(self, request):
-        """Trả về bài hát đang phát (kèm ảnh bìa, nguồn, hàng đợi)."""
+        """Trả về bài hát đang phát (kèm lời, hàng đợi, trạng thái điều khiển, lịch sử & yêu thích)."""
+        from cogs.music_cog import strip_lrc_timestamps
+
         music_cog = self.bot.get_cog("MusicCog")
         playing_tracks = []
+        owner_ctx = resolve_airi_owner_and_guild(self.bot)
+        primary_guild = owner_ctx.get("guild")
+        primary_gid = str(getattr(primary_guild, "id", "") or "")
 
         if music_cog:
             for guild_id, current_data in music_cog.current_song.items():
                 guild = self.bot.get_guild(guild_id)
                 guild_name = guild.name if guild else "Unknown Server"
                 queue = music_cog.song_queues.get(guild_id, []) if hasattr(music_cog, "song_queues") else []
+                np = music_cog.get_now_playing_state(guild_id) if callable(getattr(music_cog, "get_now_playing_state", None)) else {}
 
                 if isinstance(current_data, dict):
+                    synced_lrc = str(np.get("synced_lrc") or current_data.get("synced_lrc") or "")
                     track = {
+                        "guild_id": str(guild_id),
                         "server": guild_name,
                         "title": current_data.get("title", "Unknown Title"),
+                        "clean_title": np.get("clean_title") or current_data.get("clean_title") or current_data.get("title", ""),
+                        "artist": np.get("artist") or current_data.get("artist", ""),
                         "thumbnail": current_data.get("thumbnail", ""),
                         "duration": current_data.get("duration", 0),
+                        "duration_ms": int(np.get("duration_ms") or round(float(current_data.get("duration") or 0) * 1000)),
+                        "position_ms": int(np.get("position_ms") or 0),
+                        "is_paused": bool(np.get("is_paused", False)),
+                        "loop_mode": int(np.get("loop_mode", getattr(music_cog, "loop_mode", {}).get(guild_id, 0))),
+                        "autoplay": bool(np.get("autoplay", getattr(music_cog, "autoplay_mode", {}).get(guild_id, False))),
+                        "volume": int(np.get("volume", round(float(getattr(music_cog, "volumes", {}).get(guild_id, 1.0)) * 100))),
                         "requester": current_data.get("requester", ""),
                         "source": current_data.get("source", "youtube"),
                         "audio_mode": current_data.get("audio_mode", ""),
+                        "video_id": str(current_data.get("video_id") or ""),
+                        "webpage_url": str(current_data.get("webpage_url") or ""),
+                        "synced_lrc": synced_lrc,
+                        "plain_lyrics": strip_lrc_timestamps(synced_lrc) if synced_lrc else "",
                         "queue_count": len(queue),
+                        "queue": list(np.get("queue") or []),
                     }
                 else:
                     track = {
+                        "guild_id": str(guild_id),
                         "server": guild_name,
                         "title": str(current_data),
+                        "clean_title": str(current_data),
+                        "artist": "",
                         "thumbnail": "",
                         "duration": 0,
+                        "duration_ms": 0,
+                        "position_ms": 0,
+                        "is_paused": False,
+                        "loop_mode": 0,
+                        "autoplay": False,
+                        "volume": 100,
                         "requester": "",
                         "source": "",
+                        "audio_mode": "",
+                        "video_id": "",
+                        "webpage_url": "",
+                        "synced_lrc": "",
+                        "plain_lyrics": "",
                         "queue_count": len(queue),
+                        "queue": [],
                     }
                 playing_tracks.append(track)
 
+        history = await db_manager.get_music_history(primary_gid, limit=15) if primary_gid else []
+        favorites = []
+        session_data = await self._get_session(request)
+        if session_data:
+            favorites = await db_manager.get_music_favorites(str(session_data["user_id"]), limit=30)
+
         return web.json_response({
             "playing": len(playing_tracks) > 0,
+            "primary_guild_id": primary_gid,
             "tracks": playing_tracks,
+            "history": history,
+            "favorites": favorites,
         })
+
+    async def api_music_control(self, request):
+        """Điều khiển phát nhạc Discord trực tiếp từ Web Dashboard (yêu cầu đăng nhập & thuộc server)."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response({"ok": False, "message": "Vui lòng đăng nhập Discord trước!"}, status=401)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "message": "Dữ liệu không hợp lệ."}, status=400)
+
+        uid = str(session_data["user_id"])
+        action = str(body.get("action") or "").strip().lower()
+        query = str(body.get("query") or "").strip()
+
+        if action == "remove_favorite":
+            removed = await db_manager.remove_music_favorite(uid, query)
+            return web.json_response({
+                "ok": removed,
+                "message": "Đã xóa bài hát khỏi danh sách Yêu thích." if removed else "Không tìm thấy bài hát để xóa.",
+            })
+
+        raw_gid = str(body.get("guild_id") or "").strip()
+        target_guild = None
+        if raw_gid.isdigit() and callable(getattr(self.bot, "get_guild", None)):
+            target_guild = self.bot.get_guild(int(raw_gid))
+        if target_guild is None:
+            target_guild = resolve_airi_owner_and_guild(self.bot).get("guild")
+
+        if target_guild is not None and not self._user_can_access_guild(uid, target_guild):
+            return web.json_response(
+                {"ok": False, "message": "Bạn không thuộc máy chủ này nên không thể điều khiển nhạc."},
+                status=403,
+            )
+
+        member = None
+        if target_guild is not None and uid.isdigit() and callable(getattr(target_guild, "get_member", None)):
+            member = target_guild.get_member(int(uid))
+        actor_ctx = {
+            "guild": target_guild,
+            "owner_id": uid,
+            "owner_member": member,
+            "owner_name": str((session_data.get("discord_data") or {}).get("global_name") or (session_data.get("discord_data") or {}).get("username") or "Nhà Lữ Hành"),
+            "default_channel_id": resolve_airi_owner_and_guild(self.bot).get("default_channel_id") or 0,
+        }
+        ok, msg = await control_discord_music(action, query, self.bot, actor_ctx, db=db_manager)
+        return web.json_response({"ok": ok, "message": msg})
+
+    async def api_affection_gift(self, request):
+        """Tặng quà cho Ayaka từ Web Dashboard để tăng Độ Thiện Cảm."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response({"success": False, "msg": "Vui lòng đăng nhập Discord trước!"}, status=401)
+        try:
+            body = await request.json()
+            gift_id = str(body.get("gift_id") or "").strip()
+        except Exception:
+            return web.json_response({"success": False, "msg": "Thiếu mã quà tặng."}, status=400)
+        res = await db_manager.give_ayaka_gift(str(session_data["user_id"]), gift_id)
+        return web.json_response(res)
+
+    async def api_add_memory(self, request):
+        """Thêm 1 mẩu trí nhớ dài hạn từ Web Dashboard (chạy qua Priority-0 Guardrail)."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response({"success": False, "msg": "Vui lòng đăng nhập Discord trước!"}, status=401)
+        try:
+            body = await request.json()
+            fact = str(body.get("fact") or "").strip()
+        except Exception:
+            return web.json_response({"success": False, "msg": "Dữ liệu không hợp lệ."}, status=400)
+        if not fact:
+            return web.json_response({"success": False, "msg": "Nội dung trí nhớ không được để trống."}, status=400)
+        block = check_safety_and_scope(fact)
+        if block is not None:
+            _, refusal = build_refusal_reply(block.category)
+            return web.json_response({"success": False, "msg": refusal}, status=400)
+        res = await db_manager.add_user_memory(str(session_data["user_id"]), fact)
+        return web.json_response(res)
+
+    async def api_delete_memory(self, request):
+        """Xóa 1 mẩu trí nhớ dài hạn từ Web Dashboard."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response({"success": False, "msg": "Vui lòng đăng nhập Discord trước!"}, status=401)
+        target = str(request.query.get("id") or request.query.get("q") or "").strip()
+        if not target:
+            return web.json_response({"success": False, "msg": "Thiếu ID hoặc từ khóa cần xóa."}, status=400)
+        res = await db_manager.delete_user_memory(str(session_data["user_id"]), target)
+        return web.json_response({"success": int(res.get("deleted") or 0) > 0, **res})
 
     async def api_channels(self, request):
         """Trả về danh sách các kênh văn bản bot có thể truy cập."""
