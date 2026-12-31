@@ -14,38 +14,45 @@ GAME_SELF_ROLES: dict[str, dict[str, Any]] = {
     "game_genshin": {
         "name": "Genshin Impact",
         "emoji": "🌍",
-        "color": 0x48C9B0,
+        "color": 0,
         "giftcode_key": "genshin",
         "label": "Genshin",
     },
     "game_hkrpg": {
         "name": "Honkai: Star Rail",
         "emoji": "🚂",
-        "color": 0x9B59B6,
+        "color": 0,
         "giftcode_key": "hkrpg",
         "label": "HSR",
     },
     "game_nap": {
         "name": "Zenless Zone Zero",
         "emoji": "📼",
-        "color": 0xE67E22,
+        "color": 0,
         "giftcode_key": "nap",
         "label": "ZZZ",
     },
     "game_minecraft": {
         "name": "Minecraft",
         "emoji": "⛏️",
-        "color": 0x2ECC71,
+        "color": 0,
         "giftcode_key": "",
         "label": "Minecraft",
     },
     "game_music": {
         "name": "Nghe Nhạc",
         "emoji": "🎵",
-        "color": 0x8ACBEB,
+        "color": 0,
         "giftcode_key": "",
         "label": "Nghe Nhạc",
     },
+}
+
+AUTO_MEMBER_ROLE: dict[str, Any] = {
+    "key": "auto_member",
+    "name": "🌸 Nhà Lữ Hành",
+    "color": 0,
+    "role_type": "auto",
 }
 
 COLOR_SELF_ROLES: dict[str, dict[str, Any]] = {
@@ -161,19 +168,147 @@ def pick_level_tier_for_level(level: int) -> Optional[dict[str, Any]]:
 
 
 def _group_specs(group: str) -> list[tuple[str, str, str, int]]:
-    """Trả danh sách (role_key, role_type, name, color_hex) theo nhóm."""
+    """Trả danh sách (role_key, role_type, name, color_hex) theo thứ tự ưu tiên từ CAO → THẤP."""
     g = (group or "all").strip().lower()
     specs: list[tuple[str, str, str, int]] = []
-    if g in ("all", "game"):
-        for key, meta in GAME_SELF_ROLES.items():
-            specs.append((key, "game", str(meta["name"]), int(meta["color"])))
     if g in ("all", "color"):
         for key, meta in COLOR_SELF_ROLES.items():
             specs.append((key, "color", str(meta["name"]), int(meta["color"])))
     if g in ("all", "level"):
-        for tier in LEVEL_ROLE_TIERS:
+        for tier in reversed(LEVEL_ROLE_TIERS):
             specs.append((str(tier["key"]), "level", str(tier["name"]), int(tier["color"])))
+    if g in ("all", "game"):
+        for key, meta in GAME_SELF_ROLES.items():
+            specs.append((key, "game", str(meta["name"]), int(meta["color"])))
+    if g in ("all", "auto"):
+        specs.append((
+            str(AUTO_MEMBER_ROLE["key"]),
+            "auto",
+            str(AUTO_MEMBER_ROLE["name"]),
+            int(AUTO_MEMBER_ROLE["color"]),
+        ))
     return specs
+
+
+def is_color_hierarchy_valid(guild: Any, saved_map: dict[str, dict[str, str]]) -> bool:
+    """Kiểm tra mọi Role Màu đang tồn tại đều nằm cao hơn mọi Role Level & Game để không bị đè màu."""
+    color_positions: list[int] = []
+    lower_positions: list[int] = []
+
+    for key, meta in COLOR_SELF_ROLES.items():
+        if key not in saved_map:
+            continue
+        role = resolve_guild_role(guild, key, str(meta["name"]), saved_map)
+        if role is not None:
+            color_positions.append(int(getattr(role, "position", 0) or 0))
+
+    for tier in LEVEL_ROLE_TIERS:
+        t_key = str(tier["key"])
+        if t_key not in saved_map:
+            continue
+        role = resolve_guild_role(guild, t_key, str(tier["name"]), saved_map)
+        if role is not None:
+            lower_positions.append(int(getattr(role, "position", 0) or 0))
+
+    for key, meta in GAME_SELF_ROLES.items():
+        if key not in saved_map:
+            continue
+        role = resolve_guild_role(guild, key, str(meta["name"]), saved_map)
+        if role is not None:
+            lower_positions.append(int(getattr(role, "position", 0) or 0))
+
+    if not color_positions or not lower_positions:
+        return True
+    return min(color_positions) > max(lower_positions)
+
+
+async def arrange_managed_role_positions(
+    guild: Any,
+    db: Any = None,
+) -> tuple[int, Optional[str]]:
+    """Tự động xếp thứ tự Role (Màu Tên > Level 35..5 > Game > Thành Viên Mới) ngay dưới Role của Ayaka."""
+    ok, perm_msg = check_bot_role_permission(guild)
+    if not ok:
+        return 0, perm_msg
+
+    active_db = db if db is not None else db_manager
+    saved_map = await active_db.get_guild_roles(str(guild.id)) if hasattr(active_db, "get_guild_roles") else {}
+    if not saved_map:
+        return 0, None
+
+    top_role = getattr(getattr(guild, "me", None), "top_role", None)
+    bot_pos = int(getattr(top_role, "position", 0) or 0)
+    ordered_roles: list[Any] = []
+    seen_ids: set[int] = set()
+    for rkey, _rtype, rname, _rcolor in _group_specs("all"):
+        if rkey not in saved_map:
+            continue
+        role = resolve_guild_role(guild, rkey, rname, saved_map)
+        if role is None:
+            continue
+        rid = int(getattr(role, "id", 0) or 0)
+        if rid in seen_ids:
+            continue
+        rpos = int(getattr(role, "position", 0) or 0)
+        if rpos >= bot_pos:
+            continue
+        seen_ids.add(rid)
+        ordered_roles.append(role)
+
+    if len(ordered_roles) < 2:
+        return 0, None
+    edit_fn = getattr(guild, "edit_role_positions", None)
+    if not callable(edit_fn):
+        return 0, None
+
+    top_slot = max(len(ordered_roles), bot_pos - 1)
+    if bot_pos - 1 < len(ordered_roles):
+        top_slot = bot_pos - 1
+    if top_slot < 1:
+        return 0, "Role của Ayaka đang nằm quá thấp, chưa đủ khoảng trống bên dưới để sắp xếp."
+
+    positions: dict[Any, int] = {}
+    for idx, role in enumerate(ordered_roles):
+        positions[role] = max(1, top_slot - idx)
+
+    try:
+        await edit_fn(positions=positions)
+        return len(positions), None
+    except Exception as exc:
+        logger.warning(f"Không thể tự sắp xếp thứ tự Role tại {getattr(guild, 'name', guild)}: {exc}")
+        return 0, f"Chưa tự sắp xếp thứ tự Role được: {str(exc)[:100]}"
+
+
+async def assign_auto_member_role(
+    member: Any,
+    db: Any = None,
+) -> Optional[Any]:
+    """Tự động gắn Role 🌸 Nhà Lữ Hành khi có thành viên mới vào server (nếu đã bật auto-role)."""
+    if getattr(member, "bot", False):
+        return None
+    guild = getattr(member, "guild", None)
+    if guild is None:
+        return None
+    active_db = db if db is not None else db_manager
+    if not hasattr(active_db, "get_guild_roles"):
+        return None
+
+    saved_map = await active_db.get_guild_roles(str(guild.id), role_type="auto")
+    rkey = str(AUTO_MEMBER_ROLE["key"])
+    if rkey not in saved_map:
+        return None
+    role = resolve_guild_role(guild, rkey, str(AUTO_MEMBER_ROLE["name"]), saved_map)
+    if role is None:
+        return None
+    ok, _ = check_bot_role_permission(guild, role)
+    if not ok:
+        return None
+
+    current_ids = {getattr(r, "id", None) for r in (getattr(member, "roles", None) or [])}
+    if getattr(role, "id", None) in current_ids:
+        return None
+    await member.add_roles(role, reason="Ayaka Auto-Role thành viên mới")
+    return role
 
 
 async def ensure_roles_exist(
@@ -181,7 +316,7 @@ async def ensure_roles_exist(
     group: str = "all",
     db: Any = None,
 ) -> tuple[dict[str, Any], list[str]]:
-    """Tạo mới hoặc tái sử dụng Role trùng tên sẵn có rồi lưu mapping vào bảng guild_roles."""
+    """Tạo mới hoặc tái sử dụng Role trùng tên sẵn có rồi lưu mapping & tự sắp thứ tự."""
     active_db = db if db is not None else db_manager
     ok, perm_msg = check_bot_role_permission(guild)
     if not ok:
@@ -198,7 +333,7 @@ async def ensure_roles_exist(
             try:
                 role = await guild.create_role(
                     name=rname,
-                    color=discord.Color(rcolor),
+                    color=discord.Color.default() if rcolor == 0 else discord.Color(rcolor),
                     mentionable=(rtype == "game"),
                     reason="Ayaka Role Setup (Giai đoạn 18)",
                 )
@@ -213,6 +348,11 @@ async def ensure_roles_exist(
         if hasattr(active_db, "set_guild_role"):
             await active_db.set_guild_role(gid, rkey, str(role.id), rtype)
         resolved[rkey] = role
+
+    if resolved:
+        _, sort_err = await arrange_managed_role_positions(guild, db=active_db)
+        if sort_err:
+            warnings.append(sort_err)
 
     return resolved, warnings
 
@@ -488,12 +628,12 @@ class RoleCog(commands.Cog):
 
     @commands.command(name="rolesetup", aliases=["setuprole", "taorole"])
     async def role_setup(self, ctx, group: str = "all"):
-        """Tự động tạo/gắn Role theo nhóm: `!rolesetup [all|game|color|level]`."""
+        """Tự động tạo/gắn Role theo nhóm: `!rolesetup [all|game|color|level|auto]`."""
         if not await self._can_manage_roles(ctx):
             return
         g = (group or "all").strip().lower()
-        if g not in ("all", "game", "color", "level"):
-            await ctx.reply("🏷️ Nhóm hợp lệ: `!rolesetup all`, `game`, `color` hoặc `level`.")
+        if g not in ("all", "game", "color", "level", "auto"):
+            await ctx.reply("🏷️ Nhóm hợp lệ: `!rolesetup all`, `game`, `color`, `level` hoặc `auto`.")
             return
 
         async with ctx.typing():
@@ -508,8 +648,8 @@ class RoleCog(commands.Cog):
         embed = discord.Embed(
             title=f"✅ Đã Thiết Lập Role ({g.upper()})",
             description=(
-                f"Đã tạo/liên kết **{len(resolved)} Role**:\n{role_lines}\n\n"
-                "💡 *Nhớ kéo Role của **Ayaka** nằm **cao hơn** các Role trên trong **Server Settings → Roles** để bot tự gắn Role mượt mà!*"
+                f"Đã tạo/liên kết **{len(resolved)} Role** và tự xếp thứ tự **Màu Tên > Level > Game > Thành Viên**:\n{role_lines}\n\n"
+                "💡 *Gõ **`!syncallroles`** để gắn `🌸 Nhà Lữ Hành` & đồng bộ Role Level cho toàn bộ thành viên hiện có!*"
                 f"{warn_txt}"
             ),
             color=0x7ED6A8,
@@ -520,6 +660,55 @@ class RoleCog(commands.Cog):
             await ctx.send(embed=build_game_role_embed(), view=GameRolePanelView())
         if g in ("all", "color"):
             await ctx.send(embed=build_color_role_embed(), view=ColorRolePanelView())
+
+    @commands.command(name="rolesort", aliases=["sapxeprole"])
+    async def role_sort(self, ctx):
+        """Tự động sắp xếp thứ tự Role (Màu Tên > Level > Game > Thành Viên) ngay dưới Ayaka."""
+        if not await self._can_manage_roles(ctx):
+            return
+        moved, err_msg = await arrange_managed_role_positions(ctx.guild, db=db_manager)
+        if err_msg:
+            await ctx.reply(f"⚠️ {err_msg}")
+            return
+        await ctx.reply(f"✅ Đã tự động sắp xếp **{moved} Role** theo thứ tự chống đè màu: **Màu Tên > Level (35→5) > Game > Thành Viên Mới**!")
+
+    @commands.command(name="syncallroles", aliases=["syncmembers", "dongbotatca"])
+    async def sync_all_roles(self, ctx):
+        """Gắn Auto-Role 🌸 Nhà Lữ Hành & đồng bộ Role Level cho tất cả thành viên hiện tại."""
+        if not await self._can_manage_roles(ctx):
+            return
+        ok, perm_msg = check_bot_role_permission(ctx.guild)
+        if not ok:
+            await ctx.reply(f"❌ {perm_msg}")
+            return
+        saved = await db_manager.get_guild_roles(str(ctx.guild.id))
+        if not saved:
+            await ctx.reply("ℹ️ Server chưa cấu hình Role nào. Hãy gõ `!rolesetup all` trước nhé!")
+            return
+
+        auto_added = 0
+        level_updated = 0
+        async with ctx.typing():
+            for member in list(getattr(ctx.guild, "members", None) or []):
+                if getattr(member, "bot", False):
+                    continue
+                try:
+                    got_auto = await assign_auto_member_role(member, db=db_manager)
+                    if got_auto is not None:
+                        auto_added += 1
+                    stats = await db_manager.get_user_stats(str(member.id))
+                    lvl = int((stats or {}).get("level") or 1)
+                    got_lvl = await sync_member_level_roles(member, lvl, db=db_manager)
+                    if got_lvl is not None:
+                        level_updated += 1
+                except Exception as err:
+                    logger.warning(f"Lỗi đồng bộ Role cho {member}: {err}")
+
+        await ctx.reply(
+            f"✅ Đã đồng bộ xong Role cho toàn bộ thành viên!\n"
+            f"• Auto-Role (`{AUTO_MEMBER_ROLE['name']}`): **+{auto_added}** thành viên\n"
+            f"• Role Danh hiệu Level: **+{level_updated}** thành viên được cập nhật"
+        )
 
     @commands.command(name="rolepanel", aliases=["bangrole", "chonrole"])
     async def role_panel(self, ctx, group: str = "all"):
@@ -546,6 +735,8 @@ class RoleCog(commands.Cog):
         perm_line = "✅ Đã bật `Manage Roles`" if ok else f"❌ {msg}"
         top_role = getattr(ctx.guild.me, "top_role", None)
         saved_map = await db_manager.get_guild_roles(str(ctx.guild.id))
+        order_ok = is_color_hierarchy_valid(ctx.guild, saved_map)
+        order_line = "✅ Chuẩn (Màu nằm trên Level & Game)" if order_ok else "⚠️ Chưa chuẩn — gõ `!rolesort` để tự xếp lại"
 
         def _fmt_group(items: list[tuple[str, str]]) -> str:
             out = []
@@ -556,16 +747,15 @@ class RoleCog(commands.Cog):
 
         embed = discord.Embed(
             title=f"🏷️ Trạng Thái Hệ Thống Role — {ctx.guild.name}",
-            description=f"**Quyền bot:** {perm_line}\n**Role cao nhất của Ayaka:** {top_role.mention if top_role else 'Không rõ'}",
+            description=(
+                f"**Quyền bot:** {perm_line}\n"
+                f"**Role cao nhất của Ayaka:** {top_role.mention if top_role else 'Không rõ'}\n"
+                f"**Thứ tự chống đè màu:** {order_line}"
+            ),
             color=0x8ACBEB,
         )
         embed.add_field(
-            name="🎮 Role Game (tag Giftcode tự động)",
-            value=_fmt_group([(k, m["name"]) for k, m in GAME_SELF_ROLES.items()]),
-            inline=False,
-        )
-        embed.add_field(
-            name="🎨 Role Màu Tên",
+            name="🎨 Role Màu Tên (Ưu tiên cao nhất)",
             value=_fmt_group([(k, m["name"]) for k, m in COLOR_SELF_ROLES.items()]),
             inline=False,
         )
@@ -574,7 +764,17 @@ class RoleCog(commands.Cog):
             value=_fmt_group([(t["key"], f"{t['name']} (Lv.{t['min_level']}+)") for t in LEVEL_ROLE_TIERS]),
             inline=False,
         )
-        embed.set_footer(text="Dùng !rolesetup [all|game|color|level] để bật • !myrole để đồng bộ danh hiệu")
+        embed.add_field(
+            name="🎮 Role Game (tag Giftcode tự động)",
+            value=_fmt_group([(k, m["name"]) for k, m in GAME_SELF_ROLES.items()]),
+            inline=False,
+        )
+        embed.add_field(
+            name="🌸 Auto-Role Thành Viên Mới",
+            value=_fmt_group([(str(AUTO_MEMBER_ROLE["key"]), str(AUTO_MEMBER_ROLE["name"]))]),
+            inline=False,
+        )
+        embed.set_footer(text="!rolesetup [all|game|color|level|auto] • !rolesort • !syncallroles • !myrole")
         await ctx.reply(embed=embed)
 
     @commands.command(name="myrole", aliases=["dongborole", "levelrole"])
@@ -600,12 +800,12 @@ class RoleCog(commands.Cog):
 
     @commands.command(name="rolereset", aliases=["resetrole"])
     async def role_reset(self, ctx, group: str = "all"):
-        """Gỡ liên kết Role trong DB (KHÔNG xóa Role trong Discord): `!rolereset [all|game|color|level]`."""
+        """Gỡ liên kết Role trong DB (KHÔNG xóa Role trong Discord): `!rolereset [all|game|color|level|auto]`."""
         if not await self._can_manage_roles(ctx):
             return
         g = (group or "all").strip().lower()
-        if g not in ("all", "game", "color", "level"):
-            await ctx.reply("🏷️ Nhóm hợp lệ: `!rolereset [all|game|color|level]`.")
+        if g not in ("all", "game", "color", "level", "auto"):
+            await ctx.reply("🏷️ Nhóm hợp lệ: `!rolereset [all|game|color|level|auto]`.")
             return
         rtype = None if g == "all" else g
         deleted = await db_manager.clear_guild_roles(str(ctx.guild.id), role_type=rtype)

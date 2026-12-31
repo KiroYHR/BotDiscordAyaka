@@ -13,26 +13,40 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from cogs.role_cog import (
+    AUTO_MEMBER_ROLE,
     COLOR_SELF_ROLES,
     GAME_SELF_ROLES,
     LEVEL_ROLE_TIERS,
+    arrange_managed_role_positions,
+    assign_auto_member_role,
     check_bot_role_permission,
+    is_color_hierarchy_valid,
     pick_level_tier_for_level,
     select_color_role,
     sync_member_level_roles,
     toggle_game_role,
 )
 from cogs.server_cog import ServerCog
+from cogs.welcome_cog import WelcomeCog
 from data.database import AyakaDatabase
 
 
+class _FakeRole:
+    def __init__(self, role_id: int, name: str, position: int):
+        self.id = role_id
+        self.name = name
+        self.position = position
+        self.mention = f"<@&{role_id}>"
+
+    def __hash__(self):
+        return hash(self.id)
+
+    def __eq__(self, other):
+        return isinstance(other, _FakeRole) and self.id == other.id
+
+
 def _make_role(role_id: int, name: str, position: int):
-    return SimpleNamespace(
-        id=role_id,
-        name=name,
-        position=position,
-        mention=f"<@&{role_id}>",
-    )
+    return _FakeRole(role_id, name, position)
 
 
 def _make_guild_and_member(manage_roles: bool = True, bot_pos: int = 20, extra_roles=None):
@@ -213,6 +227,74 @@ class TestPhase18Roles(unittest.IsolatedAsyncioTestCase):
             _, kwargs2 = code_ch.send.await_args
             self.assertIn("<@&501>", kwargs2.get("content", ""))
             self.assertIn("embed", kwargs2)
+
+    async def test_arrange_positions_and_color_hierarchy_check(self):
+        db = AyakaDatabase()
+        db.pool = None
+        r_color = _make_role(1, COLOR_SELF_ROLES["color_ice"]["name"], 2)
+        r_lvl35 = _make_role(2, LEVEL_ROLE_TIERS[3]["name"], 3)
+        r_lvl5 = _make_role(3, LEVEL_ROLE_TIERS[0]["name"], 4)
+        r_game = _make_role(4, GAME_SELF_ROLES["game_genshin"]["name"], 9)
+        r_auto = _make_role(5, AUTO_MEMBER_ROLE["name"], 1)
+
+        guild, _ = _make_guild_and_member(bot_pos=20, extra_roles=[r_color, r_lvl35, r_lvl5, r_game, r_auto])
+        await db.set_guild_role(str(guild.id), "color_ice", str(r_color.id), "color")
+        await db.set_guild_role(str(guild.id), "lvl_35", str(r_lvl35.id), "level")
+        await db.set_guild_role(str(guild.id), "lvl_5", str(r_lvl5.id), "level")
+        await db.set_guild_role(str(guild.id), "game_genshin", str(r_game.id), "game")
+        await db.set_guild_role(str(guild.id), "auto_member", str(r_auto.id), "auto")
+
+        saved_map = await db.get_guild_roles(str(guild.id))
+        self.assertFalse(is_color_hierarchy_valid(guild, saved_map))
+
+        captured_positions = {}
+
+        async def fake_edit_positions(positions):
+            nonlocal captured_positions
+            captured_positions = dict(positions)
+            for role, pos in positions.items():
+                role.position = pos
+
+        guild.edit_role_positions = AsyncMock(side_effect=fake_edit_positions)
+        moved, err = await arrange_managed_role_positions(guild, db=db)
+        self.assertIsNone(err)
+        self.assertEqual(moved, 5)
+        self.assertGreater(captured_positions[r_color], captured_positions[r_lvl35])
+        self.assertGreater(captured_positions[r_lvl35], captured_positions[r_lvl5])
+        self.assertGreater(captured_positions[r_lvl5], captured_positions[r_game])
+        self.assertGreater(captured_positions[r_game], captured_positions[r_auto])
+        self.assertLess(captured_positions[r_color], guild.me.top_role.position)
+        self.assertTrue(is_color_hierarchy_valid(guild, saved_map))
+
+    async def test_assign_auto_member_role_and_welcome_hook(self):
+        db = AyakaDatabase()
+        db.pool = None
+        r_auto = _make_role(601, AUTO_MEMBER_ROLE["name"], 2)
+        guild, member = _make_guild_and_member(extra_roles=[r_auto])
+        member.bot = False
+        member.name = "NewTraveler"
+
+        # Chưa setup -> None
+        self.assertIsNone(await assign_auto_member_role(member, db=db))
+
+        await db.set_guild_role(str(guild.id), "auto_member", str(r_auto.id), "auto")
+        # Bot -> bỏ qua
+        bot_member = SimpleNamespace(id=99, bot=True, guild=guild, roles=[], add_roles=AsyncMock())
+        self.assertIsNone(await assign_auto_member_role(bot_member, db=db))
+        bot_member.add_roles.assert_not_called()
+
+        # Member thật -> nhận role
+        assigned = await assign_auto_member_role(member, db=db)
+        self.assertIs(assigned, r_auto)
+        self.assertIn(r_auto, member.roles)
+
+        # WelcomeCog.on_member_join gọi assign_auto_member_role và vẫn gửi thiệp chào
+        welcome_cog = object.__new__(WelcomeCog)
+        welcome_cog.send_welcome = AsyncMock()
+        with patch("cogs.role_cog.assign_auto_member_role", new_callable=AsyncMock) as mock_auto:
+            await welcome_cog.on_member_join(member)
+            mock_auto.assert_awaited_once_with(member)
+            welcome_cog.send_welcome.assert_awaited_once_with(member)
 
 
 if __name__ == "__main__":

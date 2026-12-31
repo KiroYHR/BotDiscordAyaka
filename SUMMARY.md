@@ -287,10 +287,10 @@
 
 - **Cơ Sở Dữ Liệu (`data/database.py`):** Thêm bảng `guild_roles` (bật RLS + fallback RAM) lưu mapping `(guild_id, role_key) → (role_id, role_type)` cùng 4 hàm `set_guild_role`, `get_guild_roles`, `delete_guild_role`, `clear_guild_roles`.
 - **Module Chia Role (`cogs/role_cog.py`, đăng ký trong `core/bot.py`):**
-  - 3 nhóm chuẩn: **5 Role Game** (`Genshin Impact`, `Honkai: Star Rail`, `Zenless Zone Zero`, `Minecraft`, `Nghe Nhạc`), **6 Role Màu Tên** (mỗi lúc chỉ đeo 1 màu + nút `Bỏ màu`), và **4 Role Danh Hiệu theo Level** (`Lv.5 / 10 / 20 / 35`).
-  - Kiểm tra an toàn quyền `Manage Roles` & thứ tự **Role Hierarchy** (`target.position < bot.top_role.position`), báo hướng dẫn tiếng Việt rõ ràng nếu thiếu quyền.
+  - 4 nhóm chuẩn (chống đè màu tự động): **6 Role Màu Tên** *(cao nhất, mỗi lúc chỉ đeo 1 màu + nút `Bỏ màu`)*, **4 Role Danh Hiệu theo Level** (`Lv.5 / 10 / 20 / 35`), **5 Role Game** *(trong suốt không tranh màu: `Genshin Impact`, `Honkai: Star Rail`, `Zenless Zone Zero`, `Minecraft`, `Nghe Nhạc`)*, và **Auto-Role `🌸 Nhà Lữ Hành`** tự gắn khi thành viên mới tham gia (`welcome_cog.py`).
+  - Kiểm tra an toàn quyền `Manage Roles`, thứ tự **Role Hierarchy** & tự sắp xếp lại bằng `arrange_managed_role_positions()` (`!rolesort` / tự chạy trong `!rolesetup`).
   - **Persistent Button Views** (`timeout=None`, đăng ký trong `cog_load()`) đảm bảo bảng nút bấm vẫn sống mượt sau khi Render restart.
-  - Lệnh: `!rolesetup [all|game|color|level]`, `!rolepanel [all|game|color]`, `!rolestatus`, `!myrole`, `!rolereset [all|game|color|level]`.
+  - Lệnh: `!rolesetup [all|game|color|level|auto]`, `!rolesort`, `!syncallroles`, `!rolepanel [all|game|color]`, `!rolestatus`, `!myrole`, `!rolereset [all|game|color|level|auto]`.
 - **Liên Kết Tự Động:**
   - `cogs/server_cog.py` (`poll_new_giftcodes`): tự tag đúng Role `@Genshin Impact` / `@Honkai: Star Rail` / `@Zenless Zone Zero` khi có Giftcode mới (nếu server đã bật).
   - `cogs/level_cog.py` (`on_message`): tự đồng bộ & thông báo Role danh hiệu mới khi thành viên đột phá mốc Level.

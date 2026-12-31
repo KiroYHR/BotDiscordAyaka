@@ -9,9 +9,10 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!remember <nội dung>`** (hoặc `!nho`), **`!memories`** (hoặc `!trinho`), **`!forget <ID|từ khóa>`** (hoặc `!quen`): Lưu, xem hoặc xóa trí nhớ dài hạn của Ayaka về cậu (đồng bộ Discord ↔ AIRI 3D).
 - **`!tempvoice [setup|off|status]`** (hoặc `!voicehub`): Quản lý kênh Hub tự tạo phòng thoại riêng (tự xóa khi trống).
 - **`!vname <tên>`**, **`!vlimit <số>`**, **`!vlock`**, **`!vunlock`**: Chủ phòng thoại tạm tự đổi tên, giới hạn người hoặc khóa/mở phòng.
-- **`!rolesetup [all|game|color|level]`** (hoặc `!setuprole`, `!taorole` — *cần quyền `Manage Roles`*): Tự động tạo/gắn Role Game (`Genshin`, `HSR`, `ZZZ`, `Minecraft`, `Nghe Nhạc` — tự tag khi có Giftcode mới), Role Màu tên & Role Danh hiệu theo Level (`5 / 10 / 20 / 35`).
+- **`!rolesetup [all|game|color|level|auto]`** (hoặc `!setuprole`, `!taorole` — *cần quyền `Manage Roles`*): Tự động tạo/gắn & xếp thứ tự Role chống đè màu (`Màu Tên > Level 35→5 > Game > 🌸 Nhà Lữ Hành`).
+- **`!rolesort`** (`!sapxeprole`) & **`!syncallroles`** (`!syncmembers`): Tự sắp lại thứ tự chống đè màu và gắn Auto-Role / đồng bộ Level cho toàn bộ thành viên hiện có.
 - **`!rolepanel [all|game|color]`** (hoặc `!bangrole`, `!chonrole`): Gửi bảng nút bấm Persistent để thành viên tự chọn/gỡ Role.
-- **`!rolestatus`** (`!xemrole`), **`!myrole`** (`!dongborole`), **`!rolereset [all|game|color|level]`**: Xem trạng thái quyền & Role, đồng bộ danh hiệu theo Level hoặc xóa liên kết DB (giữ nguyên Role gốc trong Discord).
+- **`!rolestatus`** (`!xemrole`), **`!myrole`** (`!dongborole`), **`!rolereset [all|game|color|level|auto]`**: Xem trạng thái quyền & thứ tự Role, đồng bộ danh hiệu theo Level hoặc xóa liên kết DB (giữ nguyên Role gốc trong Discord).
 - **Tag `@Kamisato Ayaka <câu hỏi>`** / DM: Trợ lý Hybrid Kamisato Ayaka (có lá chắn an toàn Priority-0, đọc live ngữ cảnh đa server, trả lời tự nhiên về Server & HoYoverse bằng Groq/Cloudflare miễn phí + nhớ lịch sử `chat_history` và tự fallback về bộ NLP nội bộ khi chưa gắn key).
 
 ## 🎵 2. Trình Phát Nhạc (Music)

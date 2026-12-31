@@ -1,9 +1,10 @@
 > **🏷️ Giai Đoạn 18 (Hoàn Thành): Hệ Thống Chia Role Discord Tự Động & Tùy Chọn (`cogs/role_cog.py`)**
 > - [x] Bảng `guild_roles` (PostgreSQL + RLS) lưu mapping Role theo từng server, hoàn toàn tùy chọn và fail-safe (kiểm tra quyền `Manage Roles` & thứ tự Role Hierarchy trước khi gán).
 > - [x] **Self-Role Game** (`Genshin Impact`, `Honkai: Star Rail`, `Zenless Zone Zero`, `Minecraft`, `Nghe Nhạc`) + tự động tag đúng `@Role` khi `ServerCog.poll_new_giftcodes()` phát hiện Giftcode mới.
-> - [x] **Self-Role Màu Tên** (6 màu chuẩn phong cách HoYoverse + nút `🧹 Bỏ màu`, mỗi lúc đeo duy nhất 1 màu).
+> - [x] **Self-Role Màu Tên** (6 màu chuẩn phong cách HoYoverse + nút `🧹 Bỏ màu`, mỗi lúc đeo duy nhất 1 màu; **tự xếp thứ tự `Màu > Level > Game > Auto` bằng `!rolesort`** & đặt màu mặc định trong suốt cho Role Game/Auto để không bao giờ bị đè màu).
+> - [x] **Auto-Role `🌸 Nhà Lữ Hành`** tự gắn cho thành viên mới (`WelcomeCog.on_member_join`) & đồng bộ hàng loạt thành viên cũ bằng **`!syncallroles`**.
 > - [x] **Role Danh Hiệu Theo Level** (mốc `Lv.5 / 10 / 20 / 35`), tự đồng bộ khi lên cấp trong `LevelCog.on_message` hoặc lệnh `!myrole`.
-> - [x] Persistent Button Views (`timeout=None`, đăng ký qua `RoleCog.cog_load()` để nút không bao giờ chết sau khi Render restart) + lệnh `!rolesetup`, `!rolepanel`, `!rolestatus`, `!myrole`, `!rolereset`.
+> - [x] Persistent Button Views (`timeout=None`, đăng ký qua `RoleCog.cog_load()` để nút không bao giờ chết sau khi Render restart) + lệnh `!rolesetup [all|game|color|level|auto]`, `!rolesort`, `!syncallroles`, `!rolepanel`, `!rolestatus`, `!myrole`, `!rolereset`.
 >
 > **🌟 Giai Đoạn 17 (Hoàn Thành): Hệ Sinh Thái Nâng Cao — Playlist/History/Favorites/Autoplay, Trí Nhớ Dài Hạn, Minecraft Bodyguard/Waypoints, Web Music & Thiện Cảm**
 > - [x] **Đợt 1 — Hệ thống List Nhạc & Fish Audio Failover (`cogs/music_cog.py`, `core/airi_actions.py`, `core/airi_bridge.py`):** Lazy-Queue cho link playlist & tìm list theo ca sĩ/chủ đề (`!playlist`, VD *"list nhạc của Đạt Ka"*), bảng `music_history` (`!history [play|top]`), bảng `music_favorites` (`!fav`, nút `❤️ Lưu`), chế độ **Autoplay/Radio** (`!autoplay`, nút `♾️ Radio`), lệnh `!queue`/`!shuffle`/`!loop`/`!volume`, mở rộng điều khiển giọng nói/Minecraft `discordMusic` lên **15 hành động**, và vá lỗi `HTTP 429` Fish Audio nhảy sang `s3-pro-free`.

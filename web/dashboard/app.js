@@ -49,9 +49,10 @@ const COMMANDS_CATALOG = [
     { cmd: '!stop', aliases: '!leave, !disconnect', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Dừng phát nhạc, xóa hàng đợi và rời khỏi kênh thoại.' },
     { cmd: '!lyrics', aliases: '!loibaihat', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tra cứu lời bài hát đang phát.' },
     { cmd: '!remember / !memories / !forget', aliases: '!nho, !trinho, !quen', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Lưu, xem hoặc xóa trí nhớ dài hạn của Ayaka về cậu (đồng bộ Discord ↔ AIRI 3D).' },
-    { cmd: '!rolesetup [all|game|color|level]', aliases: '!setuprole, !taorole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tự động tạo/gắn Role Game (tag Giftcode), Role Màu tên & Role Danh hiệu theo Level.' },
+    { cmd: '!rolesetup [all|game|color|level|auto]', aliases: '!setuprole, !taorole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tự tạo/gắn Role Màu (ưu tiên cao nhất), Level, Game (tag Giftcode) & Auto-Role thành viên mới.' },
+    { cmd: '!rolesort / !syncallroles', aliases: '!sapxeprole, !syncmembers', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tự xếp thứ tự chống đè màu và đồng bộ Role thành viên mới / Level cho cả server.' },
     { cmd: '!rolepanel [all|game|color]', aliases: '!bangrole, !chonrole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Gửi bảng nút bấm tự chọn Role Game & Màu tên (nút bền vững sau restart).' },
-    { cmd: '!rolestatus / !myrole / !rolereset', aliases: '!xemrole, !dongborole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Kiểm tra trạng thái quyền Role, đồng bộ danh hiệu theo Level hoặc gỡ liên kết DB.' },
+    { cmd: '!rolestatus / !myrole / !rolereset', aliases: '!xemrole, !dongborole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Kiểm tra trạng thái quyền & thứ tự Role, đồng bộ danh hiệu theo Level hoặc gỡ liên kết DB.' },
     { cmd: '!affection / !gift <mã>', aliases: '!thiencam, !tangqua', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Xem Độ Thiện Cảm với Ayaka và tặng quà bằng Nguyên Thạch.' },
 
     { cmd: '!gacha [1|10]', aliases: '!quay, !roll', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Cầu nguyện nhân vật đa vũ trụ (Genshin, HSR, ZZZ) với tỉ lệ L/SSR/SR/R.' },
