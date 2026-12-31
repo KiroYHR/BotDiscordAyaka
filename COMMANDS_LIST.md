@@ -69,6 +69,8 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!help`** (hoặc `!trogiup`, `!h`): Hiển thị menu hướng dẫn tương tác.
 - **`!testwelcome`** *(Chỉ chủ bot)*: Xem trước thiệp chào mừng thành viên mới tại kênh hiện tại.
 - **`!testalarm [6am|10pm|all]`** *(Chỉ chủ bot)*: Gửi thử bản tin cố định 06:00 sáng hoặc 22:00 tối vào `#bản-tin-hiệp-hội-yashiro`.
+- **`!newyear2027`** (`!tet2027`, `!giaothua` — *Chỉ Chủ Phòng Trà*): Xem đếm ngược & trạng thái sự kiện tự động phát **`+16.000 💎` (100 lượt gacha)** lúc **`00:00 01/01/2027` (UTC+7)**.
+- **`!grantall <số> [lý do]`** (`!phatqua`, `!tangtatca` — *Chỉ Chủ Phòng Trà*): Phát Nguyên Thạch thủ công cho toàn bộ thành viên thật trong server.
 - **`!checkcode`** *(Chỉ chủ bot)*: Quét kiểm tra Giftcode mới của cả 3 game (Genshin / HSR / ZZZ) ngay lập tức.
 
 ---

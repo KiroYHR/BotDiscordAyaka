@@ -315,6 +315,9 @@
 - **Huy Hiệu Thành Tựu Ngay Kế Bên Tên (`!nickbadge`, `!syncnicks`, `users.nick_badge_enabled`):**
   - Tự động gắn icon/danh hiệu (`🌱`/`⚔️`/`🌸`/`👑`) vào biệt danh Discord khi lên mốc Level (`cogs/level_cog.py`) hoặc đổi `!title`, giới hạn 32 ký tự, chống trùng lặp, cho phép từng người bật/tắt (`!nickbadge [icon|full|off]`) và xử lý mượt giới hạn Discord với Chủ server/Role cao hơn bot.
 
+- **Sự Kiện Giao Thừa 2027 (`cogs/sys_cog.py`, `data/database.py`):**
+  - Bảng `event_rewards` (PostgreSQL RLS) khóa phát quà 1 lần duy nhất; tự động phát **`+16.000 💎` (100 lượt gacha)** cho toàn bộ thành viên thật + user trong DB vào **`00:00 01/01/2027 (UTC+7)`** và gửi thông báo chúc mừng vào `#bản-tin-hiệp-hội-yashiro`. Kèm lệnh chủ bot **`!newyear2027`** & **`!grantall <số> [lý do]`**.
+
 ---
 
 ## 📁 Kiến Trúc Thư Mục Hiện Tại

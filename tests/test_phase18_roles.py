@@ -36,8 +36,10 @@ from cogs.role_cog import (
     validate_custom_title,
 )
 from cogs.server_cog import ServerCog
+from cogs.sys_cog import NEW_YEAR_2027_AMOUNT, NEW_YEAR_2027_EVENT_KEY, SysCog, VN_TZ
 from core import config
 from data.database import AyakaDatabase, SESSION_TTL_SECONDS, is_session_expired
+import datetime
 from data.shop_items import LEVEL_ACHIEVEMENTS, MAX_LEVEL, TITLE_CHANGE_PRICE, get_level_achievement
 from web.web_dashboard import WebDashboard
 
@@ -700,6 +702,64 @@ class TestPhase19SecurityPermissionsAndBadges(AioHTTPTestCase):
         ok_own, res_own = await sync_member_achievement_nick(mem_owner, 10, style="icon", db=db, force=True)
         self.assertFalse(ok_own)
         self.assertEqual(res_own, "owner:👑 Kiro")
+
+    async def test_new_year_2027_auto_drop_idempotent_and_grant_bulk(self):
+        db = AyakaDatabase()
+        db.pool = None
+        db._ram_users["db_old"] = {"user_id": "db_old", "level": 2, "exp": 100, "primogems": 500}
+
+        guild, _ = _make_guild_and_member()
+        guild.members = [
+            SimpleNamespace(id=777, bot=False),
+            SimpleNamespace(id=111, bot=False),
+            SimpleNamespace(id=999, bot=True),
+        ]
+        bot = SimpleNamespace(
+            user=SimpleNamespace(id=999, name="Kamisato Ayaka"),
+            guilds=[guild],
+        )
+        cog = object.__new__(SysCog)
+        cog.bot = bot
+        cog._new_year_2027_done = False
+        cog._new_year_lock = None
+        cog._send_guild_news_embed = AsyncMock(return_value=[{"guild": guild.name, "channel": "#news", "ok": True, "error": ""}])
+
+        # 1) Trước giao thừa -> không phát gì cả
+        before = datetime.datetime(2026, 12, 31, 23, 59, 59, tzinfo=VN_TZ)
+        self.assertIsNone(await cog._check_and_run_new_year_2027(now=before, db=db))
+        self.assertEqual(db._ram_users["db_old"]["primogems"], 500)
+        cog._send_guild_news_embed.assert_not_awaited()
+
+        # 2) Đúng 00:00 01/01/2027 -> phát 16.000 cho mọi thành viên thật + user DB, bỏ qua bot
+        midnight = datetime.datetime(2027, 1, 1, 0, 0, 0, tzinfo=VN_TZ)
+        res = await cog._check_and_run_new_year_2027(now=midnight, db=db)
+        self.assertTrue(res["distributed"])
+        self.assertEqual(res["recipient_count"], 3)  # 777, 111, db_old (loại bot 999)
+        self.assertEqual(db._ram_users["777"]["primogems"], NEW_YEAR_2027_AMOUNT)
+        self.assertEqual(db._ram_users["111"]["primogems"], NEW_YEAR_2027_AMOUNT)
+        self.assertEqual(db._ram_users["db_old"]["primogems"], 500 + NEW_YEAR_2027_AMOUNT)
+        self.assertNotIn("999", db._ram_users)
+        cog._send_guild_news_embed.assert_awaited_once()
+        status = await db.get_event_reward_status(NEW_YEAR_2027_EVENT_KEY)
+        self.assertEqual(status["recipient_count"], 3)
+
+        # 3) Giả lập restart bot lúc 00:05 -> không phát lại lần 2
+        cog_restart = object.__new__(SysCog)
+        cog_restart.bot = bot
+        cog_restart._new_year_2027_done = False
+        cog_restart._new_year_lock = None
+        cog_restart._send_guild_news_embed = AsyncMock()
+        after = datetime.datetime(2027, 1, 1, 0, 5, 0, tzinfo=VN_TZ)
+        res2 = await cog_restart._check_and_run_new_year_2027(now=after, db=db)
+        self.assertTrue(res2["already_done"])
+        self.assertEqual(db._ram_users["777"]["primogems"], NEW_YEAR_2027_AMOUNT)
+        cog_restart._send_guild_news_embed.assert_not_awaited()
+
+        # 4) grant_primogems_bulk cộng dồn chuẩn
+        cnt = await db.grant_primogems_bulk(["777", "111", "777"], 1000)
+        self.assertEqual(cnt, 2)
+        self.assertEqual(db._ram_users["777"]["primogems"], NEW_YEAR_2027_AMOUNT + 1000)
+        self.assertEqual(db._ram_users["111"]["primogems"], NEW_YEAR_2027_AMOUNT + 1000)
 
 
 if __name__ == "__main__":

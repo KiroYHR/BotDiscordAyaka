@@ -77,6 +77,7 @@ class AyakaDatabase:
         self._ram_affection: dict[str, int] = {}
         self._ram_guild_roles: dict[str, dict[str, dict[str, str]]] = {}
         self._ram_users: dict[str, dict[str, Any]] = {}
+        self._ram_event_rewards: dict[str, dict[str, Any]] = {}
 
     async def init_db(self):
         """Khởi tạo database và các bảng nếu chưa có."""
@@ -286,6 +287,16 @@ class AyakaDatabase:
                     )
                 ''')
 
+                # Bảng Khóa Sự Kiện Phát Quà Toàn Server (Chống phát trùng khi restart)
+                await db.execute('''
+                    CREATE TABLE IF NOT EXISTS event_rewards (
+                        event_key TEXT PRIMARY KEY,
+                        amount INTEGER NOT NULL,
+                        recipient_count INTEGER DEFAULT 0,
+                        distributed_at REAL NOT NULL
+                    )
+                ''')
+
                 # Bật Row-Level Security (RLS) để khóa truy cập công khai qua Supabase API
                 for table in (
                     "users",
@@ -303,6 +314,7 @@ class AyakaDatabase:
                     "music_favorites",
                     "user_memories",
                     "guild_roles",
+                    "event_rewards",
                 ):
                     try:
                         await db.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
@@ -781,6 +793,144 @@ class AyakaDatabase:
         except Exception as e:
             logger.error(f"Lỗi set_nick_badge_enabled: {e}")
             return False
+
+    async def get_event_reward_status(self, event_key: str) -> Optional[dict[str, Any]]:
+        """Kiểm tra trạng thái 1 sự kiện phát quà toàn server đã được phát hay chưa."""
+        key = str(event_key or "").strip()
+        if not key:
+            return None
+        if not self.pool:
+            row = self._ram_event_rewards.get(key)
+            return dict(row) if row else None
+        try:
+            async with self.pool.acquire() as db:
+                row = await db.fetchrow(
+                    'SELECT event_key, amount, recipient_count, distributed_at FROM event_rewards WHERE event_key = $1',
+                    key,
+                )
+                return dict(row) if row else None
+        except Exception as e:
+            logger.error(f"Lỗi get_event_reward_status: {e}")
+            return None
+
+    async def distribute_event_primogems_once(
+        self,
+        event_key: str,
+        user_ids: list[str],
+        amount: int,
+        include_existing_db_users: bool = True,
+        exclude_user_ids: Optional[set[str]] = None,
+    ) -> dict[str, Any]:
+        """Phát Nguyên Thạch toàn server đúng 1 lần duy nhất (khóa nguyên tử qua bảng event_rewards)."""
+        key = str(event_key or "").strip()
+        amt = int(amount)
+        if not key or amt <= 0:
+            return {"distributed": False, "already_done": False, "recipient_count": 0, "amount": amt}
+
+        excluded = {str(x).strip() for x in (exclude_user_ids or set()) if str(x).strip()}
+
+        if not self.pool:
+            if key in self._ram_event_rewards:
+                return {
+                    "distributed": False,
+                    "already_done": True,
+                    "recipient_count": int(self._ram_event_rewards[key].get("recipient_count", 0)),
+                    "amount": amt,
+                }
+            targets = {str(u).strip() for u in user_ids if str(u).strip()}
+            if include_existing_db_users:
+                targets |= set(self._ram_users.keys())
+            targets -= excluded
+            for uid in sorted(targets):
+                u = self._ram_users.setdefault(uid, {"user_id": uid, "level": 1, "exp": 0, "primogems": 0})
+                u["primogems"] = int(u.get("primogems") or 0) + amt
+            self._ram_event_rewards[key] = {
+                "event_key": key,
+                "amount": amt,
+                "recipient_count": len(targets),
+                "distributed_at": time.time(),
+            }
+            return {"distributed": True, "already_done": False, "recipient_count": len(targets), "amount": amt}
+
+        try:
+            async with self.pool.acquire() as db:
+                async with db.transaction():
+                    claimed = await db.fetchval(
+                        '''
+                        INSERT INTO event_rewards (event_key, amount, recipient_count, distributed_at)
+                        VALUES ($1, $2, 0, EXTRACT(EPOCH FROM NOW()))
+                        ON CONFLICT (event_key) DO NOTHING
+                        RETURNING event_key
+                        ''',
+                        key,
+                        amt,
+                    )
+                    if not claimed:
+                        existing_cnt = await db.fetchval(
+                            'SELECT recipient_count FROM event_rewards WHERE event_key = $1',
+                            key,
+                        )
+                        return {
+                            "distributed": False,
+                            "already_done": True,
+                            "recipient_count": int(existing_cnt or 0),
+                            "amount": amt,
+                        }
+
+                    targets = {str(u).strip() for u in user_ids if str(u).strip()}
+                    if include_existing_db_users:
+                        rows = await db.fetch('SELECT user_id FROM users')
+                        targets |= {str(r["user_id"]).strip() for r in rows if r["user_id"]}
+                    targets -= excluded
+
+                    for uid in sorted(targets):
+                        await db.execute(
+                            '''
+                            INSERT INTO users (user_id, primogems)
+                            VALUES ($1, $2)
+                            ON CONFLICT (user_id) DO UPDATE SET primogems = users.primogems + EXCLUDED.primogems
+                            ''',
+                            uid,
+                            amt,
+                        )
+                    await db.execute(
+                        'UPDATE event_rewards SET recipient_count = $1 WHERE event_key = $2',
+                        len(targets),
+                        key,
+                    )
+                    return {"distributed": True, "already_done": False, "recipient_count": len(targets), "amount": amt}
+        except Exception as e:
+            logger.error(f"Lỗi distribute_event_primogems_once ({key}): {e}")
+            return {"distributed": False, "already_done": False, "recipient_count": 0, "amount": amt, "error": str(e)}
+
+    async def grant_primogems_bulk(self, user_ids: list[str], amount: int) -> int:
+        """Cộng Nguyên Thạch hàng loạt cho danh sách thành viên (dùng cho lệnh chủ bot !grantall)."""
+        amt = int(amount)
+        targets = sorted({str(u).strip() for u in user_ids if str(u).strip()})
+        if amt <= 0 or not targets:
+            return 0
+        if not self.pool:
+            for uid in targets:
+                u = self._ram_users.setdefault(uid, {"user_id": uid, "level": 1, "exp": 0, "primogems": 0})
+                u["primogems"] = int(u.get("primogems") or 0) + amt
+            return len(targets)
+        try:
+            async with self.pool.acquire() as db:
+                async with db.transaction():
+                    for uid in targets:
+                        await db.execute(
+                            '''
+                            INSERT INTO users (user_id, primogems)
+                            VALUES ($1, $2)
+                            ON CONFLICT (user_id) DO UPDATE SET primogems = users.primogems + EXCLUDED.primogems
+                            ''',
+                            uid,
+                            amt,
+                        )
+            return len(targets)
+        except Exception as e:
+            logger.error(f"Lỗi grant_primogems_bulk: {e}")
+            return 0
 
     async def claim_daily(self, user_id: str) -> dict[str, Any]:
         """Thực hiện điểm danh hàng ngày nhận Nguyên Thạch và duy trì chuỗi."""

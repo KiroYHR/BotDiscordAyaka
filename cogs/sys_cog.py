@@ -21,6 +21,11 @@ VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 WEATHER_CACHE_TTL_SEC = 10800.0  # 3 giờ
 MET_NO_USER_AGENT = f"AyakaDiscordBot/1.0 ({config.WEB_BASE_URL})"
 
+NEW_YEAR_2027_EVENT_KEY = "new_year_2027_16000"
+NEW_YEAR_2027_AMOUNT = 16000
+NEW_YEAR_2027_START = datetime.datetime(2027, 1, 1, 0, 0, 0, tzinfo=VN_TZ)
+NEW_YEAR_2027_END = datetime.datetime(2027, 1, 3, 0, 0, 0, tzinfo=VN_TZ)
+
 
 def find_news_channel(guild: Optional[discord.Guild]) -> Optional[discord.TextChannel]:
     """Tìm kênh bản tin ưu tiên #bản-tin-hiệp-hội-yashiro (kể cả có emoji/prefix) -> fallback system_channel."""
@@ -100,15 +105,91 @@ class SysCog(commands.Cog):
         self.bot = bot
         self._last_checked_key = ""
         self._weather_cache: dict[str, tuple[float, str]] = {}
+        self._new_year_2027_done = False
+        self._new_year_lock = asyncio.Lock()
         self.daily_greeting.start()
         
     def cog_unload(self):
         self.daily_greeting.cancel()
 
+    def _collect_human_recipient_ids(self) -> tuple[list[str], set[str]]:
+        """Thu thập danh sách ID thành viên thật (loại trừ toàn bộ bot) trong tất cả server."""
+        human_ids: set[str] = set()
+        bot_ids: set[str] = set()
+        bot_user = getattr(self.bot, "user", None)
+        if bot_user is not None and getattr(bot_user, "id", None) is not None:
+            bot_ids.add(str(bot_user.id))
+        for guild in getattr(self.bot, "guilds", None) or []:
+            for member in getattr(guild, "members", None) or []:
+                mid = str(getattr(member, "id", "") or "").strip()
+                if not mid:
+                    continue
+                if getattr(member, "bot", False):
+                    bot_ids.add(mid)
+                else:
+                    human_ids.add(mid)
+        human_ids -= bot_ids
+        return sorted(human_ids), bot_ids
+
+    async def _check_and_run_new_year_2027(
+        self,
+        now: Optional[datetime.datetime] = None,
+        db: Any = None,
+    ) -> Optional[dict[str, Any]]:
+        """Tự động phát lì xì Giao Thừa 2027 (+16,000 💎 = 100 lượt gacha) đúng 1 lần duy nhất lúc 00:00 01/01/2027 (UTC+7)."""
+        now_vn = now if now is not None else datetime.datetime.now(VN_TZ)
+        if getattr(self, "_new_year_2027_done", False):
+            return None
+        if now_vn < NEW_YEAR_2027_START or now_vn >= NEW_YEAR_2027_END:
+            return None
+
+        lock = getattr(self, "_new_year_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._new_year_lock = lock
+
+        active_db = db if db is not None else db_manager
+        async with lock:
+            if getattr(self, "_new_year_2027_done", False):
+                return None
+            human_ids, bot_ids = self._collect_human_recipient_ids()
+            res = await active_db.distribute_event_primogems_once(
+                NEW_YEAR_2027_EVENT_KEY,
+                human_ids,
+                NEW_YEAR_2027_AMOUNT,
+                include_existing_db_users=True,
+                exclude_user_ids=bot_ids,
+            )
+            if res.get("already_done"):
+                self._new_year_2027_done = True
+                return res
+            if res.get("distributed"):
+                self._new_year_2027_done = True
+                embed = discord.Embed(
+                    title="🎆 Chúc Mừng Năm Mới 2027 — Lì Xì Giao Thừa Hiệp Hội Yashiro!",
+                    description=(
+                        "Khoảnh khắc **00:00 ngày 01/01/2027** đã điểm! Chúc toàn thể các Nhà Lữ Hành một năm mới **bình an, rực rỡ và nổ vàng liên tục**! 🌸❄️\n\n"
+                        f"🎁 Ayaka đã tự động gửi tặng **`+{NEW_YEAR_2027_AMOUNT:,} 💎 Nguyên Thạch`** "
+                        f"*(tương đương **100 lượt Cầu Nguyện `!gacha 10`** — đủ chạm bảo hiểm SSR!)* "
+                        f"tới toàn bộ **{res['recipient_count']}** thành viên.\n\n"
+                        f"• Thử vận may đầu năm ngay bằng **`!gacha 10`**, ghé **`!shop`**, hoặc mở [Web Dashboard]({config.WEB_BASE_URL}) nhé!"
+                    ),
+                    color=0xF2C666,
+                )
+                embed.set_footer(text="Quà Giao Thừa 00:00 01/01/2027 • Tự động phát 1 lần duy nhất bởi Kamisato Ayaka 🌸")
+                await self._send_guild_news_embed(embed, "New Year 2027 Gift")
+                return res
+            return res
+
     @tasks.loop(seconds=20)
     async def daily_greeting(self):
         try:
             now = datetime.datetime.now(VN_TZ)
+
+            # Kiểm tra phát lì xì Giao Thừa 2027 (chạy trước guard trùng phút để phát đúng giây giao thừa)
+            if not getattr(self, "_new_year_2027_done", False) and NEW_YEAR_2027_START <= now < NEW_YEAR_2027_END:
+                asyncio.create_task(self._check_and_run_new_year_2027(now))
+
             current_time_str = now.strftime("%H:%M")
             current_date_str = now.strftime("%d/%m/%Y")
 
@@ -517,6 +598,73 @@ class SysCog(commands.Cog):
         if isinstance(error, commands.NotOwner):
             await ctx.reply("🌸 Lệnh `!testalarm` chỉ dành riêng cho chủ sở hữu bot thôi cậu nhé!")
 
+    async def _is_sys_owner(self, ctx: commands.Context) -> bool:
+        from core.airi_actions import is_unified_owner
+
+        if is_unified_owner(str(ctx.author.id), self.bot, ctx.guild) or await self.bot.is_owner(ctx.author):
+            return True
+        await ctx.reply("🌸 Lệnh này chỉ dành riêng cho **👑 Chủ Phòng Trà** thôi cậu nhé!")
+        return False
+
+    @commands.command(name="newyear2027", aliases=["tet2027", "giaothua"])
+    async def new_year_2027_status(self, ctx: commands.Context):
+        """[Chỉ Chủ Phòng Trà] Kiểm tra đếm ngược & trạng thái sự kiện lì xì 16.000 💎 Giao Thừa 2027."""
+        if not await self._is_sys_owner(ctx):
+            return
+        now = datetime.datetime.now(VN_TZ)
+        status = await db_manager.get_event_reward_status(NEW_YEAR_2027_EVENT_KEY)
+        human_ids, _ = self._collect_human_recipient_ids()
+        if status:
+            state_txt = f"✅ **Đã phát thành công** cho **{int(status.get('recipient_count') or 0)}** thành viên (`+{int(status.get('amount') or NEW_YEAR_2027_AMOUNT):,} 💎/người`)."
+        elif now < NEW_YEAR_2027_START:
+            remain = max(0, int((NEW_YEAR_2027_START - now).total_seconds()))
+            hh, rem = divmod(remain, 3600)
+            mm, ss = divmod(rem, 60)
+            state_txt = f"⏳ **Đang chờ đến `00:00 01/01/2027`** (còn **{hh}g {mm}p {ss}s**)."
+        else:
+            state_txt = "⚡ **Đã đến giờ phát quà** — hệ thống sẽ tự xử lý trong vòng 20 giây."
+
+        targets = [f"#{ch.name} ({g.name})" for g in self.bot.guilds if (ch := find_news_channel(g))]
+        embed = discord.Embed(
+            title="🎆 Trạng Thái Lì Xì Giao Thừa 2027",
+            description=(
+                f"**Giờ bot hiện tại (UTC+7):** `{now.strftime('%H:%M:%S %d/%m/%Y')}`\n"
+                f"**Phần thưởng:** **`+{NEW_YEAR_2027_AMOUNT:,} 💎 Nguyên Thạch`** *(100 lượt gacha)*\n"
+                f"**Trạng thái:** {state_txt}\n"
+                f"**Thành viên trong server (không tính bot):** **{len(human_ids)}** *(+ toàn bộ user đã có trong DB)*\n"
+                f"**Kênh thông báo:** {', '.join(targets) if targets else 'Chưa tìm thấy kênh bản tin'}"
+            ),
+            color=0xF2C666,
+        )
+        embed.set_footer(text="Khóa chống phát trùng: event_rewards (PostgreSQL RLS)")
+        await ctx.reply(embed=embed)
+
+    @commands.command(name="grantall", aliases=["phatqua", "tangtatca"])
+    async def grant_all_members(self, ctx: commands.Context, amount: int = 0, *, reason: str = "Quà từ Chủ Phòng Trà"):
+        """[Chỉ Chủ Phòng Trà] Phát Nguyên Thạch thủ công cho toàn bộ thành viên (không tính bot) trong server."""
+        if not await self._is_sys_owner(ctx):
+            return
+        if not ctx.guild:
+            await ctx.reply("🌸 Lệnh này chỉ dùng trong máy chủ Discord thôi cậu nhé!")
+            return
+        if amount < 1 or amount > 100000:
+            await ctx.reply("💎 Cách dùng: `!grantall <1–100000> [lý do]` (vd: `!grantall 1600 Mừng năm mới`).")
+            return
+        recipients = sorted({str(m.id) for m in getattr(ctx.guild, "members", []) if not getattr(m, "bot", False)})
+        if not recipients:
+            await ctx.reply("⚠️ Không tìm thấy thành viên nào để phát quà.")
+            return
+        granted = await db_manager.grant_primogems_bulk(recipients, amount)
+        embed = discord.Embed(
+            title="🎁 Phát Nguyên Thạch Toàn Server Thành Công!",
+            description=(
+                f"Đã cộng **`+{amount:,} 💎 Nguyên Thạch`** cho **{granted}** thành viên *(không tính bot)*.\n"
+                f"**Lý do:** {reason.strip()[:120]}"
+            ),
+            color=0x7ED6A8,
+        )
+        await ctx.reply(embed=embed)
+
     @daily_greeting.before_loop
     async def before_daily_greeting(self):
         await self.bot.wait_until_ready()
@@ -649,6 +797,7 @@ class HelpSelect(discord.ui.Select):
             embed.description = (
                 "• `!ping`: Xem độ trễ kết nối.\n"
                 "• `!sysinfo`, `!hardware`, `!status`: Trạng thái máy chủ Host.\n"
+                "• `!newyear2027` / `!grantall <số> [lý do]` *(Chủ)*: Kiểm tra lịch lì xì Giao Thừa 2027 & phát quà toàn server.\n"
                 "• `!help` (`!trogiup`, `!h`): Hiển thị bảng hướng dẫn này."
             )
             
