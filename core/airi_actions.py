@@ -250,6 +250,57 @@ def _clean_music_query(raw_query: str) -> str:
     return q.strip(" .,!?")
 
 
+def _is_announcement_channel_name(name: str) -> bool:
+    norm = strip_accents(name or "")
+    return any(tok in norm for tok in ("ban tin", "hiep hoi yashiro", "code game", "thong bao"))
+
+
+def _pick_music_panel_channel(
+    guild: Any,
+    target_voice_channel: Any,
+    music_cog: Any,
+    default_ch_id: int = 0,
+) -> Optional[Any]:
+    """Chọn kênh gửi bảng điều khiển nhạc: ưu tiên chat ngay trong kênh thoại đang ở, tránh #bản-tin-hiệp-hội-yashiro."""
+    me = getattr(guild, "me", None)
+
+    def _can_send(ch: Any) -> bool:
+        if ch is None or not callable(getattr(ch, "send", None)):
+            return False
+        perms_fn = getattr(ch, "permissions_for", None)
+        if me is not None and callable(perms_fn):
+            perms = perms_fn(me)
+            if not getattr(perms, "send_messages", True) or not getattr(perms, "view_channel", True):
+                return False
+        return True
+
+    # 1) Ưu tiên cao nhất: khung chat tích hợp ngay trong kênh thoại thành viên đang ngồi
+    if _can_send(target_voice_channel):
+        return target_voice_channel
+
+    # 2) Giữ kênh text nhạc trước đó nếu KHÔNG phải kênh thông báo/bản tin
+    prev = (getattr(music_cog, "last_text_channel", None) or {}).get(guild.id)
+    if _can_send(prev) and not _is_announcement_channel_name(getattr(prev, "name", "")):
+        return prev
+
+    # 3) Tìm kênh text thường (ưu tiên #chat / #nhac / #music), tránh #bản-tin và #code-game
+    candidates = [
+        ch for ch in (getattr(guild, "text_channels", None) or [])
+        if _can_send(ch) and not _is_announcement_channel_name(getattr(ch, "name", ""))
+    ]
+    for preferred in ("music", "nhac", "chat", "chung"):
+        for ch in candidates:
+            if preferred in strip_accents(getattr(ch, "name", "")):
+                return ch
+    if candidates:
+        return candidates[0]
+
+    # 4) Fallback cuối cùng
+    if default_ch_id and callable(getattr(guild, "get_channel", None)):
+        return guild.get_channel(int(default_ch_id))
+    return None
+
+
 async def _ensure_owner_voice(
     bot: Any,
     owner_ctx: dict[str, Any],
@@ -284,11 +335,10 @@ async def _ensure_owner_voice(
         logger.warning(f"Lỗi kết nối voice Discord từ AIRI 3D: {exc}")
         return guild, music_cog, None, f"Ayaka chưa vào được kênh thoại **{target_channel.name}** lúc này: {str(exc)[:80]}"
 
-    default_ch_id = owner_ctx.get("default_channel_id") or 0
-    if default_ch_id and callable(getattr(guild, "get_channel", None)):
-        text_ch = guild.get_channel(int(default_ch_id))
-        if text_ch is not None and hasattr(music_cog, "last_text_channel"):
-            music_cog.last_text_channel[guild.id] = text_ch
+    if hasattr(music_cog, "last_text_channel"):
+        panel_ch = _pick_music_panel_channel(guild, target_channel, music_cog, owner_ctx.get("default_channel_id") or 0)
+        if panel_ch is not None:
+            music_cog.last_text_channel[guild.id] = panel_ch
 
     return guild, music_cog, target_channel, None
 

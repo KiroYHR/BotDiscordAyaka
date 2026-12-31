@@ -1587,13 +1587,22 @@ class MusicCog(commands.Cog):
 
         old_msg = self.player_messages.get(guild_id)
         if old_msg:
-            try:
-                await old_msg.edit(embed=embed, view=view)
-                return
-            except discord.NotFound:
-                pass
-            except Exception as e:
-                logger.error(f"Lỗi edit player: {e}")
+            old_ch_id = getattr(getattr(old_msg, "channel", None), "id", None)
+            cur_ch_id = getattr(channel, "id", None)
+            if old_ch_id is not None and cur_ch_id is not None and old_ch_id != cur_ch_id:
+                try:
+                    await old_msg.delete()
+                except Exception:
+                    pass
+                self.player_messages.pop(guild_id, None)
+            else:
+                try:
+                    await old_msg.edit(embed=embed, view=view)
+                    return
+                except discord.NotFound:
+                    pass
+                except Exception as e:
+                    logger.error(f"Lỗi edit player: {e}")
 
         new_msg = await channel.send(embed=embed, view=view)
         self.player_messages[guild_id] = new_msg

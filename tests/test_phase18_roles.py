@@ -38,6 +38,7 @@ from cogs.role_cog import (
 from cogs.server_cog import ServerCog
 from cogs.sys_cog import NEW_YEAR_2027_AMOUNT, NEW_YEAR_2027_EVENT_KEY, SysCog, VN_TZ
 from core import config
+from core.airi_actions import control_discord_music
 from data.database import AyakaDatabase, SESSION_TTL_SECONDS, is_session_expired
 import datetime
 from data.shop_items import LEVEL_ACHIEVEMENTS, MAX_LEVEL, TITLE_CHANGE_PRICE, get_level_achievement
@@ -766,6 +767,76 @@ class TestPhase19SecurityPermissionsAndBadges(AioHTTPTestCase):
         self.assertEqual(cnt, 2)
         self.assertEqual(db._ram_users["777"]["primogems"], NEW_YEAR_2027_AMOUNT + 1000)
         self.assertEqual(db._ram_users["111"]["primogems"], NEW_YEAR_2027_AMOUNT + 1000)
+
+    async def test_remote_music_panel_routes_to_active_voice_channel(self):
+        news_ch = SimpleNamespace(
+            id=10,
+            name="bản-tin-hiệp-hội-yashiro",
+            send=AsyncMock(),
+            permissions_for=lambda _: SimpleNamespace(send_messages=True, view_channel=True),
+        )
+        chat_ch = SimpleNamespace(
+            id=11,
+            name="chat",
+            send=AsyncMock(),
+            permissions_for=lambda _: SimpleNamespace(send_messages=True, view_channel=True),
+        )
+        fake_vc = SimpleNamespace(is_playing=lambda: False, is_paused=lambda: False, move_to=AsyncMock())
+        mc_voice_ch = SimpleNamespace(
+            id=20,
+            name="⛏️ Minecraft",
+            send=AsyncMock(),
+            connect=AsyncMock(return_value=fake_vc),
+            permissions_for=lambda _: SimpleNamespace(send_messages=True, view_channel=True),
+        )
+        locked_voice_ch = SimpleNamespace(
+            id=21,
+            name="🔇 Treo Máy",
+            send=AsyncMock(),
+            connect=AsyncMock(return_value=fake_vc),
+            permissions_for=lambda _: SimpleNamespace(send_messages=False, view_channel=True),
+        )
+
+        guild, owner = _make_guild_and_member()
+        guild.voice_client = None
+        guild.text_channels = [news_ch, chat_ch]
+        guild.get_channel = lambda cid: news_ch if int(cid) == 10 else (chat_ch if int(cid) == 11 else None)
+        owner.mention = "<@777>"
+        owner.voice = SimpleNamespace(channel=mc_voice_ch)
+
+        music_cog = SimpleNamespace(
+            last_text_channel={guild.id: news_ch},
+            is_playing={},
+            get_queue=lambda gid: [],
+            extract_info=AsyncMock(return_value={"title": "Sweden - C418"}),
+            is_playlist_url=lambda q: False,
+            _async_play_next=AsyncMock(),
+            update_player_message=AsyncMock(),
+        )
+        bot = SimpleNamespace(
+            guilds=[guild],
+            get_cog=lambda name: music_cog if name == "MusicCog" else None,
+            loop=SimpleNamespace(create_task=lambda coro: coro.close()),
+        )
+        owner_ctx = {
+            "guild": guild,
+            "owner_id": "777",
+            "owner_member": owner,
+            "owner_name": "Kiro",
+            "default_channel_id": 10,
+        }
+
+        # 1) Voice channel cho phép chat -> gửi bảng điều khiển vào thẳng "⛏️ Minecraft"
+        ok, _ = await control_discord_music("play", "Sweden C418", bot, owner_ctx)
+        self.assertTrue(ok)
+        self.assertIs(music_cog.last_text_channel[guild.id], mc_voice_ch)
+
+        # 2) Voice channel khóa chat -> fallback sang #chat (tuyệt đối không gửi vào #bản-tin-hiệp-hội-yashiro)
+        owner.voice = SimpleNamespace(channel=locked_voice_ch)
+        music_cog.last_text_channel[guild.id] = news_ch
+        ok2, _ = await control_discord_music("play", "Sweden C418", bot, owner_ctx)
+        self.assertTrue(ok2)
+        self.assertIs(music_cog.last_text_channel[guild.id], chat_ch)
 
 
 if __name__ == "__main__":
