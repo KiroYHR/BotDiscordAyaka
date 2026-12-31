@@ -9,8 +9,10 @@ import pytz
 
 from data.shop_items import (
     AYAKA_GIFTS,
+    MAX_LEVEL,
     SHOP_CATALOG,
     SHOP_PETS,
+    TITLE_CHANGE_PRICE,
     WEB_CHARACTER_THEMES,
     get_affection_tier,
 )
@@ -58,6 +60,7 @@ class AyakaDatabase:
         self._ram_memory_seq: int = 0
         self._ram_affection: dict[str, int] = {}
         self._ram_guild_roles: dict[str, dict[str, dict[str, str]]] = {}
+        self._ram_users: dict[str, dict[str, Any]] = {}
 
     async def init_db(self):
         """Khởi tạo database và các bảng nếu chưa có."""
@@ -101,6 +104,8 @@ class AyakaDatabase:
                     await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS rank_theme TEXT DEFAULT 'ayaka'")
                     await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS equipped_pet TEXT DEFAULT ''")
                     await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_display_name TEXT DEFAULT ''")
+                    await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_title TEXT DEFAULT ''")
+                    await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_title_role_id TEXT DEFAULT ''")
                 except Exception as e:
                     logger.warning(f"Lỗi khi Alter Table users (có thể đã tồn tại): {e}")
                 
@@ -530,55 +535,207 @@ class AyakaDatabase:
 
     # --- Các hàm cho Hệ thống Level (EXP) ---
     async def add_exp(self, user_id: str, amount: int) -> dict:
-        """Cộng EXP cho user. Trả về dict chứa thông tin level up nếu có."""
+        """Cộng EXP cho user (kẹp trần MAX_LEVEL = 10). Trả về dict thông tin level up nếu có."""
         user_id = str(user_id)
-        if not self.pool: return {"leveled_up": False, "new_level": 1, "exp": 0}
-        
+        if not self.pool:
+            return {"leveled_up": False, "new_level": 1, "exp": 0, "is_max_level": False}
+
         async with self.pool.acquire() as db:
-            # Lấy thông tin hiện tại
             row = await db.fetchrow('SELECT exp, level FROM users WHERE user_id = $1', user_id)
-            
+
             if row is None:
                 exp = amount
                 level = 1
                 await db.execute('INSERT INTO users (user_id, exp, level) VALUES ($1, $2, $3)', user_id, exp, level)
             else:
-                exp = row['exp'] + amount
-                level = row['level']
+                exp = int(row['exp'] or 0) + amount
+                level = int(row['level'] or 1)
                 await db.execute('UPDATE users SET exp = $1 WHERE user_id = $2', exp, user_id)
-            
-            # Tính level mới: mỗi cấp cộng thêm 50 EXP (1->2: 100, 2->3: 150, ...)
-            new_level = math.floor((-1 + math.sqrt(9 + 0.16 * exp)) / 2)
+
+            # Tính level mới theo đường cong cũ, kẹp trần tối đa MAX_LEVEL (10)
+            raw_level = max(1, math.floor((-1 + math.sqrt(9 + 0.16 * exp)) / 2))
+            new_level = min(MAX_LEVEL, raw_level)
             leveled_up = False
-            
-            if new_level > level:
+
+            if new_level != level:
                 await db.execute('UPDATE users SET level = $1 WHERE user_id = $2', new_level, user_id)
-                leveled_up = True
-                
+                leveled_up = new_level > level
+
             return {
                 "leveled_up": leveled_up,
                 "new_level": new_level,
-                "exp": exp
+                "exp": exp,
+                "is_max_level": new_level >= MAX_LEVEL,
             }
 
     async def get_user_stats(self, user_id: str):
-        """Lấy thông tin cấp độ của user."""
-        if not self.pool: return {"exp": 0, "level": 1}
+        """Lấy thông tin cấp độ của user (kẹp trần MAX_LEVEL)."""
+        if not self.pool:
+            u = self._ram_users.get(str(user_id))
+            if u:
+                return {"exp": int(u.get("exp") or 0), "level": min(MAX_LEVEL, int(u.get("level") or 1))}
+            return {"exp": 0, "level": 1}
         async with self.pool.acquire() as db:
             row = await db.fetchrow('SELECT exp, level FROM users WHERE user_id = $1', str(user_id))
             if row:
-                return {"exp": row['exp'], "level": row['level']}
+                return {"exp": int(row['exp'] or 0), "level": min(MAX_LEVEL, int(row['level'] or 1))}
             return {"exp": 0, "level": 1}
 
     async def get_user_profile(self, user_id: str) -> Optional[dict[str, Any]]:
-        """Lấy toàn bộ profile user cho Web Dashboard."""
+        """Lấy toàn bộ profile user cho Web Dashboard & Discord (kẹp trần MAX_LEVEL)."""
         user_id = str(user_id)
-        if not self.pool: return None
+        if not self.pool:
+            u = self._ram_users.get(user_id)
+            if not u:
+                return None
+            out = dict(u)
+            out["level"] = min(MAX_LEVEL, max(1, int(out.get("level") or 1)))
+            return out
         async with self.pool.acquire() as db:
             row = await db.fetchrow('SELECT * FROM users WHERE user_id = $1', user_id)
             if row:
-                return dict(row)
+                out = dict(row)
+                out["level"] = min(MAX_LEVEL, max(1, int(out.get("level") or 1)))
+                return out
             return None
+
+    async def consume_title_change_and_save(
+        self,
+        user_id: str,
+        new_title: str,
+        role_id: str = "",
+    ) -> dict[str, Any]:
+        """Đổi Danh Hiệu riêng: miễn phí khi đạt MAX_LEVEL (10), ngược lại tốn 1 title_ticket hoặc 1.600 💎."""
+        uid = str(user_id or "").strip()
+        clean_title = " ".join(str(new_title or "").strip().split())[:32]
+        if not uid or not clean_title:
+            return {"success": False, "msg": "Danh hiệu không hợp lệ."}
+
+        if not self.pool:
+            u = self._ram_users.setdefault(uid, {
+                "user_id": uid,
+                "level": 1,
+                "exp": 0,
+                "primogems": 0,
+                "title_tickets": 0,
+                "custom_title": "",
+                "custom_title_role_id": "",
+            })
+            lvl = min(MAX_LEVEL, max(1, int(u.get("level") or 1)))
+            prev_role_id = str(u.get("custom_title_role_id") or "")
+            if lvl >= MAX_LEVEL:
+                cost_mode = "max_level_free"
+            elif int(u.get("title_tickets") or 0) > 0:
+                u["title_tickets"] = int(u["title_tickets"]) - 1
+                cost_mode = "ticket"
+            elif int(u.get("primogems") or 0) >= TITLE_CHANGE_PRICE:
+                u["primogems"] = int(u["primogems"]) - TITLE_CHANGE_PRICE
+                cost_mode = "primogems"
+            else:
+                return {
+                    "success": False,
+                    "msg": (
+                        f"Cậu cần đạt **Cấp {MAX_LEVEL} 👑** (đổi miễn phí), có **1 Vé Đổi Danh Hiệu (`title_ticket`)**, "
+                        f"hoặc **{TITLE_CHANGE_PRICE:,} 💎 Nguyên Thạch** (hiện có **{int(u.get('primogems') or 0):,} 💎**)."
+                    ),
+                }
+            u["custom_title"] = clean_title
+            if role_id:
+                u["custom_title_role_id"] = str(role_id)
+            return {
+                "success": True,
+                "cost_mode": cost_mode,
+                "title": clean_title,
+                "balance": int(u.get("primogems") or 0),
+                "level": lvl,
+                "prev_role_id": prev_role_id,
+            }
+
+        try:
+            async with self.pool.acquire() as db:
+                async with db.transaction():
+                    await db.execute('INSERT INTO users (user_id, primogems, level) VALUES ($1, 0, 1) ON CONFLICT (user_id) DO NOTHING', uid)
+                    row = await db.fetchrow(
+                        'SELECT level, primogems, COALESCE(custom_title_role_id, \'\') AS prev_role_id FROM users WHERE user_id = $1 FOR UPDATE',
+                        uid,
+                    )
+                    lvl = min(MAX_LEVEL, max(1, int(row["level"] or 1)))
+                    primos = int(row["primogems"] or 0)
+                    prev_role_id = str(row["prev_role_id"] or "")
+
+                    if lvl >= MAX_LEVEL:
+                        cost_mode = "max_level_free"
+                        new_bal = primos
+                    else:
+                        new_qty = await db.fetchval(
+                            '''
+                            UPDATE user_inventory
+                            SET quantity = quantity - 1
+                            WHERE user_id = $1 AND item_id = 'title_ticket' AND quantity > 0
+                            RETURNING quantity
+                            ''',
+                            uid,
+                        )
+                        if new_qty is not None:
+                            cost_mode = "ticket"
+                            new_bal = primos
+                            if new_qty <= 0:
+                                await db.execute(
+                                    "DELETE FROM user_inventory WHERE user_id = $1 AND item_id = 'title_ticket' AND quantity <= 0",
+                                    uid,
+                                )
+                        elif primos >= TITLE_CHANGE_PRICE:
+                            cost_mode = "primogems"
+                            new_bal = int(await db.fetchval(
+                                'UPDATE users SET primogems = primogems - $1 WHERE user_id = $2 RETURNING primogems',
+                                TITLE_CHANGE_PRICE, uid,
+                            ))
+                        else:
+                            return {
+                                "success": False,
+                                "msg": (
+                                    f"Cậu cần đạt **Cấp {MAX_LEVEL} 👑** (đổi miễn phí), có **1 Vé Đổi Danh Hiệu (`title_ticket`)**, "
+                                    f"hoặc **{TITLE_CHANGE_PRICE:,} 💎 Nguyên Thạch** (hiện có **{primos:,} 💎**)."
+                                ),
+                            }
+
+                    if role_id:
+                        await db.execute(
+                            'UPDATE users SET custom_title = $1, custom_title_role_id = $2 WHERE user_id = $3',
+                            clean_title, str(role_id), uid,
+                        )
+                    else:
+                        await db.execute(
+                            'UPDATE users SET custom_title = $1 WHERE user_id = $2',
+                            clean_title, uid,
+                        )
+
+            return {
+                "success": True,
+                "cost_mode": cost_mode,
+                "title": clean_title,
+                "balance": int(new_bal),
+                "level": lvl,
+                "prev_role_id": prev_role_id,
+            }
+        except Exception as e:
+            logger.error(f"Lỗi consume_title_change_and_save: {e}")
+            return {"success": False, "msg": "Có lỗi xảy ra khi đổi danh hiệu lúc này."}
+
+    async def update_custom_title_role_id(self, user_id: str, role_id: str) -> None:
+        uid = str(user_id or "").strip()
+        rid = str(role_id or "").strip()
+        if not uid:
+            return
+        if not self.pool:
+            if uid in self._ram_users:
+                self._ram_users[uid]["custom_title_role_id"] = rid
+            return
+        try:
+            async with self.pool.acquire() as db:
+                await db.execute('UPDATE users SET custom_title_role_id = $1 WHERE user_id = $2', rid, uid)
+        except Exception as e:
+            logger.error(f"Lỗi update_custom_title_role_id: {e}")
 
     async def claim_daily(self, user_id: str) -> dict[str, Any]:
         """Thực hiện điểm danh hàng ngày nhận Nguyên Thạch và duy trì chuỗi."""
@@ -693,11 +850,14 @@ class AyakaDatabase:
             return {"success": True, "primos_gained": 1600}
 
     async def get_top_users(self, limit: int = 50) -> list:
-        """Lấy danh sách người dùng top EXP."""
+        """Lấy danh sách người dùng top EXP (kẹp trần MAX_LEVEL)."""
         if not self.pool: return []
         async with self.pool.acquire() as db:
             rows = await db.fetch('SELECT user_id, exp, level FROM users ORDER BY exp DESC LIMIT $1', limit)
-            return [dict(row) for row in rows]
+            return [
+                {"user_id": r["user_id"], "exp": int(r["exp"] or 0), "level": min(MAX_LEVEL, max(1, int(r["level"] or 1)))}
+                for r in rows
+            ]
 
     # --- Các hàm cho Lịch Trình (Scheduled Tasks) ---
     async def add_schedule(self, guild_id: str, channel_id: str, time_str: str, prompt: str, weather_location: Optional[str] = None) -> tuple[bool, str]:

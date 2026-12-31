@@ -9,10 +9,11 @@ Dưới đây là danh sách toàn bộ các câu lệnh (Commands) mà Ayaka hi
 - **`!remember <nội dung>`** (hoặc `!nho`), **`!memories`** (hoặc `!trinho`), **`!forget <ID|từ khóa>`** (hoặc `!quen`): Lưu, xem hoặc xóa trí nhớ dài hạn của Ayaka về cậu (đồng bộ Discord ↔ AIRI 3D).
 - **`!tempvoice [setup|off|status]`** (hoặc `!voicehub`): Quản lý kênh Hub tự tạo phòng thoại riêng (tự xóa khi trống).
 - **`!vname <tên>`**, **`!vlimit <số>`**, **`!vlock`**, **`!vunlock`**: Chủ phòng thoại tạm tự đổi tên, giới hạn người hoặc khóa/mở phòng.
-- **`!rolesetup [all|game|color|level|auto]`** (hoặc `!setuprole`, `!taorole` — *cần quyền `Manage Roles`*): Tự động tạo/gắn & xếp thứ tự Role chống đè màu (`Màu Tên > Level 35→5 > Game > 🌸 Nhà Lữ Hành`).
-- **`!rolesort`** (`!sapxeprole`) & **`!syncallroles`** (`!syncmembers`): Tự sắp lại thứ tự chống đè màu và gắn Auto-Role / đồng bộ Level cho toàn bộ thành viên hiện có.
-- **`!rolepanel [all|game|color]`** (hoặc `!bangrole`, `!chonrole`): Gửi bảng nút bấm Persistent để thành viên tự chọn/gỡ Role.
-- **`!rolestatus`** (`!xemrole`), **`!myrole`** (`!dongborole`), **`!rolereset [all|game|color|level|auto]`**: Xem trạng thái quyền & thứ tự Role, đồng bộ danh hiệu theo Level hoặc xóa liên kết DB (giữ nguyên Role gốc trong Discord).
+- **`!rolesetup [all|staff|game|clone|level]`** (`!setuprole`, `!taorole`): Tạo/gắn bộ Role tinh gọn: `👑 Chủ Phòng Trà` (duy nhất chủ server), `🍵 Quản Lý Phòng Trà`, 4 Role Game nhận Giftcode (**`Nhà Lữ Hành`**, **`Nhà Khai Phá`**, **`Người Kết Nối`**, **`Minecraft`**), **`🎭 Clone`** & 4 Thành tựu Level (`Lv.2 / 5 / 8 / 10 👑`).
+- **`!setmanager @user`** (`!quanly` — *chỉ Chủ Phòng Trà*) & **`!setclone @user`** (`!clone`): Bổ nhiệm Quản Lý Phòng Trà hoặc gắn nhãn tài khoản phụ Clone.
+- **`!title <tên> [#mã_màu]`** (`!danhhieu`, `!doititle`): Đổi Danh Hiệu riêng trong server (**miễn phí ở Lv.10 👑**, dưới Lv.10 tốn 1 vé `!buy title_ticket` hoặc **1.600 💎**).
+- **`!channelsetup`** (`!khoakenh`) & **`!voicesetup`** (`!setupvoice`): Khóa `#bản-tin-hiệp-hội-yashiro` & `#code-game` chỉ bot nhắn tin; tạo 2 mục kênh thoại cha + 6 phòng thoại con & nối tự động Temp Voice Hub.
+- **`!rolepanel`** (`!bangrole`), **`!rolestatus`** (`!xemrole`), **`!rolesort`**, **`!syncallroles`**, **`!myrole`**, **`!rolereset`**: Bảng nút bấm 4 Role Game, kiểm tra quyền/Role, tự sắp thứ tự, đồng bộ thành tựu Level hoặc gỡ liên kết DB.
 - **Tag `@Kamisato Ayaka <câu hỏi>`** / DM: Trợ lý Hybrid Kamisato Ayaka (có lá chắn an toàn Priority-0, đọc live ngữ cảnh đa server, trả lời tự nhiên về Server & HoYoverse bằng Groq/Cloudflare miễn phí + nhớ lịch sử `chat_history` và tự fallback về bộ NLP nội bộ khi chưa gắn key).
 
 ## 🎵 2. Trình Phát Nhạc (Music)

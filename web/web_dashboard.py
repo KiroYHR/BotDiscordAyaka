@@ -13,7 +13,7 @@ import discord
 import psutil
 
 from core import config
-from core.airi_actions import control_discord_music, resolve_airi_owner_and_guild
+from core.airi_actions import control_discord_music, is_unified_owner, resolve_airi_owner_and_guild
 from core.airi_bridge import register_airi_routes
 from core.guardrails import build_refusal_reply, check_safety_and_scope
 from core.llm_client import get_active_ai_mode_label
@@ -21,6 +21,7 @@ from data.database import db_manager, normalize_character_id, normalize_schedule
 from data.shop_items import (
     AFFECTION_TIERS,
     AYAKA_GIFTS,
+    MAX_LEVEL,
     RANK_THEMES,
     SHOP_BUFFS,
     SHOP_PETS,
@@ -200,15 +201,25 @@ class WebDashboard:
             "affection_tiers": list(AFFECTION_TIERS),
         }
 
+    def _is_owner_session(self, session_data: Optional[dict]) -> bool:
+        """Kiểm tra duy nhất bằng Discord Snowflake User ID (không bao giờ so khớp username/tên hiển thị)."""
+        if not session_data:
+            return False
+        uid = str(session_data.get("user_id") or "").strip()
+        if not uid:
+            return False
+        return is_unified_owner(uid, self.bot)
+
     async def api_me(self, request):
         """Trả về thông tin user đã đăng nhập kèm DB profile, túi đồ và danh mục cửa hàng."""
         catalogs = self._build_public_catalogs()
         session_data = await self._get_session(request)
         if not session_data:
-            return web.json_response({"authenticated": False, "catalogs": catalogs})
+            return web.json_response({"authenticated": False, "is_owner": False, "catalogs": catalogs})
 
         discord_data = session_data["discord_data"]
         user_id = session_data["user_id"]
+        is_owner = self._is_owner_session(session_data)
 
         db_profile = await db_manager.get_user_profile(user_id)
         if not db_profile:
@@ -238,13 +249,16 @@ class WebDashboard:
 
         return web.json_response({
             "authenticated": True,
+            "is_owner": is_owner,
             "id": user_id,
             "username": discord_data.get("username"),
             "global_name": discord_data.get("global_name"),
             "custom_display_name": db_profile.get("custom_display_name") or "",
+            "custom_title": db_profile.get("custom_title") or "",
             "avatar": avatar_url,
             "exp": db_profile.get("exp", 0),
-            "level": db_profile.get("level", 1),
+            "level": min(MAX_LEVEL, max(1, int(db_profile.get("level") or 1))),
+            "max_level": MAX_LEVEL,
             "streak": db_profile.get("streak", 0),
             "primogems": db_profile.get("primogems", 0),
             "affection": affection_pts,
@@ -351,34 +365,42 @@ class WebDashboard:
         return web.json_response(result)
 
     async def api_status(self, request):
-        """Trả về thông số trạng thái & phần cứng thời gian thực của bot."""
-        raw_latency = getattr(self.bot, "latency", 0)
-        latency = round(raw_latency * 1000) if raw_latency and raw_latency == raw_latency else 0
+        """Trả về trạng thái công khai tối thiểu; thông số hệ thống nhạy cảm CHỈ trả cho duy nhất User ID chủ bot."""
+        session_data = await self._get_session(request)
+        is_owner = self._is_owner_session(session_data)
+
         guilds = getattr(self.bot, "guilds", [])
         guild_count = len(guilds)
         user_count = sum(g.member_count for g in guilds if getattr(g, "member_count", None))
 
-        return web.json_response({
+        payload = {
             "status": "online",
             "bot_name": str(getattr(self.bot, "user", "Kamisato Ayaka")),
-            "latency": latency,
             "guilds": guild_count,
             "users": user_count,
-            "model_name": get_active_ai_mode_label(),
-            "db_connected": bool(db_manager.pool),
-            "cogs_count": len(getattr(self.bot, "cogs", {})),
             "uptime_seconds": max(0, int(time.time() - self.started_at)),
-            "cpu_percent": psutil.cpu_percent(interval=None),
-            "ram_percent": psutil.virtual_memory().percent,
-            "ram_used_mb": round(psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024), 1),
-            "opus_loaded": discord.opus.is_loaded(),
-            "airi_bridge_enabled": bool(config.AIRI_API_KEY),
-            "airi_voice_mode": (
-                "Fish Audio (Ayaka Clone) + Edge-TTS"
-                if (config.FISH_AUDIO_API_KEY and config.FISH_AUDIO_AYAKA_REF_ID)
-                else "Edge-TTS (HoaiMy / Nanami)"
-            ),
-        })
+            "is_owner": is_owner,
+        }
+        if is_owner:
+            raw_latency = getattr(self.bot, "latency", 0)
+            latency = round(raw_latency * 1000) if raw_latency and raw_latency == raw_latency else 0
+            payload.update({
+                "latency": latency,
+                "model_name": get_active_ai_mode_label(),
+                "db_connected": bool(db_manager.pool),
+                "cogs_count": len(getattr(self.bot, "cogs", {})),
+                "cpu_percent": psutil.cpu_percent(interval=None),
+                "ram_percent": psutil.virtual_memory().percent,
+                "ram_used_mb": round(psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024), 1),
+                "opus_loaded": discord.opus.is_loaded(),
+                "airi_bridge_enabled": bool(config.AIRI_API_KEY),
+                "airi_voice_mode": (
+                    "Fish Audio (Ayaka Clone) + Edge-TTS"
+                    if (config.FISH_AUDIO_API_KEY and config.FISH_AUDIO_AYAKA_REF_ID)
+                    else "Edge-TTS (HoaiMy / Nanami)"
+                ),
+            })
+        return web.json_response(payload)
 
     async def api_music(self, request):
         """Trả về bài hát đang phát (kèm lời, hàng đợi, trạng thái điều khiển, lịch sử & yêu thích)."""

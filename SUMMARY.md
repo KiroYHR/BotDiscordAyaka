@@ -282,18 +282,21 @@
 
 ---
 
-## 🏷️ Giai Đoạn 18: Hệ Thống Chia Role Discord Tự Động & Tùy Chọn (Hoàn Thành)
-*Bổ sung Self-Role Game/Màu tên và Role Danh hiệu theo Level hoàn toàn tùy chọn, fail-safe và bền vững sau khi Render restart.*
+## 🏷️ Giai Đoạn 18: Hệ Thống Role Tinh Gọn, Thành Tựu Max Lv.10 👑, Khóa Kênh & Bảo Mật Dashboard (Hoàn Thành)
+*Tinh gọn đúng nhu cầu Phòng Trà Inazuma, bảo vệ Dashboard bằng Discord User ID và phân quyền kênh gọn gàng.*
 
-- **Cơ Sở Dữ Liệu (`data/database.py`):** Thêm bảng `guild_roles` (bật RLS + fallback RAM) lưu mapping `(guild_id, role_key) → (role_id, role_type)` cùng 4 hàm `set_guild_role`, `get_guild_roles`, `delete_guild_role`, `clear_guild_roles`.
-- **Module Chia Role (`cogs/role_cog.py`, đăng ký trong `core/bot.py`):**
-  - 4 nhóm chuẩn (chống đè màu tự động): **6 Role Màu Tên** *(cao nhất, mỗi lúc chỉ đeo 1 màu + nút `Bỏ màu`)*, **4 Role Danh Hiệu theo Level** (`Lv.5 / 10 / 20 / 35`), **5 Role Game** *(trong suốt không tranh màu: `Genshin Impact`, `Honkai: Star Rail`, `Zenless Zone Zero`, `Minecraft`, `Nghe Nhạc`)*, và **Auto-Role `🌸 Nhà Lữ Hành`** tự gắn khi thành viên mới tham gia (`welcome_cog.py`).
-  - Kiểm tra an toàn quyền `Manage Roles`, thứ tự **Role Hierarchy** & tự sắp xếp lại bằng `arrange_managed_role_positions()` (`!rolesort` / tự chạy trong `!rolesetup`).
-  - **Persistent Button Views** (`timeout=None`, đăng ký trong `cog_load()`) đảm bảo bảng nút bấm vẫn sống mượt sau khi Render restart.
-  - Lệnh: `!rolesetup [all|game|color|level|auto]`, `!rolesort`, `!syncallroles`, `!rolepanel [all|game|color]`, `!rolestatus`, `!myrole`, `!rolereset [all|game|color|level|auto]`.
-- **Liên Kết Tự Động:**
-  - `cogs/server_cog.py` (`poll_new_giftcodes`): tự tag đúng Role `@Genshin Impact` / `@Honkai: Star Rail` / `@Zenless Zone Zero` khi có Giftcode mới (nếu server đã bật).
-  - `cogs/level_cog.py` (`on_message`): tự đồng bộ & thông báo Role danh hiệu mới khi thành viên đột phá mốc Level.
+- **Cơ Sở Dữ Liệu & Danh Mục (`data/database.py`, `data/shop_items.py`):**
+  - Bảng `guild_roles` (bật RLS + fallback RAM), thêm cột `custom_title` & `custom_title_role_id` trên `users`.
+  - Giới hạn trần **`MAX_LEVEL = 10`** (`LEVEL_ACHIEVEMENTS`: `Lv.2` Tân Lữ Khách, `Lv.5` Hiệp Sĩ Inazuma, `Lv.8` Khách Quý Yashiro, `Lv.10` 👑 Bạch Hạc Sương Hoa) và thêm vật phẩm **`title_ticket` (1.600 💎)** trong `!shop`.
+- **Module Role Tinh Gọn (`cogs/role_cog.py`, đăng ký trong `core/bot.py`):**
+  - Quản trị: `👑 Chủ Phòng Trà` *(duy nhất chủ server theo User ID)* & `🍵 Quản Lý Phòng Trà` (`!setmanager @K.Rio`).
+  - Game & Nhận Giftcode (màu trong suốt): **`Nhà Lữ Hành`** (Genshin), **`Nhà Khai Phá`** (HSR), **`Người Kết Nối`** (ZZZ), **`Minecraft`**; kèm **`🎭 Clone`** (`!setclone`) cho tài khoản phụ.
+  - **`!title <tên> [#màu]`**: đổi danh hiệu riêng (miễn phí ở Lv.10 👑; dưới Lv.10 dùng 1 `title_ticket` hoặc `1.600 💎`; có kiểm tra chặn mạo danh quản trị & Priority-0 Guardrail).
+  - **`!channelsetup`**: khóa `#bản-tin-hiệp-hội-yashiro` & `#code-game` chỉ bot nhắn tin.
+  - **`!voicesetup`**: tạo 2 mục kênh thoại cha (`🎧 KHU VỰC THOẠI & NHẠC`, `🎮 PHÒNG CHƠI GAME`) + 6 phòng thoại nhỏ & nối tự động Temp Voice Hub.
+- **Thẻ `!rank` Vương Miện 👑 (`cogs/level_cog.py`):** Khi đạt `Lv.10 MAX`, vẽ **vương miện vàng vector Pillow** trên vòng avatar, badge `Lv. 10 MAX`, thanh EXP vàng kim `MAX` và hiển thị `custom_title` / thành tựu.
+- **Bảo Mật Dashboard (`web/web_dashboard.py`, `web/dashboard/index.html`, `web/dashboard/app.js`):**
+  - So khớp chủ bot tuyệt đối bằng **Discord Snowflake User ID** (`is_unified_owner`), không bao giờ theo tên hiển thị; ẩn hoàn toàn tab **Hệ Thống**, thẻ **Độ Trễ** và mọi thông số nhạy cảm (`CPU/RAM/DB/Cogs/AIRI`) với người dùng thường / chưa đăng nhập (kể cả trùng tên `Kiro`).
 
 ---
 

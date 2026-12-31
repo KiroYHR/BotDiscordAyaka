@@ -18,7 +18,7 @@ from core.card_utils import (
     load_font,
 )
 from data.database import db_manager
-from data.shop_items import AYAKA_GIFTS, RANK_THEMES, SHOP_BUFFS, SHOP_PETS, get_affection_tier
+from data.shop_items import AYAKA_GIFTS, MAX_LEVEL, RANK_THEMES, SHOP_BUFFS, SHOP_PETS, get_affection_tier, get_level_achievement
 
 logger = logging.getLogger("AyakaLevel")
 
@@ -36,8 +36,11 @@ def render_rank_card(
     primogems: int,
     theme_id: str = "ayaka",
     pet_id: str = "",
+    custom_title: str = "",
 ) -> bytes:
     W, H = CARD_W, CARD_H
+    level = min(MAX_LEVEL, max(1, int(level or 1)))
+    is_max_level = level >= MAX_LEVEL
     rnd = random.Random(username)
     theme = RANK_THEMES.get(theme_id or "ayaka", RANK_THEMES["ayaka"])
 
@@ -70,16 +73,42 @@ def render_rank_card(
         blur_radius=16.0,
     )
 
+    # Vương miện vàng vector phía trên vòng avatar khi đạt Cấp Tối Đa (Lv. 10)
+    if is_max_level:
+        crown_img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(crown_img)
+        crown_top = cy - AV // 2 - 48
+        pts = [
+            (cx - 28, crown_top + 32),
+            (cx - 32, crown_top + 8),
+            (cx - 12, crown_top + 22),
+            (cx, crown_top + 2),
+            (cx + 12, crown_top + 22),
+            (cx + 32, crown_top + 8),
+            (cx + 28, crown_top + 32),
+        ]
+        cd.polygon(pts, fill=(255, 215, 64, 255), outline=(196, 134, 16, 255))
+        cd.rounded_rectangle((cx - 29, crown_top + 30, cx + 29, crown_top + 37), radius=3, fill=(242, 182, 42, 255))
+        for jx, jy, jr, jc in (
+            (cx, crown_top + 19, 3, (120, 235, 255, 255)),
+            (cx - 16, crown_top + 25, 2, (255, 130, 175, 255)),
+            (cx + 16, crown_top + 25, 2, (255, 130, 175, 255)),
+        ):
+            cd.ellipse((jx - jr, jy - jr, jx + jr, jy + jr), fill=jc)
+        card.alpha_composite(crown_img)
+
     # Badge Level dưới Avatar
-    lvl_badge = f"Lv. {level}"
+    lvl_badge = f"Lv. {level} MAX" if is_max_level else f"Lv. {level}"
     bf = load_font("Bold", 18)
     bw = int(ImageDraw.Draw(card).textlength(lvl_badge, font=bf)) + 30
     bx = cx - bw // 2
     by = cy + AV // 2 - 10
     lvl_img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ld = ImageDraw.Draw(lvl_img)
-    ld.rounded_rectangle((bx, by, bx + bw, by + 30), radius=15, fill=theme["badge_bg_rgba"], outline=theme["badge_outline_rgba"], width=2)
-    ld.text((cx, by + 15), lvl_badge, font=bf, fill=(255, 240, 248), anchor="mm")
+    badge_bg = (92, 62, 12, 245) if is_max_level else theme["badge_bg_rgba"]
+    badge_out = (255, 215, 64, 245) if is_max_level else theme["badge_outline_rgba"]
+    ld.rounded_rectangle((bx, by, bx + bw, by + 30), radius=15, fill=badge_bg, outline=badge_out, width=2)
+    ld.text((cx, by + 15), lvl_badge, font=bf, fill=(255, 245, 200) if is_max_level else (255, 240, 248), anchor="mm")
     card.alpha_composite(lvl_img)
 
     # 6) Chữ & Thông số
@@ -103,7 +132,12 @@ def render_rank_card(
     d.rounded_rectangle((rx, 75, 740, 107), radius=16, fill=(255, 215, 0, 45), outline=(255, 215, 0, 180), width=2)
     d.text((rx + rw // 2, 91), rank_badge, font=rf, fill=(255, 235, 140, 255), anchor="mm")
 
-    d.text((tx, 125), f"@{username}", font=load_font("Medium", 16), fill=(190, 200, 235, 255))
+    ach = get_level_achievement(level)
+    subtitle_parts = [f"@{username}"]
+    display_title = (custom_title or "").strip() or (ach["name"] if ach else "")
+    if display_title:
+        subtitle_parts.append(display_title)
+    d.text((tx, 125), "  •  ".join(subtitle_parts), font=load_font("Medium", 16), fill=(255, 224, 130, 255) if is_max_level else (190, 200, 235, 255))
 
     # Hàng chỉ số (Kinh Nghiệm & Nguyên Thạch)
     stat_box_y = 155
@@ -119,32 +153,36 @@ def render_rank_card(
     bar_y = 205
     bar_w = 460
     bar_h = 24
-    pct = min(1.0, max(0.0, exp_in_level / max(1, exp_needed)))
+    pct = 1.0 if is_max_level else min(1.0, max(0.0, exp_in_level / max(1, exp_needed)))
 
     # Nền thanh
-    bar_rgb = theme["bar_rgba"]
+    bar_rgb = (255, 215, 64, 255) if is_max_level else theme["bar_rgba"]
     d.rounded_rectangle(
         (bar_x, bar_y, bar_x + bar_w, bar_y + bar_h),
         radius=12,
         fill=(20, 25, 60, 200),
-        outline=(bar_rgb[0], bar_rgb[1], bar_rgb[2], 140),
+        outline=(bar_rgb[0], bar_rgb[1], bar_rgb[2], 160),
         width=2,
     )
-    
+
     # Phần đã đạt
     fill_w = int(bar_w * pct)
     if fill_w > 12:
         fill_img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         fd = ImageDraw.Draw(fill_img)
-        fd.rounded_rectangle((bar_x, bar_y, bar_x + fill_w, bar_y + bar_h), radius=12, fill=theme["bar_rgba"])
+        fd.rounded_rectangle((bar_x, bar_y, bar_x + fill_w, bar_y + bar_h), radius=12, fill=bar_rgb)
         overlay.alpha_composite(fill_img)
 
     # Text % và EXP trong/dưới thanh
-    pct_text = f"{int(pct * 100)}%"
-    d.text((bar_x + bar_w - 5, bar_y + 12), pct_text, font=load_font("Bold", 14), fill=(255, 255, 255, 255), anchor="rm")
-    
-    sub_exp = f"{exp_in_level:,} / {exp_needed:,} EXP để đột phá cấp tiếp theo"
-    d.text((bar_x, bar_y + 36), sub_exp, font=load_font("Medium", 15), fill=(200, 215, 245, 230))
+    pct_text = "MAX" if is_max_level else f"{int(pct * 100)}%"
+    d.text((bar_x + bar_w - 8, bar_y + 12), pct_text, font=load_font("Bold", 14), fill=(52, 34, 6, 255) if is_max_level else (255, 255, 255, 255), anchor="rm")
+
+    sub_exp = (
+        f"Đã đạt Cấp Tối Đa (Lv. {MAX_LEVEL}) • Mở khóa đổi !title miễn phí!"
+        if is_max_level
+        else f"{exp_in_level:,} / {exp_needed:,} EXP để đột phá cấp tiếp theo"
+    )
+    d.text((bar_x, bar_y + 36), sub_exp, font=load_font("Medium", 15), fill=(255, 232, 165, 240) if is_max_level else (200, 215, 245, 230))
 
     # Huy hiệu Thú cưng đồng hành (nếu đang trang bị)
     pet = SHOP_PETS.get(pet_id or "")
@@ -212,9 +250,14 @@ class LevelCog(commands.Cog):
                             role_txt = f"\n🏅 Đã nhận danh hiệu mới: {new_role.mention}!"
                     except Exception as role_err:
                         logger.warning(f"Không đồng bộ được Role danh hiệu cho {message.author}: {role_err}")
+                max_txt = (
+                    f"\n👑 **CẤP TỐI ĐA (Lv.{MAX_LEVEL})!** Cậu đã mở khóa quyền đổi Danh Hiệu **`!title <tên>` miễn phí** không giới hạn!"
+                    if new_level >= MAX_LEVEL
+                    else ""
+                )
                 embed = discord.Embed(
-                    title="🎉 Lên Cấp!",
-                    description=f"Chúc mừng {message.author.mention}! Cậu vừa đột phá lên **Cấp {new_level}**! 🌸{role_txt}",
+                    title="🎉 Lên Cấp!" if new_level < MAX_LEVEL else f"👑 Đạt Cấp Tối Đa Lv.{MAX_LEVEL}!",
+                    description=f"Chúc mừng {message.author.mention}! Cậu vừa đột phá lên **Cấp {new_level}**! 🌸{role_txt}{max_txt}",
                     color=discord.Color.gold()
                 )
                 await message.channel.send(embed=embed)
@@ -228,11 +271,12 @@ class LevelCog(commands.Cog):
         
         try:
             profile = await db_manager.get_user_profile(str(target.id)) or {}
-            level = int(profile.get("level") or 1)
+            level = min(MAX_LEVEL, max(1, int(profile.get("level") or 1)))
             exp = int(profile.get("exp") or 0)
             primogems = int(profile.get("primogems") or 0)
             theme_id = str(profile.get("rank_theme") or "ayaka")
             pet_id = str(profile.get("equipped_pet") or "")
+            custom_title = str(profile.get("custom_title") or "")
             
             # Lấy top users để tìm thứ hạng (Rank)
             top_users = await db_manager.get_top_users(limit=1000)
@@ -265,7 +309,7 @@ class LevelCog(commands.Cog):
                 
             png_bytes = await asyncio.get_running_loop().run_in_executor(
                 None, render_rank_card, avatar_bytes, target.display_name, target.name,
-                rank, level, exp, exp_in_current_level, exp_needed, primogems, theme_id, pet_id
+                rank, level, exp, exp_in_current_level, exp_needed, primogems, theme_id, pet_id, custom_title
             )
             
             rank_file = discord.File(fp=BytesIO(png_bytes), filename="rank.png")

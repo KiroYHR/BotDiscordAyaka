@@ -145,12 +145,6 @@ class WelcomeCog(commands.Cog):
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         logger.info(f"Thành viên mới: {member.name} tham gia {member.guild.name}")
-        try:
-            from cogs.role_cog import assign_auto_member_role
-
-            await assign_auto_member_role(member)
-        except Exception as role_err:
-            logger.warning(f"Không gắn được Auto-Role cho {member.name}: {role_err}")
         await self.send_welcome(member)
 
     @commands.Cog.listener()

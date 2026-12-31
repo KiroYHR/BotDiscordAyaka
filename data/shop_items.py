@@ -1,6 +1,9 @@
-"""Danh mục dùng chung cho Cửa hàng, Theme thẻ !rank, Thú cưng, Buff, Quà Thiện Cảm và Theme Web."""
+"""Danh mục dùng chung cho Cửa hàng, Theme thẻ !rank, Thú cưng, Buff, Quà Thiện Cảm, Thành Tựu Level và Theme Web."""
 
-from typing import Any, NotRequired, TypedDict
+from typing import Any, NotRequired, Optional, TypedDict
+
+MAX_LEVEL = 10
+TITLE_CHANGE_PRICE = 1600
 
 
 RGBColor = tuple[int, int, int]
@@ -231,7 +234,31 @@ SHOP_BUFFS: dict[str, ShopBuff] = {
         "icon": "🍀",
         "desc": "Tiêu hao 1 lá khi thắng cược (!coinflip, !rps, !wheel) để nhận thêm +25% tiền lời.",
     },
+    "title_ticket": {
+        "id": "title_ticket",
+        "name": "Vé Đổi Danh Hiệu",
+        "price": TITLE_CHANGE_PRICE,
+        "icon": "🎫",
+        "desc": "Đổi 1 lần Danh Hiệu riêng trong server bằng !title <tên> (Đạt Lv.10 👑 được đổi miễn phí không giới hạn!).",
+    },
 }
+
+LEVEL_ACHIEVEMENTS: tuple[dict[str, Any], ...] = (
+    {"key": "ach_lv2", "min_level": 2, "name": "🌱 Tân Lữ Khách", "color": 0x7ED6A8},
+    {"key": "ach_lv5", "min_level": 5, "name": "⚔️ Hiệp Sĩ Inazuma", "color": 0x8ACBEB},
+    {"key": "ach_lv8", "min_level": 8, "name": "🌸 Khách Quý Yashiro", "color": 0xFFB7C5},
+    {"key": "ach_lv10", "min_level": 10, "name": "👑 Bạch Hạc Sương Hoa", "color": 0xF2C666},
+)
+
+
+def get_level_achievement(level: int) -> Optional[dict[str, Any]]:
+    """Trả về mốc thành tựu cao nhất đạt được theo cấp độ (tối đa Lv.10)."""
+    lvl = min(MAX_LEVEL, max(1, int(level or 1)))
+    best: Optional[dict[str, Any]] = None
+    for item in LEVEL_ACHIEVEMENTS:
+        if lvl >= int(item["min_level"]):
+            best = item
+    return best
 
 SHOP_CATALOG: dict[str, ShopCatalogItem] = {}
 for _theme in RANK_THEMES.values():

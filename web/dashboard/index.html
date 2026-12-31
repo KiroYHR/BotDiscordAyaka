@@ -55,7 +55,7 @@
                 <button class="nav-btn" onclick="switchTab('profile')" id="btn-tab-profile">
                     <i class="fa-solid fa-user-astronaut"></i> Hồ Sơ &amp; Cửa Hàng
                 </button>
-                <button class="nav-btn" onclick="switchTab('system')" id="btn-tab-system">
+                <button class="nav-btn" onclick="switchTab('system')" id="btn-tab-system" style="display: none;">
                     <i class="fa-solid fa-microchip"></i> Hệ Thống
                 </button>
             </nav>
@@ -99,7 +99,7 @@
                         </div>
                     </div>
 
-                    <div class="card glass">
+                    <div class="card glass" id="card-metric-ping" style="display: none;">
                         <i class="fa-solid fa-bolt icon"></i>
                         <div class="card-info">
                             <h3>Độ Trễ</h3>
@@ -550,6 +550,6 @@
 
     <!-- Thư viện Gacha & App -->
     <script src="gacha.js?v=5"></script>
-    <script src="app.js?v=18"></script>
+    <script src="app.js?v=19"></script>
 </body>
 </html>

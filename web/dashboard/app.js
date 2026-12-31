@@ -49,10 +49,11 @@ const COMMANDS_CATALOG = [
     { cmd: '!stop', aliases: '!leave, !disconnect', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Dừng phát nhạc, xóa hàng đợi và rời khỏi kênh thoại.' },
     { cmd: '!lyrics', aliases: '!loibaihat', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tra cứu lời bài hát đang phát.' },
     { cmd: '!remember / !memories / !forget', aliases: '!nho, !trinho, !quen', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Lưu, xem hoặc xóa trí nhớ dài hạn của Ayaka về cậu (đồng bộ Discord ↔ AIRI 3D).' },
-    { cmd: '!rolesetup [all|game|color|level|auto]', aliases: '!setuprole, !taorole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tự tạo/gắn Role Màu (ưu tiên cao nhất), Level, Game (tag Giftcode) & Auto-Role thành viên mới.' },
-    { cmd: '!rolesort / !syncallroles', aliases: '!sapxeprole, !syncmembers', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tự xếp thứ tự chống đè màu và đồng bộ Role thành viên mới / Level cho cả server.' },
-    { cmd: '!rolepanel [all|game|color]', aliases: '!bangrole, !chonrole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Gửi bảng nút bấm tự chọn Role Game & Màu tên (nút bền vững sau restart).' },
-    { cmd: '!rolestatus / !myrole / !rolereset', aliases: '!xemrole, !dongborole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Kiểm tra trạng thái quyền & thứ tự Role, đồng bộ danh hiệu theo Level hoặc gỡ liên kết DB.' },
+    { cmd: '!rolesetup [all|staff|game|clone|level]', aliases: '!setuprole, !taorole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tạo/gắn bộ Role tinh gọn: Chủ Phòng Trà, Quản Lý, 4 Role Game (Giftcode), Clone & Thành tựu Level.' },
+    { cmd: '!setmanager / !setclone @user', aliases: '!quanly, !clone', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Bổ nhiệm Quản Lý Phòng Trà (chỉ Chủ) hoặc gắn nhãn tài khoản phụ Clone.' },
+    { cmd: '!title <tên> [#màu]', aliases: '!danhhieu, !doititle', cat: 'level', catLabel: 'Cấp Độ', desc: 'Đổi Danh Hiệu riêng (miễn phí ở Lv.10 👑, hoặc 1 vé title_ticket / 1.600 💎).' },
+    { cmd: '!channelsetup / !voicesetup', aliases: '!khoakenh, !setupvoice', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Khóa #bản-tin & #code-game chỉ bot nhắn tin và tạo 2 mục kênh thoại phân nhóm.' },
+    { cmd: '!rolepanel / !rolestatus / !myrole', aliases: '!bangrole, !xemrole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Gửi bảng nút 4 Role Game, xem trạng thái quyền Role hoặc đồng bộ thành tựu Level.' },
     { cmd: '!affection / !gift <mã>', aliases: '!thiencam, !tangqua', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Xem Độ Thiện Cảm với Ayaka và tặng quà bằng Nguyên Thạch.' },
 
     { cmd: '!gacha [1|10]', aliases: '!quay, !roll', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Cầu nguyện nhân vật đa vũ trụ (Genshin, HSR, ZZZ) với tỉ lệ L/SSR/SR/R.' },
@@ -194,23 +195,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (guildEl) guildEl.textContent = data.guilds;
             if (userEl) userEl.textContent = data.users;
-            if (pingEl) pingEl.textContent = data.latency + ' ms';
             if (uptimeEl) uptimeEl.textContent = uptimeStr;
             if (botNameEl) botNameEl.textContent = data.bot_name;
 
-            const sysModel = document.getElementById('sys-model');
-            const sysDb = document.getElementById('sys-db');
-            const sysUptime = document.getElementById('sys-uptime');
-            const sysCogs = document.getElementById('sys-cogs');
-            const sysRes = document.getElementById('sys-resources');
-            const sysVoice = document.getElementById('sys-voice');
+            if (data.is_owner) {
+                if (pingEl && data.latency != null) pingEl.textContent = data.latency + ' ms';
+                const sysModel = document.getElementById('sys-model');
+                const sysDb = document.getElementById('sys-db');
+                const sysUptime = document.getElementById('sys-uptime');
+                const sysCogs = document.getElementById('sys-cogs');
+                const sysRes = document.getElementById('sys-resources');
+                const sysVoice = document.getElementById('sys-voice');
 
-            if (sysModel) sysModel.textContent = data.model_name || 'Dịch Vụ Server ⚡ (No-AI)';
-            if (sysDb) sysDb.textContent = data.db_connected ? 'PostgreSQL Đã Kết Nối ✅' : 'Chế độ RAM (Chưa kết nối DB) ⚠️';
-            if (sysUptime) sysUptime.textContent = uptimeStr;
-            if (sysCogs) sysCogs.textContent = `${data.cogs_count ?? '--'} module`;
-            if (sysRes) sysRes.textContent = `CPU ${data.cpu_percent ?? '--'}% • RAM ${data.ram_used_mb ?? '--'} MB (${data.ram_percent ?? '--'}%)`;
-            if (sysVoice) sysVoice.textContent = data.opus_loaded ? 'Opus Sẵn Sàng 🎵' : 'Opus Chưa Nạp ⚠️';
+                if (sysModel) sysModel.textContent = data.model_name || 'Dịch Vụ Server ⚡ (No-AI)';
+                if (sysDb) sysDb.textContent = data.db_connected ? 'PostgreSQL Đã Kết Nối ✅' : 'Chế độ RAM (Chưa kết nối DB) ⚠️';
+                if (sysUptime) sysUptime.textContent = uptimeStr;
+                if (sysCogs) sysCogs.textContent = `${data.cogs_count ?? '--'} module`;
+                if (sysRes) sysRes.textContent = `CPU ${data.cpu_percent ?? '--'}% • RAM ${data.ram_used_mb ?? '--'} MB (${data.ram_percent ?? '--'}%)`;
+                if (sysVoice) sysVoice.textContent = data.opus_loaded ? 'Opus Sẵn Sàng 🎵' : 'Opus Chưa Nạp ⚠️';
+            }
         } catch (error) {
             console.error('Lỗi khi lấy trạng thái:', error);
         }
@@ -755,7 +758,12 @@ window.deleteSchedule = function(id) {
 };
 
 // --- Logic Chuyển Tab (Navigation) ---
+window.isDashboardOwner = false;
+
 window.switchTab = function(tabId) {
+    if (tabId === 'system' && !window.isDashboardOwner) {
+        tabId = 'dashboard';
+    }
     document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.remove('active'));
     document.querySelectorAll('.tab-pane').forEach(tab => tab.classList.remove('active'));
 
@@ -809,7 +817,7 @@ window.fetchLeaderboard = async function() {
                         </div>
                     </td>
                     <td class="lb-cell">
-                        <span class="level-badge">Lv. ${user.level}</span>
+                        <span class="level-badge">${Number(user.level) >= 10 ? '👑 Lv. 10 MAX' : `Lv. ${user.level}`}</span>
                     </td>
                     <td class="lb-cell">
                         ✨ ${Number(user.exp).toLocaleString()} EXP
@@ -1302,6 +1310,16 @@ window.fetchUserProfile = async function() {
         window.latestProfileData = data;
 
         const petBadge = document.getElementById('user-pet-badge');
+        const isOwner = Boolean(data.authenticated && data.is_owner);
+        window.isDashboardOwner = isOwner;
+        const sysTabBtn = document.getElementById('btn-tab-system');
+        const pingCard = document.getElementById('card-metric-ping');
+        if (sysTabBtn) sysTabBtn.style.display = isOwner ? '' : 'none';
+        if (pingCard) pingCard.style.display = isOwner ? '' : 'none';
+        if (!isOwner && document.getElementById('tab-system')?.classList.contains('active')) {
+            window.switchTab('dashboard');
+        }
+
         if (data.authenticated) {
             const nameEl = document.getElementById('user-name');
             const avatarEl = document.getElementById('user-avatar');
@@ -1314,7 +1332,9 @@ window.fetchUserProfile = async function() {
 
             if (nameEl) nameEl.textContent = data.custom_display_name || data.global_name || data.username;
             if (avatarEl) avatarEl.src = data.avatar;
-            if (subtitleEl) subtitleEl.innerHTML = `<span class="level-badge">Lv. ${data.level}</span> - ${Number(data.exp).toLocaleString()} EXP`;
+            const lvlBadgeText = Number(data.level) >= (data.max_level || 10) ? '👑 Lv. 10 MAX' : `Lv. ${data.level}`;
+            const titleTxt = data.custom_title ? ` • ${escapeHtml(data.custom_title)}` : '';
+            if (subtitleEl) subtitleEl.innerHTML = `<span class="level-badge">${lvlBadgeText}</span> - ${Number(data.exp).toLocaleString()} EXP${titleTxt}`;
             if (primoCount) primoCount.textContent = Number(data.primogems || 0).toLocaleString();
             if (primoBadge) primoBadge.style.display = 'inline-block';
             if (petBadge) {
