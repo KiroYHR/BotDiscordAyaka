@@ -1,8 +1,9 @@
 import datetime
+import hmac
 import logging
 import os
+import secrets
 import time
-import uuid
 from urllib.parse import urlencode
 
 from typing import Optional
@@ -33,6 +34,34 @@ from data.shop_items import (
 logger = logging.getLogger("AyakaWeb")
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard")
+MAX_SCHEDULES_PER_GUILD = 20
+MAX_SCHEDULE_PROMPT_LEN = 500
+MAX_WEATHER_LOC_LEN = 80
+
+
+def _is_https_request(request: web.Request) -> bool:
+    proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+    return bool(request.secure or proto == "https")
+
+
+def _apply_security_headers(request: web.Request, response: web.StreamResponse) -> None:
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if _is_https_request(request):
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
+
+@web.middleware
+async def _security_headers_middleware(request: web.Request, handler):
+    try:
+        resp = await handler(request)
+        _apply_security_headers(request, resp)
+        return resp
+    except web.HTTPException as exc:
+        _apply_security_headers(request, exc)
+        raise
 
 
 class WebDashboard:
@@ -40,7 +69,10 @@ class WebDashboard:
         self.bot = bot
         self.started_at = time.time()
         self._schedule_test_cooldowns: dict[str, float] = {}
-        self.app = web.Application(client_max_size=12 * 1024 * 1024)
+        self.app = web.Application(
+            middlewares=[_security_headers_middleware],
+            client_max_size=12 * 1024 * 1024,
+        )
         self.setup_routes()
 
     def setup_routes(self):
@@ -95,24 +127,44 @@ class WebDashboard:
         return await db_manager.get_session(session_id)
 
     async def login(self, request):
-        """Chuyển hướng đến Discord OAuth2."""
+        """Chuyển hướng đến Discord OAuth2 (có state chống Login CSRF)."""
         if not config.DISCORD_CLIENT_ID:
             return web.Response(text="Thiếu DISCORD_CLIENT_ID", status=500)
 
+        state = secrets.token_urlsafe(24)
         params = {
             "client_id": config.DISCORD_CLIENT_ID,
             "redirect_uri": config.DISCORD_REDIRECT_URI,
             "response_type": "code",
             "scope": "identify",
+            "state": state,
         }
         url = f"https://discord.com/api/oauth2/authorize?{urlencode(params)}"
-        raise web.HTTPFound(url)
+        response = web.HTTPFound(url)
+        response.set_cookie(
+            "oauth_state",
+            state,
+            max_age=300,
+            httponly=True,
+            samesite="Lax",
+            secure=_is_https_request(request),
+            path="/",
+        )
+        return response
 
     async def callback(self, request):
-        """Xử lý Discord callback và tạo session."""
+        """Xử lý Discord callback, xác thực OAuth2 state và tạo session an toàn."""
         code = request.query.get("code")
         if not code:
             return web.Response(text="Lỗi: Không tìm thấy authorization code.", status=400)
+
+        req_state = str(request.query.get("state") or "")
+        cookie_state = str(request.cookies.get("oauth_state") or "")
+        if not req_state or not cookie_state or not hmac.compare_digest(req_state, cookie_state):
+            return web.Response(
+                text="Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng thử đăng nhập lại!",
+                status=400,
+            )
 
         data = {
             "client_id": config.DISCORD_CLIENT_ID,
@@ -128,7 +180,8 @@ class WebDashboard:
                 token_data = await resp.json()
 
                 if "access_token" not in token_data:
-                    return web.Response(text=f"Lỗi khi xác thực: {token_data}", status=400)
+                    logger.warning(f"OAuth2 token exchange failed: {token_data.get('error', 'unknown')}")
+                    return web.Response(text="Xác thực Discord thất bại. Vui lòng thử đăng nhập lại!", status=400)
 
                 access_token = token_data["access_token"]
 
@@ -139,16 +192,18 @@ class WebDashboard:
                     if "id" not in user_data:
                         return web.Response(text="Không thể lấy thông tin user từ Discord.", status=400)
 
-                    session_id = str(uuid.uuid4())
+                    session_id = secrets.token_urlsafe(32)
                     await db_manager.save_session(session_id, user_data["id"], user_data)
 
                     response = web.HTTPFound("/")
+                    response.del_cookie("oauth_state", path="/")
                     response.set_cookie(
                         "session_token",
                         session_id,
                         max_age=86400 * 30,
                         httponly=True,
                         samesite="Lax",
+                        secure=_is_https_request(request),
                         path="/",
                     )
                     return response
@@ -475,15 +530,24 @@ class WebDashboard:
                     }
                 playing_tracks.append(track)
 
-        history = await db_manager.get_music_history(primary_gid, limit=15) if primary_gid else []
-        favorites = []
         session_data = await self._get_session(request)
+        can_see_guild = bool(
+            session_data
+            and primary_guild is not None
+            and self._user_can_access_guild(str(session_data["user_id"]), primary_guild)
+        )
+        if not session_data:
+            for tr in playing_tracks:
+                tr["guild_id"] = ""
+
+        history = await db_manager.get_music_history(primary_gid, limit=15) if (can_see_guild and primary_gid) else []
+        favorites = []
         if session_data:
             favorites = await db_manager.get_music_favorites(str(session_data["user_id"]), limit=30)
 
         return web.json_response({
             "playing": len(playing_tracks) > 0,
-            "primary_guild_id": primary_gid,
+            "primary_guild_id": primary_gid if can_see_guild else "",
             "tracks": playing_tracks,
             "history": history,
             "favorites": favorites,
@@ -580,23 +644,41 @@ class WebDashboard:
         return web.json_response({"success": int(res.get("deleted") or 0) > 0, **res})
 
     async def api_channels(self, request):
-        """Trả về danh sách các kênh văn bản bot có thể truy cập."""
+        """Trả về danh sách kênh văn bản user có quyền xem (yêu cầu đăng nhập Discord)."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response({"error": "Vui lòng đăng nhập Discord."}, status=401)
+        uid = str(session_data["user_id"])
+
         channels = []
         for guild in self.bot.guilds:
+            if not self._user_can_access_guild(uid, guild):
+                continue
+            member = guild.get_member(int(uid)) if uid.isdigit() and callable(getattr(guild, "get_member", None)) else None
+            is_owner = is_unified_owner(uid, self.bot, guild)
             for channel in guild.text_channels:
-                permissions = channel.permissions_for(guild.me)
-                if permissions.send_messages:
-                    channels.append({
-                        "id": str(channel.id),
-                        "name": f"#{channel.name} ({guild.name})",
-                        "channel_name": f"#{channel.name}",
-                        "guild_name": guild.name,
-                        "guild_id": str(guild.id),
-                    })
+                bot_perms = channel.permissions_for(guild.me)
+                if not bot_perms.send_messages:
+                    continue
+                if not is_owner and member is not None:
+                    if not getattr(channel.permissions_for(member), "view_channel", True):
+                        continue
+                channels.append({
+                    "id": str(channel.id),
+                    "name": f"#{channel.name} ({guild.name})",
+                    "channel_name": f"#{channel.name}",
+                    "guild_name": guild.name,
+                    "guild_id": str(guild.id),
+                })
         return web.json_response(channels)
 
     async def api_get_schedules(self, request):
-        """Lấy danh sách báo thức kèm thông tin kênh và trạng thái gửi tin."""
+        """Lấy danh sách báo thức của server user tham gia (yêu cầu đăng nhập Discord)."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response({"error": "Vui lòng đăng nhập Discord."}, status=401)
+        uid = str(session_data["user_id"])
+
         schedules = await db_manager.get_schedules()
         enriched = []
         for row in schedules:
@@ -607,12 +689,14 @@ class WebDashboard:
             channel_ok = False
             try:
                 guild = self.bot.get_guild(int(item["guild_id"]))
+                if not self._user_can_access_guild(uid, guild):
+                    continue
                 if guild:
                     channel = guild.get_channel(int(item["channel_id"]))
                     if isinstance(channel, discord.TextChannel) and getattr(guild, "me", None):
                         channel_ok = channel.permissions_for(guild.me).send_messages
             except (TypeError, ValueError):
-                pass
+                continue
             item["guild_name"] = guild.name if guild else f"Server #{item.get('guild_id', '?')}"
             item["channel_name"] = f"#{channel.name}" if channel else f"Kênh #{item.get('channel_id', '?')}"
             item["channel_ok"] = channel_ok
@@ -620,10 +704,25 @@ class WebDashboard:
         return web.json_response(enriched)
 
     async def api_schedules_system(self, request):
-        """Trả về đồng hồ bot (UTC+7) và trạng thái 2 báo thức cố định 06:00 & 22:00."""
+        """Trả về đồng hồ bot (UTC+7) và trạng thái 2 báo thức cố định 06:00 & 22:00 (yêu cầu đăng nhập)."""
+        session_data = await self._get_session(request)
+        if not session_data:
+            return web.json_response({"error": "Vui lòng đăng nhập Discord."}, status=401)
+        uid = str(session_data["user_id"])
+        allowed_guild_names = {
+            g.name for g in getattr(self.bot, "guilds", []) if self._user_can_access_guild(uid, g)
+        }
+
         sys_cog = self.bot.get_cog("SysCog")
         if sys_cog and hasattr(sys_cog, "get_builtin_alarms_status"):
-            return web.json_response(sys_cog.get_builtin_alarms_status())
+            payload = dict(sys_cog.get_builtin_alarms_status())
+            filtered_alarms = []
+            for alarm in payload.get("alarms", []):
+                acopy = dict(alarm)
+                acopy["targets"] = [t for t in alarm.get("targets", []) if t.get("guild") in allowed_guild_names]
+                filtered_alarms.append(acopy)
+            payload["alarms"] = filtered_alarms
+            return web.json_response(payload)
 
         now_vn = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))
         return web.json_response({
@@ -636,7 +735,7 @@ class WebDashboard:
         })
 
     def _user_can_access_guild(self, user_id: str, guild: Optional[discord.Guild]) -> bool:
-        """Chỉ cho phép chủ bot hoặc thành viên/chủ server thao tác lịch trình của server đó."""
+        """Chỉ cho phép chủ bot hoặc thành viên/chủ server truy cập dữ liệu của server đó."""
         uid = str(user_id or "").strip()
         if not uid:
             return False
@@ -650,8 +749,27 @@ class WebDashboard:
             return guild.get_member(int(uid)) is not None
         return False
 
+    def _user_can_manage_schedules(self, user_id: str, guild: Optional[discord.Guild]) -> bool:
+        """Chỉ Chủ Phòng Trà hoặc Quản Lý Phòng Trà (Manage Guild / Manage Channels) mới được sửa/gửi thử lịch trình."""
+        uid = str(user_id or "").strip()
+        if not uid:
+            return False
+        if is_unified_owner(uid, self.bot, guild):
+            return True
+        if guild is None or not uid.isdigit() or not callable(getattr(guild, "get_member", None)):
+            return False
+        member = guild.get_member(int(uid))
+        if member is None:
+            return False
+        perms = getattr(member, "guild_permissions", None)
+        return bool(
+            getattr(perms, "administrator", False)
+            or getattr(perms, "manage_guild", False)
+            or getattr(perms, "manage_channels", False)
+        )
+
     async def api_schedules_test(self, request):
-        """Gửi thử ngay lập tức báo thức cố định hoặc lịch trình tùy chỉnh vào Discord."""
+        """Gửi thử ngay lập tức báo thức cố định hoặc lịch trình tùy chỉnh (chỉ Chủ/Quản Lý)."""
         session_data = await self._get_session(request)
         if not session_data:
             return web.json_response(
@@ -683,9 +801,9 @@ class WebDashboard:
 
         if kind in ("6am", "10pm"):
             guilds = list(getattr(self.bot, "guilds", None) or [])
-            if not any(self._user_can_access_guild(uid, g) for g in guilds):
+            if not any(self._user_can_manage_schedules(uid, g) for g in guilds):
                 return web.json_response(
-                    {"success": False, "error": "Bạn không thuộc máy chủ này nên không thể chỉnh sửa lịch trình."},
+                    {"success": False, "error": "Chỉ Chủ Phòng Trà hoặc Quản Lý Phòng Trà mới được chỉnh sửa hoặc gửi thử lịch trình máy chủ."},
                     status=403,
                 )
             self._schedule_test_cooldowns[uid] = now_ts
@@ -709,9 +827,9 @@ class WebDashboard:
             return web.json_response({"success": False, "msg": "Không tìm thấy lịch trình này trong DB."}, status=404)
 
         target_guild = self.bot.get_guild(int(schedule["guild_id"])) if str(schedule.get("guild_id") or "").isdigit() else None
-        if not self._user_can_access_guild(uid, target_guild):
+        if not self._user_can_manage_schedules(uid, target_guild):
             return web.json_response(
-                {"success": False, "error": "Bạn không thuộc máy chủ này nên không thể chỉnh sửa lịch trình."},
+                {"success": False, "error": "Chỉ Chủ Phòng Trà hoặc Quản Lý Phòng Trà mới được chỉnh sửa hoặc gửi thử lịch trình máy chủ."},
                 status=403,
             )
 
@@ -722,7 +840,7 @@ class WebDashboard:
         return web.json_response({"success": False, "msg": f"Không gửi được tới kênh: {res.get('error')}"})
 
     async def api_post_schedules(self, request):
-        """Thêm lịch báo thức mới (yêu cầu đăng nhập Discord)."""
+        """Thêm lịch báo thức mới (chỉ Chủ Phòng Trà hoặc Quản Lý Phòng Trà)."""
         session_data = await self._get_session(request)
         if not session_data:
             return web.json_response(
@@ -742,18 +860,41 @@ class WebDashboard:
                 return web.json_response({"success": False, "error": "Thiếu dữ liệu bắt buộc!"})
             if not time_str:
                 return web.json_response({"success": False, "error": "Giờ kích hoạt không hợp lệ (dạng HH:MM)."})
+            if len(prompt) > MAX_SCHEDULE_PROMPT_LEN:
+                return web.json_response(
+                    {"success": False, "error": f"Nội dung nhắc nhở tối đa {MAX_SCHEDULE_PROMPT_LEN} ký tự."},
+                    status=400,
+                )
+            if len(weather_location) > MAX_WEATHER_LOC_LEN:
+                return web.json_response(
+                    {"success": False, "error": f"Tên địa điểm thời tiết tối đa {MAX_WEATHER_LOC_LEN} ký tự."},
+                    status=400,
+                )
+
+            block = check_safety_and_scope(prompt)
+            if block is not None:
+                _, refusal = build_refusal_reply(block.category)
+                return web.json_response({"success": False, "error": refusal}, status=400)
 
             guild = self.bot.get_guild(int(guild_id))
             channel = guild.get_channel(int(channel_id)) if guild else None
             if not guild or not isinstance(channel, discord.TextChannel):
                 return web.json_response({"success": False, "error": "Không tìm thấy máy chủ hoặc kênh văn bản đã chọn."})
-            if not self._user_can_access_guild(str(session_data["user_id"]), guild):
+            if not self._user_can_manage_schedules(str(session_data["user_id"]), guild):
                 return web.json_response(
-                    {"success": False, "error": "Bạn không thuộc máy chủ này nên không thể chỉnh sửa lịch trình."},
+                    {"success": False, "error": "Chỉ Chủ Phòng Trà hoặc Quản Lý Phòng Trà mới được chỉnh sửa hoặc gửi thử lịch trình máy chủ."},
                     status=403,
                 )
             if getattr(guild, "me", None) and not channel.permissions_for(guild.me).send_messages:
                 return web.json_response({"success": False, "error": f"Bot thiếu quyền Send Messages tại #{channel.name}."})
+
+            existing_scheds = await db_manager.get_schedules()
+            guild_count = sum(1 for r in (existing_scheds or []) if str(r.get("guild_id")) == str(guild_id))
+            if guild_count >= MAX_SCHEDULES_PER_GUILD:
+                return web.json_response(
+                    {"success": False, "error": f"Mỗi máy chủ chỉ được tạo tối đa {MAX_SCHEDULES_PER_GUILD} lịch trình tùy chỉnh."},
+                    status=400,
+                )
 
             success, err_msg = await db_manager.add_schedule(
                 guild_id, channel_id, time_str, prompt, weather_location
@@ -763,10 +904,10 @@ class WebDashboard:
             return web.json_response({"success": False, "error": err_msg})
         except Exception as e:
             logger.error(f"Lỗi POST /api/schedules: {e}")
-            return web.json_response({"success": False, "error": str(e)})
+            return web.json_response({"success": False, "error": "Không thể lưu lịch trình lúc này."}, status=500)
 
     async def api_delete_schedules(self, request):
-        """Xóa lịch báo thức (yêu cầu đăng nhập Discord)."""
+        """Xóa lịch báo thức (chỉ Chủ Phòng Trà hoặc Quản Lý Phòng Trà)."""
         session_data = await self._get_session(request)
         if not session_data:
             return web.json_response(
@@ -783,9 +924,9 @@ class WebDashboard:
             if not schedule:
                 return web.json_response({"success": False, "error": "Không tìm thấy lịch trình."}, status=404)
             target_guild = self.bot.get_guild(int(schedule["guild_id"])) if str(schedule.get("guild_id") or "").isdigit() else None
-            if not self._user_can_access_guild(str(session_data["user_id"]), target_guild):
+            if not self._user_can_manage_schedules(str(session_data["user_id"]), target_guild):
                 return web.json_response(
-                    {"success": False, "error": "Bạn không thuộc máy chủ này nên không thể chỉnh sửa lịch trình."},
+                    {"success": False, "error": "Chỉ Chủ Phòng Trà hoặc Quản Lý Phòng Trà mới được chỉnh sửa hoặc gửi thử lịch trình máy chủ."},
                     status=403,
                 )
 
@@ -793,10 +934,10 @@ class WebDashboard:
             return web.json_response({"success": success})
         except Exception as e:
             logger.error(f"Lỗi DELETE /api/schedules: {e}")
-            return web.json_response({"success": False, "error": str(e)})
+            return web.json_response({"success": False, "error": "Không thể xóa lịch trình lúc này."}, status=500)
 
     async def api_leaderboard(self, request):
-        """Trả về danh sách top 50 người dùng có EXP cao nhất."""
+        """Trả về danh sách top 50 người dùng có EXP cao nhất (không lộ Discord Snowflake ID)."""
         top_users = await db_manager.get_top_users(limit=50)
         default_avatar = "https://cdn.discordapp.com/embed/avatars/0.png"
 
@@ -813,7 +954,6 @@ class WebDashboard:
             if user:
                 result.append({
                     "rank": rank,
-                    "id": uid_str,
                     "username": str(user.name),
                     "display_name": user.display_name,
                     "avatar": user.display_avatar.url if getattr(user, "display_avatar", None) else default_avatar,
@@ -823,7 +963,6 @@ class WebDashboard:
             else:
                 result.append({
                     "rank": rank,
-                    "id": uid_str,
                     "username": f"user_{uid_str[-4:]}",
                     "display_name": f"Nhà Lữ Hành #{uid_str[-4:]}",
                     "avatar": default_avatar,

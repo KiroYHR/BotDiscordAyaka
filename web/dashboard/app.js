@@ -50,8 +50,11 @@ const COMMANDS_CATALOG = [
     { cmd: '!lyrics', aliases: '!loibaihat', cat: 'music', catLabel: 'Âm Nhạc', desc: 'Tra cứu lời bài hát đang phát.' },
     { cmd: '!remember / !memories / !forget', aliases: '!nho, !trinho, !quen', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Lưu, xem hoặc xóa trí nhớ dài hạn của Ayaka về cậu (đồng bộ Discord ↔ AIRI 3D).' },
     { cmd: '!rolesetup [all|staff|game|clone]', aliases: '!setuprole, !taorole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tạo/gắn bộ 8 Role cốt lõi: Chủ Phòng Trà, Quản Lý, 4 Role Game (Giftcode) & Clone (mốc Level chỉ là Thành Tựu).' },
+    { cmd: '!roleperms', aliases: '!phanquyen, !setupperms', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Tự áp bộ phân quyền chuẩn cho @everyone, Quản Lý Phòng Trà, 4 Role Game & hạn chế cho Clone.' },
     { cmd: '!setmanager / !setclone @user', aliases: '!quanly, !clone', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Bổ nhiệm Quản Lý Phòng Trà (chỉ Chủ) hoặc gắn nhãn tài khoản phụ Clone.' },
     { cmd: '!title <tên> [#màu]', aliases: '!danhhieu, !doititle', cat: 'level', catLabel: 'Cấp Độ', desc: 'Tự do đổi Danh Hiệu riêng (miễn phí ở Lv.10 👑, hoặc 1 vé title_ticket / 1.600 💎).' },
+    { cmd: '!nickbadge [icon|full|off]', aliases: '!huyhieu, !ganicon', cat: 'level', catLabel: 'Cấp Độ', desc: 'Bật/tắt tự động gắn icon thành tựu (🌱/⚔️/🌸/👑) ngay kế bên tên Discord (nickname).' },
+    { cmd: '!syncnicks [icon|full]', aliases: '!gandanhhieu, !syncbadge', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Đồng bộ huy hiệu thành tựu kế bên tên cho toàn bộ thành viên trong server.' },
     { cmd: '!channelsetup / !voicesetup [clean]', aliases: '!khoakenh, !setupvoice', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Khóa #bản-tin & #code-game chỉ bot nhắn tin; tạo 2 mục thoại & chia 3 phòng game HoYoverse + Minecraft.' },
     { cmd: '!rolepanel / !rolestatus / !myrole / !rolecleanup', aliases: '!bangrole, !xemrole, !donrole', cat: 'server', catLabel: 'Dịch Vụ Server', desc: 'Bảng nút 4 Role Game, xem trạng thái, xem thành tựu Level hoặc xóa 4 Role level cũ thừa.' },
     { cmd: '!affection / !gift <mã>', aliases: '!thiencam, !tangqua', cat: 'gacha', catLabel: 'Gacha & Quà', desc: 'Xem Độ Thiện Cảm với Ayaka và tặng quà bằng Nguyên Thạch.' },
@@ -550,8 +553,12 @@ window.loadChannels = function() {
     if (!guildSelect || !channelSelect) return;
 
     if (guildSelect.options.length <= 1 && channelsData.length === 0) {
-        fetch('/api/channels').then(res => res.json()).then(data => {
-            channelsData = Array.isArray(data) ? data : [];
+        fetch('/api/channels').then(res => {
+            if (res.status === 401) return null;
+            return res.json();
+        }).then(data => {
+            if (!Array.isArray(data)) return;
+            channelsData = data;
             const seenGuilds = new Map();
             channelsData.forEach(c => {
                 if (!seenGuilds.has(c.guild_id)) {
@@ -594,6 +601,11 @@ window.loadSystemAlarms = async function() {
 
     try {
         const res = await fetch('/api/schedules/system');
+        if (res.status === 401) {
+            if (timeEl) timeEl.textContent = '🔒 Đăng nhập để xem lịch trình';
+            listEl.innerHTML = '<div class="empty-state"><p>Đăng nhập Discord để xem báo thức cố định và kênh nhận tin của máy chủ.</p></div>';
+            return;
+        }
         const data = await res.json();
         if (timeEl) {
             const loopState = data.loop_running ? 'Vòng lặp đang chạy' : 'Chưa kích hoạt';
@@ -702,6 +714,10 @@ window.loadSchedules = async function() {
 
     try {
         const res = await fetch('/api/schedules');
+        if (res.status === 401) {
+            list.innerHTML = '<div class="empty-state"><p>Đăng nhập Discord để xem &amp; quản lý lịch trình của máy chủ.</p></div>';
+            return;
+        }
         const data = await res.json();
 
         if (!Array.isArray(data) || data.length === 0) {
@@ -1353,6 +1369,12 @@ window.fetchUserProfile = async function() {
             if (scheduleHint) scheduleHint.style.display = 'none';
 
             window.applyCharacterTheme(data.character || 'ayaka');
+            if (!window._schedAuthedLoaded) {
+                window._schedAuthedLoaded = true;
+                window.loadChannels();
+                window.loadSystemAlarms();
+                window.loadSchedules();
+            }
         } else if (petBadge) {
             petBadge.style.display = 'none';
         }

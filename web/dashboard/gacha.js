@@ -31,6 +31,16 @@ function normalizeCharacterId(charId) {
     return charId;
 }
 
+function _escGacha(str) {
+    if (typeof window.escapeHtml === 'function') return window.escapeHtml(str);
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function showUiMessage(title, msg) {
     if (typeof window.showModal === 'function') {
         window.showModal(title, msg);
@@ -244,16 +254,16 @@ function renderCurrentGachaView() {
 
         card.innerHTML = `
             <div class="card-image-wrapper">
-                <img src="${char.image}" alt="${char.name}" width="150" height="180" loading="lazy" data-fallback="${fallbackImg}" onerror="if(this.src!==this.dataset.fallback){this.src=this.dataset.fallback;}else{this.src='https://cdn.discordapp.com/embed/avatars/0.png';}">
+                <img src="${_escGacha(char.image)}" alt="${_escGacha(char.name)}" width="150" height="180" loading="lazy" data-fallback="${_escGacha(fallbackImg)}" onerror="if(this.src!==this.dataset.fallback){this.src=this.dataset.fallback;}else{this.src='https://cdn.discordapp.com/embed/avatars/0.png';}">
                 ${isOwned
                     ? `<div class="copies-badge">${copies >= 7 ? 'MAX C6' : `C${copies - 1}`}</div>`
                     : `<div class="lock-overlay"><i class="fa-solid fa-lock"></i> Chưa có</div>`
                 }
-                ${tagText ? `<div class="element-badge">${tagText}</div>` : ''}
-                <div class="rarity-badge rarity-tag-${rarityKey}">${char.rarity}</div>
+                ${tagText ? `<div class="element-badge">${_escGacha(tagText)}</div>` : ''}
+                <div class="rarity-badge rarity-tag-${_escGacha(rarityKey)}">${_escGacha(char.rarity)}</div>
             </div>
             <div class="card-info">
-                <h4>${char.name}</h4>
+                <h4>${_escGacha(char.name)}</h4>
                 <div class="stars">${starsStr}</div>
             </div>
         `;
@@ -268,17 +278,17 @@ function showCharacterDetails(char, copies) {
     const constellationText = isOwned ? (copies >= 7 ? 'C6 (Đã mở khóa tối đa)' : `C${copies - 1}`) : 'Chưa sở hữu';
     const rKey = (char.rarity || 'r').toLowerCase();
 
-    const titleHtml = `${char.name} <span class="rarity-badge rarity-tag-${rKey}" style="position: static; vertical-align: middle;">${char.rarity}</span>`;
+    const titleHtml = `${_escGacha(char.name)} <span class="rarity-badge rarity-tag-${_escGacha(rKey)}" style="position: static; vertical-align: middle;">${_escGacha(char.rarity)}</span>`;
     const bodyHtml = `
         <div style="display: flex; gap: 15px; align-items: center; margin-bottom: 12px; text-align: left;">
-            <img src="${char.image}" onerror="this.src='https://cdn.discordapp.com/embed/avatars/0.png'" style="width: 72px; height: 72px; border-radius: 10px; object-fit: cover; border: 2px solid var(--primary-color);">
+            <img src="${_escGacha(char.image)}" onerror="this.src='https://cdn.discordapp.com/embed/avatars/0.png'" style="width: 72px; height: 72px; border-radius: 10px; object-fit: cover; border: 2px solid var(--primary-color);">
             <div>
-                <div><strong>Thuộc tính:</strong> ${char.element || char.path || char.role || 'Tiêu chuẩn'}</div>
-                <div><strong>Trạng thái:</strong> <span style="color: ${isOwned ? 'var(--primary-color)' : 'var(--text-secondary)'}; font-weight: 700;">${constellationText}</span></div>
-                <div><strong>Số bản đã quay:</strong> ${copies} / 7</div>
+                <div><strong>Thuộc tính:</strong> ${_escGacha(char.element || char.path || char.role || 'Tiêu chuẩn')}</div>
+                <div><strong>Trạng thái:</strong> <span style="color: ${isOwned ? 'var(--primary-color)' : 'var(--text-secondary)'}; font-weight: 700;">${_escGacha(constellationText)}</span></div>
+                <div><strong>Số bản đã quay:</strong> ${Number(copies)} / 7</div>
             </div>
         </div>
-        <p style="font-size: 0.9em; text-align: left; line-height: 1.5; margin: 0;">${char.bio || 'Một nhân vật ưu tú thuộc đa vũ trụ HoYoverse.'}</p>
+        <p style="font-size: 0.9em; text-align: left; line-height: 1.5; margin: 0;">${_escGacha(char.bio || 'Một nhân vật ưu tú thuộc đa vũ trụ HoYoverse.')}</p>
     `;
 
     if (typeof window.showHtmlModal === 'function') {
@@ -319,10 +329,10 @@ function showGachaResultModal(data, count) {
         const borderColor = rKey === 'l' ? '#ff0055' : (rKey === 'ssr' ? '#f5af19' : (rKey === 'sr' ? '#a855f7' : '#60a5fa'));
         return `
             <div style="display: flex; align-items: center; gap: 10px; padding: 6px 10px; margin-bottom: 6px; border-radius: 8px; background: rgba(0,0,0,0.18); border-left: 4px solid ${borderColor};">
-                <img src="${c.image}" style="width: 38px; height: 38px; border-radius: 6px; object-fit: cover;" onerror="this.src='https://cdn.discordapp.com/embed/avatars/0.png'">
+                <img src="${_escGacha(c.image)}" style="width: 38px; height: 38px; border-radius: 6px; object-fit: cover;" onerror="this.src='https://cdn.discordapp.com/embed/avatars/0.png'">
                 <div style="flex: 1; text-align: left;">
-                    <div style="font-weight: bold; font-size: 0.9em;">${c.name} <span class="rarity-badge rarity-tag-${rKey}" style="position: static;">${c.rarity}</span></div>
-                    <div style="font-size: 0.78em; opacity: 0.85;">${c.element || ''} ${c.is_refund ? '• 🔁 Đã quy đổi vé' : `• Bản thứ ${c.copies}/7`}</div>
+                    <div style="font-weight: bold; font-size: 0.9em;">${_escGacha(c.name)} <span class="rarity-badge rarity-tag-${_escGacha(rKey)}" style="position: static;">${_escGacha(c.rarity)}</span></div>
+                    <div style="font-size: 0.78em; opacity: 0.85;">${_escGacha(c.element || '')} ${c.is_refund ? '• 🔁 Đã quy đổi vé' : `• Bản thứ ${Number(c.copies)}/7`}</div>
                 </div>
             </div>
         `;

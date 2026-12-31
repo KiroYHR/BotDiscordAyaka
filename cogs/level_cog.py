@@ -247,6 +247,12 @@ class LevelCog(commands.Cog):
                     if ach and int(ach["min_level"]) == new_level
                     else ""
                 )
+                role_cog = self.bot.get_cog("RoleCog")
+                if role_cog and hasattr(role_cog, "sync_member_achievement_nick"):
+                    try:
+                        await role_cog.sync_member_achievement_nick(message.author, new_level)
+                    except Exception as nick_err:
+                        logger.warning(f"Không đồng bộ được huy hiệu nickname cho {message.author}: {nick_err}")
                 max_txt = (
                     f"\n👑 **CẤP TỐI ĐA (Lv.{MAX_LEVEL})!** Cậu đã mở khóa quyền tự do tạo & đổi Danh Hiệu **`!title <tên> [#màu]` miễn phí** không giới hạn!"
                     if new_level >= MAX_LEVEL

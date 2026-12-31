@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import os
+import time
 from datetime import datetime, timedelta
 from typing import Any, Optional
 import pytz
@@ -20,6 +21,21 @@ from data.shop_items import (
 logger = logging.getLogger("AyakaDatabase")
 
 UNIFIED_MC_IDS = ("gs_aether", "gs_lumine", "hsr_caelus", "hsr_stelle")
+SESSION_TTL_SECONDS = 86400 * 30
+
+
+def is_session_expired(created_at: Optional[float], now_ts: Optional[float] = None) -> bool:
+    """Kiểm tra phiên đăng nhập Web Dashboard đã quá hạn 30 ngày hay chưa."""
+    if created_at is None:
+        return True
+    try:
+        ts = float(created_at)
+    except (TypeError, ValueError):
+        return True
+    if ts <= 0:
+        return True
+    current = float(now_ts) if now_ts is not None else time.time()
+    return (current - ts) > SESSION_TTL_SECONDS
 
 
 def normalize_schedule_time(raw: str) -> Optional[str]:
@@ -106,6 +122,7 @@ class AyakaDatabase:
                     await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_display_name TEXT DEFAULT ''")
                     await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_title TEXT DEFAULT ''")
                     await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_title_role_id TEXT DEFAULT ''")
+                    await db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS nick_badge_enabled INTEGER DEFAULT 1")
                 except Exception as e:
                     logger.warning(f"Lỗi khi Alter Table users (có thể đã tồn tại): {e}")
                 
@@ -590,12 +607,14 @@ class AyakaDatabase:
                 return None
             out = dict(u)
             out["level"] = min(MAX_LEVEL, max(1, int(out.get("level") or 1)))
+            out["nick_badge_enabled"] = int(out.get("nick_badge_enabled", 1) if out.get("nick_badge_enabled") is not None else 1)
             return out
         async with self.pool.acquire() as db:
             row = await db.fetchrow('SELECT * FROM users WHERE user_id = $1', user_id)
             if row:
                 out = dict(row)
                 out["level"] = min(MAX_LEVEL, max(1, int(out.get("level") or 1)))
+                out["nick_badge_enabled"] = int(out.get("nick_badge_enabled", 1) if out.get("nick_badge_enabled") is not None else 1)
                 return out
             return None
 
@@ -736,6 +755,32 @@ class AyakaDatabase:
                 await db.execute('UPDATE users SET custom_title_role_id = $1 WHERE user_id = $2', rid, uid)
         except Exception as e:
             logger.error(f"Lỗi update_custom_title_role_id: {e}")
+
+    async def set_nick_badge_enabled(self, user_id: str, enabled: bool) -> bool:
+        """Bật/tắt tự động gắn huy hiệu thành tựu lên biệt danh Discord."""
+        uid = str(user_id or "").strip()
+        if not uid:
+            return False
+        flag = 1 if enabled else 0
+        if not self.pool:
+            u = self._ram_users.setdefault(uid, {"user_id": uid, "level": 1, "exp": 0, "primogems": 0})
+            u["nick_badge_enabled"] = flag
+            return True
+        try:
+            async with self.pool.acquire() as db:
+                await db.execute(
+                    '''
+                    INSERT INTO users (user_id, nick_badge_enabled)
+                    VALUES ($1, $2)
+                    ON CONFLICT (user_id) DO UPDATE SET nick_badge_enabled = EXCLUDED.nick_badge_enabled
+                    ''',
+                    uid,
+                    flag,
+                )
+            return True
+        except Exception as e:
+            logger.error(f"Lỗi set_nick_badge_enabled: {e}")
+            return False
 
     async def claim_daily(self, user_id: str) -> dict[str, Any]:
         """Thực hiện điểm danh hàng ngày nhận Nguyên Thạch và duy trì chuỗi."""
@@ -923,19 +968,25 @@ class AyakaDatabase:
                     INSERT INTO web_sessions (session_id, user_id, discord_data, created_at)
                     VALUES ($1, $2, $3, EXTRACT(EPOCH FROM NOW()))
                     ON CONFLICT (session_id) 
-                    DO UPDATE SET user_id = EXCLUDED.user_id, discord_data = EXCLUDED.discord_data
+                    DO UPDATE SET user_id = EXCLUDED.user_id, discord_data = EXCLUDED.discord_data, created_at = EXTRACT(EPOCH FROM NOW())
                 ''', session_id, user_id, discord_data_str)
         except Exception as e:
             logger.error(f"Lỗi save_session: {e}")
 
     async def get_session(self, session_id):
-        """Lấy thông tin session."""
-        if not self.pool:
+        """Lấy thông tin session (tự hủy nếu quá hạn 30 ngày)."""
+        if not self.pool or not session_id:
             return None
         try:
             async with self.pool.acquire() as db:
-                row = await db.fetchrow('SELECT user_id, discord_data FROM web_sessions WHERE session_id = $1', session_id)
+                row = await db.fetchrow(
+                    'SELECT user_id, discord_data, created_at FROM web_sessions WHERE session_id = $1',
+                    session_id,
+                )
                 if row:
+                    if is_session_expired(row["created_at"]):
+                        await db.execute('DELETE FROM web_sessions WHERE session_id = $1', session_id)
+                        return None
                     return {
                         "user_id": row["user_id"],
                         "discord_data": json.loads(row["discord_data"])

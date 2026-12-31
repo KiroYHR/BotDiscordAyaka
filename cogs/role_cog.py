@@ -76,6 +76,121 @@ LEGACY_LEVEL_ROLE_NAMES: tuple[str, ...] = (
 )
 LEGACY_VOICE_REPLACE_NAMES: tuple[str, ...] = ("🌍 Phòng HoYoverse",)
 LEGACY_VOICE_OPTIONAL_CLEAN_NAMES: tuple[str, ...] = ("➕ Tạo Phòng Thoại", "🔇 Treo Máy (AFK)")
+GAME_VOICE_ROOM_MAP: dict[str, str] = {
+    "game_genshin": "🌍 Genshin Impact",
+    "game_hkrpg": "🚂 Honkai: Star Rail",
+    "game_nap": "📼 Zenless Zone Zero",
+    "game_minecraft": "⛏️ Minecraft",
+}
+_ACH_ICONS: tuple[str, ...] = ("🌱", "⚔️", "🌸", "👑", "✨")
+_KNOWN_ACH_TITLES: tuple[str, ...] = tuple(
+    " ".join(str(t["name"]).split()[1:]).strip().lower()
+    for t in LEVEL_ACHIEVEMENTS
+    if len(str(t["name"]).split()) > 1
+)
+
+
+def strip_achievement_nick_prefix(raw_name: str) -> str:
+    """Bỏ icon thành tựu đầu tên và phần ' • <thành tựu>' cuối tên để gắn lại không bị trùng."""
+    text = " ".join(str(raw_name or "").replace("\ufe0f", "").split()).strip()
+    changed = True
+    while changed and text:
+        changed = False
+        for icon in _ACH_ICONS:
+            clean_icon = icon.replace("\ufe0f", "")
+            if text.startswith(clean_icon):
+                text = text[len(clean_icon):].strip()
+                changed = True
+    if " • " in text:
+        left, right = text.rsplit(" • ", 1)
+        if right.strip().lower() in _KNOWN_ACH_TITLES:
+            text = left.strip()
+    return text.strip()
+
+
+def format_member_achievement_nick(
+    base_name: str,
+    level: int,
+    custom_title: str = "",
+    style: str = "icon",
+) -> Optional[str]:
+    """Tạo biệt danh Discord (tối đa 32 ký tự) kèm icon/danh hiệu thành tựu ngay kế bên tên."""
+    ach = get_level_achievement(level)
+    custom = " ".join(str(custom_title or "").strip().split())
+    if ach is None and not custom:
+        return None
+    if ach is not None:
+        parts = str(ach["name"]).split(" ", 1)
+        icon = parts[0]
+        ach_title = parts[1].strip() if len(parts) > 1 else ""
+    else:
+        icon = "✨"
+        ach_title = ""
+
+    clean_base = strip_achievement_nick_prefix(base_name) or "Nhà Lữ Hành"
+    title_text = custom or ach_title
+
+    if (style or "icon").strip().lower() == "full" and title_text:
+        full_with_icon = f"{icon} {clean_base} • {title_text}"
+        if len(full_with_icon) <= 32:
+            return full_with_icon
+        full_no_icon = f"{clean_base} • {title_text}"
+        if len(full_no_icon) <= 32:
+            return full_no_icon
+
+    nick_icon = f"{icon} {clean_base}"
+    return nick_icon[:32].strip()
+
+
+async def sync_member_achievement_nick(
+    member: Any,
+    level: int,
+    custom_title: str = "",
+    style: str = "icon",
+    db: Any = None,
+    force: bool = False,
+) -> tuple[bool, str]:
+    """Tự động gắn icon/danh hiệu thành tựu vào biệt danh Discord của thành viên (tôn trọng giới hạn Discord)."""
+    guild = getattr(member, "guild", None)
+    if guild is None:
+        return False, "no_guild"
+
+    active_db = db if db is not None else db_manager
+    if not force and hasattr(active_db, "get_user_profile"):
+        prof = await active_db.get_user_profile(str(getattr(member, "id", "")))
+        if prof is not None and int(prof.get("nick_badge_enabled", 1)) == 0:
+            return False, "disabled"
+        if not custom_title and prof is not None:
+            custom_title = str(prof.get("custom_title") or "")
+
+    base = str(getattr(member, "nick", None) or getattr(member, "display_name", None) or getattr(member, "name", ""))
+    desired = format_member_achievement_nick(base, level, custom_title=custom_title, style=style)
+    if not desired:
+        return False, "no_achievement"
+
+    if getattr(member, "id", None) == getattr(guild, "owner_id", None):
+        return False, f"owner:{desired}"
+
+    me = getattr(guild, "me", None)
+    perms = getattr(me, "guild_permissions", None) if me is not None else None
+    if not getattr(perms, "manage_nicknames", False):
+        return False, "missing_perm"
+
+    bot_top = getattr(me, "top_role", None)
+    mem_top = getattr(member, "top_role", None)
+    if mem_top is not None and bot_top is not None:
+        if int(getattr(mem_top, "position", 0) or 0) >= int(getattr(bot_top, "position", 0) or 0):
+            return False, f"hierarchy:{desired}"
+
+    if str(getattr(member, "nick", "") or "") == desired:
+        return True, "unchanged"
+
+    try:
+        await member.edit(nick=desired, reason=f"Ayaka: gắn huy hiệu thành tựu Lv.{level}")
+        return True, desired
+    except Exception as exc:
+        logger.warning(f"Không đổi được nickname cho {getattr(member, 'name', member)}: {exc}")
+        return False, f"error:{str(exc)[:80]}"
 
 GIFTCODE_TO_ROLE_KEY: dict[str, str] = {
     meta["giftcode_key"]: key
@@ -235,13 +350,194 @@ def _build_staff_permissions(is_admin: bool) -> discord.Permissions:
         manage_messages=True,
         manage_channels=True,
         manage_roles=True,
+        view_audit_log=True,
+        manage_events=True,
+        create_events=True,
+        kick_members=True,
+        moderate_members=True,
+        manage_nicknames=True,
+        create_instant_invite=True,
+        manage_threads=True,
+        mention_everyone=True,
+        send_messages=True,
+        embed_links=True,
+        attach_files=True,
+        add_reactions=True,
+        read_message_history=True,
         mute_members=True,
         deafen_members=True,
         move_members=True,
-        kick_members=True,
-        manage_nicknames=True,
-        moderate_members=True,
+        priority_speaker=True,
+        connect=True,
+        speak=True,
+        stream=True,
     )
+
+
+def _build_everyone_permissions() -> discord.Permissions:
+    """Bộ quyền nền an toàn cho @everyone (giữ chat/voice/emoji bình thường, tắt spam/quản trị)."""
+    return discord.Permissions(
+        view_channel=True,
+        create_instant_invite=True,
+        change_nickname=True,
+        send_messages=True,
+        send_messages_in_threads=True,
+        embed_links=True,
+        attach_files=True,
+        add_reactions=True,
+        use_external_emojis=True,
+        use_external_stickers=True,
+        read_message_history=True,
+        use_application_commands=True,
+        send_polls=True,
+        connect=True,
+        speak=True,
+        stream=True,
+        use_voice_activation=True,
+        use_soundboard=True,
+        use_external_sounds=True,
+    )
+
+
+async def apply_role_permissions_matrix(
+    guild: Any,
+    db: Any = None,
+) -> tuple[list[str], list[str]]:
+    """Tự động áp bộ phân quyền chuẩn cho @everyone, Quản Lý Phòng Trà, 4 Role Game & Clone."""
+    ok, perm_msg = check_bot_role_permission(guild)
+    if not ok:
+        return [], [perm_msg]
+
+    active_db = db if db is not None else db_manager
+    saved_map = await active_db.get_guild_roles(str(guild.id)) if hasattr(active_db, "get_guild_roles") else {}
+    me = getattr(guild, "me", None)
+    can_manage_channels = bool(getattr(getattr(me, "guild_permissions", None), "manage_channels", False))
+
+    applied: list[str] = []
+    warnings: list[str] = []
+
+    # 1) @everyone
+    default_role = getattr(guild, "default_role", None)
+    if default_role is not None:
+        try:
+            await default_role.edit(
+                permissions=_build_everyone_permissions(),
+                reason="Ayaka: chuẩn hóa quyền nền an toàn cho @everyone",
+            )
+            applied.append("🌐 **@everyone:** giữ chat/ảnh/voice bình thường; tắt `@everyone`/`@here`, `TTS`, tạo Thread tự do & toàn bộ quyền quản trị.")
+        except Exception as exc:
+            warnings.append(f"Không sửa được quyền `@everyone`: {str(exc)[:80]}")
+
+    # 2) Quản Lý Phòng Trà
+    mgr_role = resolve_guild_role(guild, "staff_manager", str(STAFF_ROLES["staff_manager"]["name"]), saved_map)
+    if mgr_role is not None:
+        ok_m, m_err = check_bot_role_permission(guild, mgr_role)
+        if ok_m:
+            try:
+                await mgr_role.edit(
+                    permissions=_build_staff_permissions(False),
+                    reason="Ayaka: áp quyền điều hành cho Quản Lý Phòng Trà",
+                )
+                applied.append(
+                    f"🍵 **{mgr_role.name}:** bật quản lý tin nhắn/kênh/role/nhật ký/sự kiện, đổi biệt danh, Kick/Timeout & điều phối voice (tắt `Administrator`)."
+                )
+            except Exception as exc:
+                warnings.append(f"Không sửa được quyền **{mgr_role.name}**: {str(exc)[:80]}")
+        else:
+            warnings.append(f"Role **{mgr_role.name}** đang nằm trên Ayaka — giữ nguyên quyền hiện tại (kéo Ayaka lên trên nếu muốn bot tự cập nhật).")
+
+    # 3) 4 Role Game (quyền nền sạch + mentionable + ưu tiên nhẹ ở phòng thoại game tương ứng)
+    voice_by_name = {
+        str(getattr(vc, "name", "") or "").strip().lower(): vc
+        for vc in (getattr(guild, "voice_channels", None) or [])
+    }
+    game_updated = 0
+    game_vc_perks = 0
+    for rkey, meta in GAME_SELF_ROLES.items():
+        grole = resolve_guild_role(guild, rkey, str(meta["name"]), saved_map)
+        if grole is None:
+            continue
+        if check_bot_role_permission(guild, grole)[0]:
+            try:
+                await grole.edit(
+                    permissions=discord.Permissions.none(),
+                    mentionable=True,
+                    reason="Ayaka: Role Game sạch & bật tag nhận Giftcode",
+                )
+                game_updated += 1
+            except Exception as exc:
+                warnings.append(f"Không sửa được Role **{grole.name}**: {str(exc)[:80]}")
+        if can_manage_channels:
+            vc_target_name = GAME_VOICE_ROOM_MAP.get(rkey, "").strip().lower()
+            vc_obj = voice_by_name.get(vc_target_name)
+            if vc_obj is not None:
+                try:
+                    await vc_obj.set_permissions(
+                        grole,
+                        overwrite=discord.PermissionOverwrite(priority_speaker=True, create_instant_invite=True),
+                        reason="Ayaka: ưu tiên nhẹ cho thành viên có Role game",
+                    )
+                    game_vc_perks += 1
+                except Exception as exc:
+                    warnings.append(f"Không gắn quyền phòng thoại cho **{grole.name}**: {str(exc)[:80]}")
+    if game_updated or game_vc_perks:
+        applied.append(
+            f"🎮 **4 Role Game:** đã chuẩn hóa **{game_updated}** Role (quyền sạch + bật `Mentionable` nhận Giftcode) & gắn ưu tiên `Priority Speaker`/mời vào phòng game tương ứng cho **{game_vc_perks}** phòng thoại."
+        )
+
+    # 4) Clone (hạn chế spam, tạo link mời, thread, TTS, file/embed, soundboard — bỏ qua kênh bot_test)
+    clone_role = resolve_guild_role(guild, str(CLONE_ROLE["key"]), str(CLONE_ROLE["name"]), saved_map)
+    if clone_role is not None:
+        if check_bot_role_permission(guild, clone_role)[0]:
+            try:
+                await clone_role.edit(
+                    permissions=discord.Permissions.none(),
+                    mentionable=False,
+                    reason="Ayaka: giữ quyền gốc Clone sạch",
+                )
+            except Exception as exc:
+                warnings.append(f"Không sửa được Role **{clone_role.name}**: {str(exc)[:80]}")
+        if can_manage_channels:
+            clone_text_ow = discord.PermissionOverwrite(
+                create_instant_invite=False,
+                mention_everyone=False,
+                create_public_threads=False,
+                create_private_threads=False,
+                send_tts_messages=False,
+                embed_links=False,
+                attach_files=False,
+            )
+            clone_vc_ow = discord.PermissionOverwrite(
+                create_instant_invite=False,
+                priority_speaker=False,
+                use_soundboard=False,
+                use_external_sounds=False,
+            )
+            tc_count = 0
+            vc_count = 0
+            for ch in list(getattr(guild, "text_channels", None) or []):
+                cname = str(getattr(ch, "name", "") or "").lower()
+                if "bot_test" in cname or "bot test" in cname:
+                    continue
+                try:
+                    await ch.set_permissions(clone_role, overwrite=clone_text_ow, reason="Ayaka: hạn chế tài khoản phụ Clone")
+                    tc_count += 1
+                except Exception as exc:
+                    warnings.append(f"Không hạn chế Clone ở #{getattr(ch, 'name', '?')}: {str(exc)[:80]}")
+            for vc in list(getattr(guild, "voice_channels", None) or []):
+                vname = str(getattr(vc, "name", "") or "").lower()
+                if "bot test" in vname or "bot_test" in vname:
+                    continue
+                try:
+                    await vc.set_permissions(clone_role, overwrite=clone_vc_ow, reason="Ayaka: hạn chế tài khoản phụ Clone")
+                    vc_count += 1
+                except Exception as exc:
+                    warnings.append(f"Không hạn chế Clone ở phòng thoại {getattr(vc, 'name', '?')}: {str(exc)[:80]}")
+            applied.append(
+                f"🎭 **{clone_role.name}:** đã siết quyền tài khoản phụ trên **{tc_count}** kênh chat & **{vc_count}** kênh thoại (tắt tạo link mời, `@everyone`, tạo thread, `TTS`, gửi file/embed & soundboard; vẫn chat/nghe bình thường)."
+            )
+
+    return applied, warnings
 
 
 async def arrange_managed_role_positions(
@@ -710,6 +1006,15 @@ class RoleCog(commands.Cog):
     async def sync_member_level_roles(self, member: discord.Member, level: int) -> Optional[discord.Role]:
         return await sync_member_level_roles(member, level, db=db_manager)
 
+    async def sync_member_achievement_nick(
+        self,
+        member: discord.Member,
+        level: int,
+        custom_title: str = "",
+        style: str = "icon",
+    ) -> tuple[bool, str]:
+        return await sync_member_achievement_nick(member, level, custom_title=custom_title, style=style, db=db_manager)
+
     async def _is_owner_only(self, ctx) -> bool:
         from core.airi_actions import is_unified_owner
 
@@ -902,10 +1207,113 @@ class RoleCog(commands.Cog):
                 logger.warning(f"Không tạo/sửa được Role danh hiệu cho {ctx.author}: {err}")
                 role_msg = "\n• *(Đã lưu lên thẻ `!rank` — cần kéo Role Ayaka cao hơn để gắn Role màu trong Discord)*"
 
+        # Đồng bộ luôn huy hiệu nickname kế bên tên (nếu người dùng không tắt)
+        nick_note = ""
+        ok_nick, nick_res = await sync_member_achievement_nick(
+            ctx.author,
+            int(res.get("level") or 1),
+            custom_title=clean_title,
+            style="icon",
+            db=db_manager,
+        )
+        if ok_nick and nick_res != "unchanged":
+            nick_note = f"\n• Biệt danh Discord: `{nick_res}`"
+        elif nick_res.startswith(("owner:", "hierarchy:")):
+            sample = nick_res.split(":", 1)[1]
+            nick_note = f"\n• *(Gợi ý tự đổi biệt danh thủ công do Role cao hơn bot: `{sample}`)*"
+
         await ctx.reply(
             f"✨ Chúc mừng {ctx.author.mention} đã đổi Danh Hiệu thành **`{clean_title}`**!\n"
-            f"• Chi phí: {cost_labels.get(res['cost_mode'], '')}{role_msg}"
+            f"• Chi phí: {cost_labels.get(res['cost_mode'], '')}{role_msg}{nick_note}"
         )
+
+    @commands.command(name="roleperms", aliases=["phanquyen", "setupperms"])
+    async def role_perms(self, ctx):
+        """[Chỉ Chủ Phòng Trà] Áp bộ phân quyền chuẩn cho @everyone, Quản Lý, 4 Role Game & Clone."""
+        if not await self._is_owner_only(ctx):
+            return
+        async with ctx.typing():
+            applied, warnings = await apply_role_permissions_matrix(ctx.guild, db=db_manager)
+        if not applied and warnings:
+            await ctx.reply("❌ " + "\n".join(warnings))
+            return
+        warn_txt = ("\n\n⚠️ **Lưu ý:**\n" + "\n".join(f"• {w}" for w in warnings)) if warnings else ""
+        embed = discord.Embed(
+            title="🛡️ Đã Áp Dụng Phân Quyền Chuẩn",
+            description="\n".join(applied) + warn_txt,
+            color=0x7ED6A8,
+        )
+        embed.set_footer(text="Chủ Phòng Trà vẫn giữ toàn quyền Administrator • Kênh thông báo vẫn khóa bởi !channelsetup")
+        await ctx.reply(embed=embed)
+
+    @commands.command(name="nickbadge", aliases=["huyhieu", "ganicon", "badge"])
+    async def nick_badge(self, ctx, mode: str = "icon"):
+        """Bật/tắt tự động gắn icon thành tựu kế bên tên Discord: `!nickbadge [icon|full|off]`."""
+        if not ctx.guild or not isinstance(ctx.author, discord.Member):
+            await ctx.reply("🌸 Lệnh này chỉ dùng trong máy chủ Discord thôi cậu nhé!")
+            return
+        m = (mode or "icon").strip().lower()
+        uid = str(ctx.author.id)
+        if m in ("off", "tat", "go"):
+            await db_manager.set_nick_badge_enabled(uid, False)
+            clean_name = strip_achievement_nick_prefix(ctx.author.display_name)
+            try:
+                if ctx.author.id != ctx.guild.owner_id and ctx.guild.me.guild_permissions.manage_nicknames:
+                    await ctx.author.edit(nick=clean_name or None, reason="Ayaka: người dùng tắt huy hiệu nickname")
+            except Exception:
+                pass
+            await ctx.reply("✅ Đã **tắt** tự động gắn icon thành tựu lên biệt danh của cậu.")
+            return
+
+        if m not in ("on", "bat", "icon", "full"):
+            await ctx.reply("✨ Cách dùng: `!nickbadge icon` (vd: `🌱 Tanaka`), `!nickbadge full` (vd: `🌱 Tanaka • Tân Lữ Khách`), hoặc `!nickbadge off`.")
+            return
+
+        await db_manager.set_nick_badge_enabled(uid, True)
+        profile = await db_manager.get_user_profile(uid) or {}
+        lvl = min(MAX_LEVEL, max(1, int(profile.get("level") or 1)))
+        custom_title = str(profile.get("custom_title") or "")
+        style = "full" if m == "full" else "icon"
+        ok, res = await sync_member_achievement_nick(ctx.author, lvl, custom_title=custom_title, style=style, db=db_manager, force=True)
+        if ok:
+            shown = res if res != "unchanged" else ctx.author.display_name
+            await ctx.reply(f"✨ Đã gắn huy hiệu thành tựu kế bên tên: **`{shown}`**! *(Gõ `!nickbadge off` để tắt bất cứ lúc nào)*")
+        elif res == "no_achievement":
+            await ctx.reply(f"🌱 Cậu đang ở **Cấp {lvl}** — đạt **Cấp 2** sẽ có icon thành tựu đầu tiên gắn ngay kế tên nhé!")
+        elif res.startswith(("owner:", "hierarchy:")):
+            sample = res.split(":", 1)[1]
+            await ctx.reply(
+                f"ℹ️ Do giới hạn của Discord, bot không thể tự đổi biệt danh của **Chủ server** hoặc người có **Role cao hơn Ayaka**.\n"
+                f"Cậu có thể tự đổi biệt danh 1 lần thành: **`{sample}`** nha! 👑"
+            )
+        else:
+            await ctx.reply("⚠️ Ayaka chưa được bật quyền **Manage Nicknames** để gắn icon kế bên tên.")
+
+    @commands.command(name="syncnicks", aliases=["gandanhhieu", "syncbadge"])
+    async def sync_nicks(self, ctx, style: str = "icon"):
+        """Đồng bộ icon thành tựu kế bên tên Discord cho toàn bộ thành viên: `!syncnicks [icon|full]`."""
+        if not await self._can_manage_roles(ctx):
+            return
+        st = "full" if (style or "").strip().lower() == "full" else "icon"
+        updated = 0
+        manual_notes: list[str] = []
+        async with ctx.typing():
+            for member in list(getattr(ctx.guild, "members", None) or []):
+                if getattr(member, "bot", False):
+                    continue
+                profile = await db_manager.get_user_profile(str(member.id)) or {}
+                lvl = min(MAX_LEVEL, max(1, int(profile.get("level") or 1)))
+                custom_title = str(profile.get("custom_title") or "")
+                ok, res = await sync_member_achievement_nick(member, lvl, custom_title=custom_title, style=st, db=db_manager)
+                if ok and res != "unchanged":
+                    updated += 1
+                elif res.startswith(("owner:", "hierarchy:")):
+                    sample = res.split(":", 1)[1]
+                    manual_notes.append(f"• **{member.display_name}** → tự đổi thành `{sample}`")
+        msg = f"✅ Đã cập nhật huy hiệu thành tựu kế bên tên cho **{updated}** thành viên!"
+        if manual_notes:
+            msg += "\n\nℹ️ **Tài khoản Role cao hơn bot / Chủ server** (Discord khóa quyền bot sửa tên):\n" + "\n".join(manual_notes[:8])
+        await ctx.reply(msg)
 
     @commands.command(name="channelsetup", aliases=["khoakenh", "setupkenh"])
     async def channel_setup(self, ctx):

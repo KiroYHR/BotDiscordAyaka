@@ -20,20 +20,24 @@ from cogs.role_cog import (
     LEGACY_LEVEL_ROLE_NAMES,
     STAFF_ROLES,
     _group_specs,
+    apply_role_permissions_matrix,
     arrange_managed_role_positions,
     check_bot_role_permission,
     cleanup_legacy_level_roles,
     configure_readonly_announcement_channels,
     ensure_roles_exist,
+    format_member_achievement_nick,
     pick_level_tier_for_level,
     setup_voice_categories,
+    strip_achievement_nick_prefix,
+    sync_member_achievement_nick,
     sync_member_level_roles,
     toggle_game_role,
     validate_custom_title,
 )
 from cogs.server_cog import ServerCog
 from core import config
-from data.database import AyakaDatabase
+from data.database import AyakaDatabase, SESSION_TTL_SECONDS, is_session_expired
 from data.shop_items import LEVEL_ACHIEVEMENTS, MAX_LEVEL, TITLE_CHANGE_PRICE, get_level_achievement
 from web.web_dashboard import WebDashboard
 
@@ -480,6 +484,222 @@ class TestWebDashboardOwnerSecurity(AioHTTPTestCase):
                 self.assertIn("cpu_percent", stat_ok)
                 self.assertIn("ram_used_mb", stat_ok)
                 self.assertIn("db_connected", stat_ok)
+
+
+class TestPhase19SecurityPermissionsAndBadges(AioHTTPTestCase):
+    async def get_application(self):
+        self.news_ch = MagicMock(spec=discord.TextChannel)
+        self.news_ch.id = 555
+        self.news_ch.name = "bản-tin-hiệp-hội-yashiro"
+        self.news_ch.permissions_for = MagicMock(return_value=SimpleNamespace(send_messages=True, view_channel=True))
+
+        self.secret_ch = MagicMock(spec=discord.TextChannel)
+        self.secret_ch.id = 556
+        self.secret_ch.name = "bot_test"
+        self.secret_ch.permissions_for = MagicMock(side_effect=lambda who: SimpleNamespace(
+            send_messages=True,
+            view_channel=getattr(who, "id", None) in (1, 777),
+        ))
+
+        self.regular_member = SimpleNamespace(
+            id=111,
+            guild_permissions=SimpleNamespace(administrator=False, manage_guild=False, manage_channels=False),
+        )
+        self.manager_member = SimpleNamespace(
+            id=222,
+            guild_permissions=SimpleNamespace(administrator=False, manage_guild=False, manage_channels=True),
+        )
+        members = {111: self.regular_member, 222: self.manager_member}
+
+        self.guild, _ = _make_guild_and_member(bot_pos=25)
+        self.guild.owner_id = 777
+        self.guild.text_channels = [self.news_ch, self.secret_ch]
+        self.guild.get_member = lambda uid: members.get(int(uid))
+        self.guild.get_channel = lambda cid: self.news_ch if int(cid) == 555 else (self.secret_ch if int(cid) == 556 else None)
+
+        self.bot = SimpleNamespace(
+            guilds=[self.guild],
+            get_guild=lambda gid: self.guild if int(gid) == self.guild.id else None,
+            get_cog=lambda _: None,
+            get_user=lambda uid: SimpleNamespace(name="tanaka", display_name="Tanaka", display_avatar=SimpleNamespace(url="https://x/a.png")),
+            owner_id=777,
+            user=SimpleNamespace(name="Kamisato Ayaka"),
+            latency=0.04,
+            cogs={},
+            users=[],
+        )
+        self.dash = WebDashboard(self.bot)
+        return self.dash.app
+
+    async def test_session_expiry_headers_oauth_state_and_privacy(self):
+        # 1) Session TTL helper
+        self.assertTrue(is_session_expired(None, now_ts=1000))
+        self.assertTrue(is_session_expired(0, now_ts=1000))
+        self.assertFalse(is_session_expired(1000, now_ts=1000 + 60))
+        self.assertTrue(is_session_expired(1000, now_ts=1000 + SESSION_TTL_SECONDS + 1))
+
+        # 2) Security headers + HSTS on HTTPS
+        r_idx = await self.client.request("GET", "/", headers={"X-Forwarded-Proto": "https"})
+        self.assertEqual(r_idx.status, 200)
+        self.assertEqual(r_idx.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(r_idx.headers.get("X-Frame-Options"), "DENY")
+        self.assertIn("max-age=31536000", r_idx.headers.get("Strict-Transport-Security", ""))
+
+        # 3) OAuth2 login sets state + oauth_state cookie; callback rejects bad state
+        with patch.object(config, "DISCORD_CLIENT_ID", "123456"):
+            r_login = await self.client.request("GET", "/login", allow_redirects=False)
+            self.assertEqual(r_login.status, 302)
+            self.assertIn("state=", r_login.headers.get("Location", ""))
+            self.assertIn("oauth_state", r_login.cookies)
+
+        r_bad_cb = await self.client.request("GET", "/callback?code=abc&state=wrong", cookies={"oauth_state": "good"})
+        self.assertEqual(r_bad_cb.status, 400)
+
+        # 4) Guest blocked from /api/channels, /api/schedules, /api/schedules/system; /api/music & /api/leaderboard sanitized
+        for ep in ("/api/channels", "/api/schedules", "/api/schedules/system"):
+            r_ep = await self.client.request("GET", ep)
+            self.assertEqual(r_ep.status, 401, f"{ep} must return 401 for guest")
+
+        r_music = await self.client.request("GET", "/api/music")
+        music_data = await r_music.json()
+        self.assertEqual(music_data["primary_guild_id"], "")
+        self.assertEqual(music_data["history"], [])
+
+        with patch("web.web_dashboard.db_manager.get_top_users", AsyncMock(return_value=[{"user_id": "111", "exp": 500, "level": 4}])):
+            r_lb = await self.client.request("GET", "/api/leaderboard")
+            lb_data = await r_lb.json()
+            self.assertNotIn("id", lb_data[0])
+
+        # 5) Regular member sees only viewable channels (hides #bot_test) & gets 403 on POST /api/schedules
+        reg_sess = {"user_id": "111", "discord_data": {"username": "member"}}
+        with patch.object(config, "DISCORD_OWNER_ID", "777"), \
+                patch("web.web_dashboard.db_manager.get_session", AsyncMock(return_value=reg_sess)):
+            r_ch = await self.client.request("GET", "/api/channels", cookies={"session_token": "r"})
+            ch_list = await r_ch.json()
+            self.assertEqual([c["channel_name"] for c in ch_list], ["#bản-tin-hiệp-hội-yashiro"])
+
+            r_post_reg = await self.client.request(
+                "POST",
+                "/api/schedules",
+                cookies={"session_token": "r"},
+                json={"guild_id": str(self.guild.id), "channel_id": "555", "time_str": "08:00", "prompt": "Hello"},
+            )
+            self.assertEqual(r_post_reg.status, 403)
+
+        # 6) Manager can POST valid schedule, blocked from guardrail/too-long prompt
+        mgr_sess = {"user_id": "222", "discord_data": {"username": "k.Rio"}}
+        with patch.object(config, "DISCORD_OWNER_ID", "777"), \
+                patch("web.web_dashboard.db_manager.get_session", AsyncMock(return_value=mgr_sess)), \
+                patch("web.web_dashboard.db_manager.get_schedules", AsyncMock(return_value=[])), \
+                patch("web.web_dashboard.db_manager.add_schedule", AsyncMock(return_value=(True, "ok"))):
+            r_long = await self.client.request(
+                "POST",
+                "/api/schedules",
+                cookies={"session_token": "m"},
+                json={"guild_id": str(self.guild.id), "channel_id": "555", "time_str": "08:00", "prompt": "a" * 501},
+            )
+            self.assertEqual(r_long.status, 400)
+
+            r_bad = await self.client.request(
+                "POST",
+                "/api/schedules",
+                cookies={"session_token": "m"},
+                json={"guild_id": str(self.guild.id), "channel_id": "555", "time_str": "08:00", "prompt": "phim sex 18+"},
+            )
+            self.assertEqual(r_bad.status, 400)
+
+            r_ok = await self.client.request(
+                "POST",
+                "/api/schedules",
+                cookies={"session_token": "m"},
+                json={"guild_id": str(self.guild.id), "channel_id": "555", "time_str": "08:00", "prompt": "Chào buổi sáng"},
+            )
+            self.assertEqual(r_ok.status, 200)
+            self.assertTrue((await r_ok.json())["success"])
+
+    async def test_role_permissions_matrix_and_nickname_badges(self):
+        db = AyakaDatabase()
+        db.pool = None
+
+        r_mgr = _FakeRole(10, STAFF_ROLES["staff_manager"]["name"], 15)
+        r_gs = _FakeRole(11, GAME_SELF_ROLES["game_genshin"]["name"], 8)
+        r_clone = _FakeRole(12, CLONE_ROLE["name"], 5)
+        for r in (r_mgr, r_gs, r_clone):
+            r.edit = AsyncMock()
+
+        ev_role = _FakeRole(100, "@everyone", 0)
+        ev_role.edit = AsyncMock()
+
+        chat_ch = SimpleNamespace(id=1, name="chat", set_permissions=AsyncMock())
+        test_ch = SimpleNamespace(id=2, name="bot_test", set_permissions=AsyncMock())
+        gs_vc = SimpleNamespace(id=3, name="🌍 Genshin Impact", set_permissions=AsyncMock())
+        bot_vc = SimpleNamespace(id=4, name="bot test", set_permissions=AsyncMock())
+
+        guild, _ = _make_guild_and_member(manage_roles=True, manage_channels=True, bot_pos=20, extra_roles=[r_mgr, r_gs, r_clone])
+        guild.default_role = ev_role
+        guild.me.guild_permissions.manage_nicknames = True
+        guild.text_channels = [chat_ch, test_ch]
+        guild.voice_channels = [gs_vc, bot_vc]
+
+        await db.set_guild_role(str(guild.id), "staff_manager", "10", "staff")
+        await db.set_guild_role(str(guild.id), "game_genshin", "11", "game")
+        await db.set_guild_role(str(guild.id), "misc_clone", "12", "clone")
+
+        applied, warns = await apply_role_permissions_matrix(guild, db=db)
+        self.assertEqual(warns, [])
+        self.assertEqual(len(applied), 4)
+        ev_role.edit.assert_awaited_once()
+        self.assertFalse(ev_role.edit.await_args.kwargs["permissions"].mention_everyone)
+        r_mgr.edit.assert_awaited_once()
+        self.assertFalse(r_mgr.edit.await_args.kwargs["permissions"].administrator)
+        self.assertTrue(r_mgr.edit.await_args.kwargs["permissions"].manage_messages)
+        r_gs.edit.assert_awaited_once()
+        self.assertTrue(r_gs.edit.await_args.kwargs["mentionable"])
+        gs_vc.set_permissions.assert_awaited()
+        chat_ch.set_permissions.assert_awaited_once()
+        test_ch.set_permissions.assert_not_awaited()
+        bot_vc.set_permissions.assert_not_awaited()
+
+        # Nickname achievement helpers (idempotency + 32-char limit + owner/opt-out)
+        self.assertEqual(strip_achievement_nick_prefix("🌱 👑 Tanaka • Tân Lữ Khách"), "Tanaka")
+        self.assertEqual(format_member_achievement_nick("🌱 Tanaka", 5, style="icon"), "⚔️ Tanaka")
+        self.assertEqual(format_member_achievement_nick("Tanaka", 2, style="full"), "🌱 Tanaka • Tân Lữ Khách")
+        long_nick = format_member_achievement_nick("Tên Siêu Dài Của Một Nhà Lữ Hành Rất Chăm Chỉ", 10, style="full")
+        self.assertLessEqual(len(long_nick), 32)
+
+        mem_ok = SimpleNamespace(
+            id=55,
+            name="tanaka",
+            display_name="Tanaka",
+            nick=None,
+            guild=guild,
+            top_role=_FakeRole(11, "Nhà Lữ Hành", 5),
+            edit=AsyncMock(),
+        )
+        ok, new_nick = await sync_member_achievement_nick(mem_ok, 5, style="icon", db=db)
+        self.assertTrue(ok)
+        self.assertEqual(new_nick, "⚔️ Tanaka")
+        mem_ok.edit.assert_awaited_once()
+
+        # Opt-out respected
+        await db.set_nick_badge_enabled("55", False)
+        ok_off, reason_off = await sync_member_achievement_nick(mem_ok, 8, style="icon", db=db)
+        self.assertFalse(ok_off)
+        self.assertEqual(reason_off, "disabled")
+
+        # Owner returns manual sample
+        mem_owner = SimpleNamespace(
+            id=777,
+            name="kiro",
+            display_name="Kiro",
+            nick=None,
+            guild=guild,
+            top_role=_FakeRole(99, "Chủ Phòng Trà", 50),
+            edit=AsyncMock(),
+        )
+        ok_own, res_own = await sync_member_achievement_nick(mem_owner, 10, style="icon", db=db, force=True)
+        self.assertFalse(ok_own)
+        self.assertEqual(res_own, "owner:👑 Kiro")
 
 
 if __name__ == "__main__":

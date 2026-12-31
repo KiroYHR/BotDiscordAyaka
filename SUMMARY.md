@@ -301,6 +301,22 @@
 
 ---
 
+## 🛡️ Giai Đoạn 19: Vá Toàn Bộ 6 Lỗ Hổng Bảo Mật Web, Phân Quyền Role (`!roleperms`) & Huy Hiệu Thành Tựu Kế Tên (Hoàn Thành)
+*Gia cố bảo mật thực tế cho Web Dashboard, phân cấp quyền rõ ràng giữa 8 Role cốt lõi và hiển thị thành tựu ngay kế bên tên trong Discord.*
+
+- **Bảo Mật Web Dashboard (`web/web_dashboard.py`, `data/database.py`, `web/dashboard/app.js`, `web/dashboard/gacha.js`):**
+  - Middleware HTTP Security Headers trên mọi response & redirect (`X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `HSTS` khi HTTPS).
+  - OAuth2 `/login` & `/callback` bổ sung `state` (so khớp `hmac.compare_digest` chống Login CSRF), `secrets.token_urlsafe(32)`, cookie `Secure`, ẩn lỗi thô và tự hết hạn session sau **30 ngày** ở DB (`is_session_expired`).
+  - Khóa `/api/channels` (lọc theo quyền `view_channel` để giấu `#bot_test` với thành viên thường), `/api/schedules`, `/api/schedules/system` (HTTP `401` khi chưa đăng nhập), ẩn `primary_guild_id`/`history` trong `/api/music` với khách, và bỏ trường `id` công khai khỏi `/api/leaderboard`.
+  - Siết `POST`/`DELETE`/`test` lịch trình chỉ cho **Chủ Phòng Trà hoặc Quản Lý Phòng Trà** (`_user_can_manage_schedules`, chặn `Clone`/thành viên thường bằng HTTP `403`), bọc Priority-0 Guardrail, trần 500 ký tự & tối đa 20 lịch/server.
+  - Escape HTML chống XSS cho toàn bộ thẻ/modal trong `gacha.js?v=6`.
+- **Phân Quyền Role Chuẩn (`!roleperms` trong `cogs/role_cog.py`):**
+  - Chuẩn hóa **`@everyone`** (tắt `@everyone`/`@here`, `TTS`, tạo thread tự do, quản trị), **`🍵 Quản Lý Phòng Trà`** (bật đủ quyền điều hành, tắt `Administrator`), **4 Role Game** (quyền gốc sạch + `Mentionable` nhận Giftcode + ưu tiên `Priority Speaker`/mời trong đúng phòng thoại game tương ứng) và **`🎭 Clone`** (tắt tạo link mời, `@everyone`, thread, TTS, file/embed & soundboard; bỏ qua kênh `bot_test`).
+- **Huy Hiệu Thành Tựu Ngay Kế Bên Tên (`!nickbadge`, `!syncnicks`, `users.nick_badge_enabled`):**
+  - Tự động gắn icon/danh hiệu (`🌱`/`⚔️`/`🌸`/`👑`) vào biệt danh Discord khi lên mốc Level (`cogs/level_cog.py`) hoặc đổi `!title`, giới hạn 32 ký tự, chống trùng lặp, cho phép từng người bật/tắt (`!nickbadge [icon|full|off]`) và xử lý mượt giới hạn Discord với Chủ server/Role cao hơn bot.
+
+---
+
 ## 📁 Kiến Trúc Thư Mục Hiện Tại
 
 - `main.py`: Điểm khởi chạy Bot Discord.
