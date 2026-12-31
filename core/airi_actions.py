@@ -36,16 +36,41 @@ _STATUS_KWS = (
     "discord dang phat nhac gi",
     "dang phat bai gi tren discord",
 )
-_SKIP_KWS = ("qua bai", "skip nhac", "bo qua bai", "bai tiep theo")
-_PAUSE_KWS = ("tam dung nhac", "pause nhac", "dung tam nhac", "cho nhac tam dung")
+_SKIP_KWS = ("qua bai", "skip nhac", "bo qua bai", "bai tiep theo", "chuyen bai", "bai tiep")
+_PAUSE_KWS = ("tam dung nhac", "pause nhac", "dung tam nhac", "cho nhac tam dung", "tam dung bai")
 _RESUME_KWS = ("tiep tuc nhac", "resume nhac", "phat tiep nhac", "mo tiep nhac")
-_STOP_KWS = ("tat nhac", "dung nhac", "ngung phat nhac", "roi kenh thoai")
+_STOP_KWS = ("tat nhac", "dung nhac", "ngung phat nhac", "ngung nhac", "roi kenh thoai")
+
+_AIRI_CONTEXT_TAIL_RE = re.compile(r"(?:\r?\n|\s)*\[Context\]\r?\n[\s\S]*$", flags=re.IGNORECASE)
+_AIRI_NOTICE_TAIL_RE = re.compile(
+    r"(?:\r?\n|\s)*\[Speak about this notice only if it fits now, or stay quiet\.\]\s*$",
+    flags=re.IGNORECASE,
+)
 
 _PLAY_RAW_RE = re.compile(
-    r"^\s*(?:!?(?:play|ytm|p)\s+(.+)|(?:ayaka\s*(?:ơi|oi)[,\s]+)?(?:bật|phát|mở)\s+(?:giúp\s+(?:tớ|mình|tôi)\s+)?(?:nhạc|bài|ca\s*khúc)\s+(.+))$",
+    r"^\s*(?:"
+    r"!?(?:play|ytm|p)\s+(.+)"
+    r"|"
+    r"(?:(?:ayaka(?:\s*(?:ơi|oi))?|cậu|em|bạn)[,\s]+)*"
+    r"(?:hãy\s+|thử\s+)?"
+    r"(?:bật|phát|mở)\s+"
+    r"(?:(?:giúp|cho|hộ|dùm|giùm)\s+(?:tớ|mình|tôi|anh|em|chị)?\s*)?"
+    r"(?:bài\s+hát|ca\s*khúc|nhạc|bài)\s+(.+)"
+    r")$",
     re.IGNORECASE,
 )
 _VOICE_SCOPE_KWS = ("discord", "voice", "kenh thoai", "phong thoai")
+_NON_MUSIC_ARTICLE_PREFIXES = (
+    "viet", "tap", "kiem tra", "hoc", "giang", "bao", "thi", "toan", "van", "luan",
+)
+_TRAILING_PARTICLE_RE = re.compile(
+    r"\s+(?:(?:giúp|cho|hộ|dùm|giùm)\s+(?:tớ|mình|tôi|anh|em|chị)|nhé(?:\s+cậu)?|nha(?:\s+cậu)?|nhe|ạ|đi|với|nghe|nào|luôn)\s*$",
+    flags=re.IGNORECASE,
+)
+_TRAILING_SCOPE_RE = re.compile(
+    r"\s+(?:trên|ở|trong|bên|vào)\s+(?:server\s+)?(?:discord|voice|kênh\s+thoại|phòng\s+thoại)\s*$",
+    flags=re.IGNORECASE,
+)
 
 
 def _select_primary_guild(bot: Any) -> Optional[Any]:
@@ -134,14 +159,14 @@ def is_unified_owner(user_id: str, bot: Any, guild: Optional[Any] = None) -> boo
 
 
 def _clean_music_query(raw_query: str) -> str:
-    q = (raw_query or "").strip()
-    q = re.sub(
-        r"\s+(?:trên|ở|trong|bên|vào)\s+(?:discord|voice|kênh\s+thoại|phòng\s+thoại)\s*$",
-        "",
-        q,
-        flags=re.IGNORECASE,
-    )
-    q = re.sub(r"\s+(?:giúp\s+(?:tớ|mình|tôi)|nhé|nha|nhe|ạ|đi|với)\s*$", "", q, flags=re.IGNORECASE)
+    q = _AIRI_NOTICE_TAIL_RE.sub("", raw_query or "")
+    q = _AIRI_CONTEXT_TAIL_RE.sub("", q).strip(" .,!?")
+    for _ in range(4):
+        prev = q
+        q = _TRAILING_PARTICLE_RE.sub("", q).strip(" .,!?")
+        q = _TRAILING_SCOPE_RE.sub("", q).strip(" .,!?")
+        if q == prev:
+            break
     return q.strip(" .,!?")
 
 
@@ -207,7 +232,8 @@ async def execute_airi_discord_action(
     owner_ctx: dict[str, Any],
 ) -> Optional[str]:
     """Thực thi hành động Discord bằng giọng nói từ AIRI 3D. Trả None nếu là câu chat thông thường."""
-    raw = (text or "").strip()
+    raw = _AIRI_NOTICE_TAIL_RE.sub("", text or "")
+    raw = _AIRI_CONTEXT_TAIL_RE.sub("", raw).strip()
     if not raw:
         return None
     norm = strip_accents(raw)
@@ -303,10 +329,15 @@ async def execute_airi_discord_action(
             return "Tớ đã dừng phát nhạc và rời kênh thoại Discord rồi nhé! 🌸"
 
     play_match = _PLAY_RAW_RE.match(raw)
-    if play_match and (is_explicit_cmd or mentions_voice_scope):
+    if play_match:
         raw_q = play_match.group(1) or play_match.group(2) or ""
         query = _clean_music_query(raw_q)
-        if query:
+        query_norm = strip_accents(query)
+        looks_non_music = any(
+            query_norm == p or query_norm.startswith(f"{p} ")
+            for p in _NON_MUSIC_ARTICLE_PREFIXES
+        )
+        if query and (is_explicit_cmd or mentions_voice_scope or not looks_non_music):
             return await _handle_music_play(query, bot, owner_ctx)
 
     # 5) Kiểm tra trạng thái online / voice / nhạc đang phát trên Discord

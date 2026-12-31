@@ -32,11 +32,16 @@ from cogs.music_cog import (
 )
 from core import config
 from core.airi_actions import (
+    _clean_music_query,
     execute_airi_discord_action,
     is_unified_owner,
     resolve_airi_owner_and_guild,
 )
-from core.airi_bridge import register_airi_routes
+from core.airi_bridge import (
+    extract_latest_user_text,
+    register_airi_routes,
+    strip_airi_runtime_context,
+)
 from core.concierge import _build_welcome_embed, generate_concierge_response
 from core.llm_client import (
     _sanitize_groq_messages,
@@ -319,6 +324,90 @@ class TestPhase16AiriVoiceActionsAndMemory(AioHTTPTestCase):
             self.assertEqual(r_alarm.status, 200)
             self.assertEqual(len(self.fake_db.reminders), 1)
             self.assertEqual(self.fake_db.reminders[0]["channel_id"], "555001")
+
+    async def test_airi_runtime_context_stripping_and_natural_music_queries(self):
+        # 1) Runtime [Context] stripping on string and multimodal list payloads
+        self.assertEqual(
+            strip_airi_runtime_context("mở bài sóng gió\n[Context]\n- time: 11:31\n- active-app: Antigravity"),
+            "mở bài sóng gió",
+        )
+        self.assertEqual(
+            extract_latest_user_text([
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "mở giúp tớ bài sóng gió trong discord nha"},
+                        {"type": "text", "text": "\n[Context]\n- clock: 11:31"},
+                        {"type": "runtime-context", "entries": [{"source": "app", "text": "ignored"}]},
+                    ],
+                }
+            ]),
+            "mở giúp tớ bài sóng gió trong discord nha",
+        )
+
+        # 2) Query cleaner removes filler particles and scope phrases in any order
+        self.assertEqual(_clean_music_query("sóng gió trong discord nha"), "sóng gió")
+        self.assertEqual(_clean_music_query("sóng gió giúp tớ trên discord nhé"), "sóng gió")
+        self.assertEqual(_clean_music_query("Lofi chill trên discord"), "Lofi chill")
+
+        # 3) HTTP /v1/chat/completions with AIRI [Context] triggers playback (never !play tutorial)
+        owner_ctx = resolve_airi_owner_and_guild(self.fake_bot)
+        self.owner_member.voice = None
+        with patch.object(config, "AIRI_API_KEY", "secret-16"), \
+             patch.object(config, "DISCORD_OWNER_ID", "777"), \
+             patch("core.airi_bridge.db_manager", self.fake_db):
+            r_no_vc = await self.client.post(
+                "/v1/chat/completions",
+                headers={"Authorization": "Bearer secret-16"},
+                json={
+                    "model": "ayaka-companion",
+                    "messages": [{
+                        "role": "user",
+                        "content": "mở giúp tớ bài sóng gió trong discord nha\n[Context]\n- clock: 11:31",
+                    }],
+                },
+            )
+            self.assertEqual(r_no_vc.status, 200)
+            no_vc_txt = (await r_no_vc.json())["choices"][0]["message"]["content"]
+            self.assertIn("vào một kênh thoại", no_vc_txt)
+            self.assertNotIn("!play", no_vc_txt)
+
+        # 4) Owner in voice -> plays exact clean queries with or without "discord"
+        voice_ch = SimpleNamespace(id=42, name="Phòng Nhạc", connect=AsyncMock(return_value=self.fake_vc))
+        self.owner_member.voice = SimpleNamespace(channel=voice_ch)
+        self.guild.voice_client = None
+        with patch.object(config, "AIRI_API_KEY", "secret-16"), \
+             patch.object(config, "DISCORD_OWNER_ID", "777"), \
+             patch("core.airi_bridge.db_manager", self.fake_db):
+            await self.client.post(
+                "/v1/chat/completions",
+                headers={"Authorization": "Bearer secret-16"},
+                json={
+                    "model": "ayaka-companion",
+                    "messages": [{
+                        "role": "user",
+                        "content": "mở giúp tớ bài sóng gió trong discord nha\n[Context]\n- clock: 11:31",
+                    }],
+                },
+            )
+            self.fake_music.extract_info.assert_awaited_with("sóng gió", self.owner_member.mention, prefer_ytmusic=True)
+
+        self.fake_music.extract_info.reset_mock()
+        await execute_airi_discord_action("mở bài sóng gió", self.fake_bot, self.fake_db, owner_ctx)
+        self.fake_music.extract_info.assert_awaited_with("sóng gió", self.owner_member.mention, prefer_ytmusic=True)
+
+        self.fake_music.extract_info.reset_mock()
+        await execute_airi_discord_action("cậu mở giúp tớ bài hát bạc phận nhé", self.fake_bot, self.fake_db, owner_ctx)
+        self.fake_music.extract_info.assert_awaited_with("bạc phận", self.owner_member.mention, prefer_ytmusic=True)
+
+        self.fake_music.extract_info.reset_mock()
+        await execute_airi_discord_action("bật cho mình bài khuất trong sương mù trên discord đi", self.fake_bot, self.fake_db, owner_ctx)
+        self.fake_music.extract_info.assert_awaited_with("khuất trong sương mù", self.owner_member.mention, prefer_ytmusic=True)
+
+        # 5) Non-music "bài tập toán" must NOT trigger playback
+        self.fake_music.extract_info.reset_mock()
+        self.assertIsNone(await execute_airi_discord_action("mở bài tập toán", self.fake_bot, self.fake_db, owner_ctx))
+        self.fake_music.extract_info.assert_not_awaited()
 
     async def test_airi_builtin_tools_route_to_unified_brain_not_502(self):
         with patch.object(config, "AIRI_API_KEY", "secret-16"), \

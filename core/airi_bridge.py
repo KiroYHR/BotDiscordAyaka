@@ -78,6 +78,18 @@ _MARKDOWN_NOISE_RE = re.compile(r"[*_`~#>]+")
 _MULTI_SPACE_RE = re.compile(r"\s+")
 _JP_CHAR_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9faf]")
 _SSE_SPLIT_RE = re.compile(r"(?<=[.!?\n…。！？])\s+")
+_AIRI_RUNTIME_CONTEXT_RE = re.compile(r"(?:\r?\n|\s)*\[Context\]\r?\n[\s\S]*$", flags=re.IGNORECASE)
+_AIRI_NOTICE_HINT_RE = re.compile(
+    r"(?:\r?\n|\s)*\[Speak about this notice only if it fits now, or stay quiet\.\]\s*$",
+    flags=re.IGNORECASE,
+)
+
+
+def strip_airi_runtime_context(text: str) -> str:
+    """Loại bỏ block [Context] / [Speak about this notice...] do AIRI Desktop v0.16.2 tự nối vào tin nhắn user."""
+    cleaned = _AIRI_NOTICE_HINT_RE.sub("", text or "")
+    cleaned = _AIRI_RUNTIME_CONTEXT_RE.sub("", cleaned)
+    return cleaned.strip()
 
 
 def _openai_error_response(message: str, status: int, err_type: str = "invalid_request_error") -> web.Response:
@@ -116,17 +128,22 @@ def verify_airi_auth(request: web.Request) -> Optional[web.Response]:
 
 def _extract_text_from_content(content: Any) -> str:
     if isinstance(content, str):
-        return content.strip()
+        return strip_airi_runtime_context(content)
     if isinstance(content, list):
         parts: list[str] = []
         for item in content:
-            if isinstance(item, dict) and item.get("type") == "text":
-                txt = str(item.get("text") or "").strip()
+            if isinstance(item, dict):
+                if item.get("type") == "runtime-context":
+                    continue
+                if item.get("type") == "text":
+                    txt = strip_airi_runtime_context(str(item.get("text") or ""))
+                    if txt:
+                        parts.append(txt)
+            elif isinstance(item, str):
+                txt = strip_airi_runtime_context(item)
                 if txt:
                     parts.append(txt)
-            elif isinstance(item, str) and item.strip():
-                parts.append(item.strip())
-        return " ".join(parts).strip()
+        return strip_airi_runtime_context(" ".join(parts))
     return ""
 
 
@@ -903,6 +920,9 @@ def register_airi_routes(app: web.Application, bot: Any) -> None:
             "source": "",
             "audio_mode": "",
             "queue_len": 0,
+            "video_id": "",
+            "synced_lrc": "",
+            "lyrics_source": "",
         }
 
     def _get_now_playing_payload() -> dict[str, Any]:
