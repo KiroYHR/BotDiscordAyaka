@@ -131,12 +131,32 @@ class SysCog(commands.Cog):
         human_ids -= bot_ids
         return sorted(human_ids), bot_ids
 
+    @staticmethod
+    def _build_new_year_2027_embed(recipient_count: int) -> discord.Embed:
+        embed = discord.Embed(
+            title="🎆 Chúc Mừng Năm Mới 2027 — Happy New Year 2027!",
+            description=(
+                "Đồng hồ đã điểm **00:00 ngày 01/01/2027**! ✨\n"
+                "Kamisato Ayaka xin gửi lời **Chúc Mừng Năm Mới 2027** ấm áp nhất tới toàn thể mọi người! 🌸❄️\n\n"
+                "🥂 Chúc cậu và tất cả bạn bè một năm **2027** thật nhiều **sức khỏe, niềm vui, bình an, học tập & công việc thuận lợi**, "
+                "có thật nhiều khoảnh khắc đáng nhớ bên nhau và luôn gặp nhiều may mắn — nhất là **nổ vàng liên tục** trong mọi hành trình nhé! ✨\n\n"
+                f"🎁 **Quà Chúc Mừng Năm Mới 2027:**\n"
+                f"Ayaka đã tự động gửi tặng **`+{NEW_YEAR_2027_AMOUNT:,} 💎 Nguyên Thạch`** "
+                f"*(tương đương **100 lượt Cầu Nguyện `!gacha 10`** — đủ chạm bảo hiểm SSR!)* "
+                f"tới toàn bộ **{recipient_count}** thành viên.\n\n"
+                f"• Thử vận may đầu năm 2027 ngay bằng **`!gacha 10`**, ghé **`!shop`**, hoặc mở [Web Dashboard]({config.WEB_BASE_URL}) nha! 🎉"
+            ),
+            color=0xF2C666,
+        )
+        embed.set_footer(text="Chúc Mừng Năm Mới 01/01/2027 • Tự động gửi 1 lần duy nhất bởi Kamisato Ayaka 🌸")
+        return embed
+
     async def _check_and_run_new_year_2027(
         self,
         now: Optional[datetime.datetime] = None,
         db: Any = None,
     ) -> Optional[dict[str, Any]]:
-        """Tự động phát lì xì Giao Thừa 2027 (+16,000 💎 = 100 lượt gacha) đúng 1 lần duy nhất lúc 00:00 01/01/2027 (UTC+7)."""
+        """Tự động phát Quà Chúc Mừng Năm Mới 2027 (+16,000 💎 = 100 lượt gacha) đúng 1 lần duy nhất lúc 00:00 01/01/2027 (UTC+7)."""
         now_vn = now if now is not None else datetime.datetime.now(VN_TZ)
         if getattr(self, "_new_year_2027_done", False):
             return None
@@ -165,18 +185,7 @@ class SysCog(commands.Cog):
                 return res
             if res.get("distributed"):
                 self._new_year_2027_done = True
-                embed = discord.Embed(
-                    title="🎆 Chúc Mừng Năm Mới 2027 — Lì Xì Giao Thừa Hiệp Hội Yashiro!",
-                    description=(
-                        "Khoảnh khắc **00:00 ngày 01/01/2027** đã điểm! Chúc toàn thể các Nhà Lữ Hành một năm mới **bình an, rực rỡ và nổ vàng liên tục**! 🌸❄️\n\n"
-                        f"🎁 Ayaka đã tự động gửi tặng **`+{NEW_YEAR_2027_AMOUNT:,} 💎 Nguyên Thạch`** "
-                        f"*(tương đương **100 lượt Cầu Nguyện `!gacha 10`** — đủ chạm bảo hiểm SSR!)* "
-                        f"tới toàn bộ **{res['recipient_count']}** thành viên.\n\n"
-                        f"• Thử vận may đầu năm ngay bằng **`!gacha 10`**, ghé **`!shop`**, hoặc mở [Web Dashboard]({config.WEB_BASE_URL}) nhé!"
-                    ),
-                    color=0xF2C666,
-                )
-                embed.set_footer(text="Quà Giao Thừa 00:00 01/01/2027 • Tự động phát 1 lần duy nhất bởi Kamisato Ayaka 🌸")
+                embed = self._build_new_year_2027_embed(int(res["recipient_count"]))
                 await self._send_guild_news_embed(embed, "New Year 2027 Gift")
                 return res
             return res
@@ -186,7 +195,7 @@ class SysCog(commands.Cog):
         try:
             now = datetime.datetime.now(VN_TZ)
 
-            # Kiểm tra phát lì xì Giao Thừa 2027 (chạy trước guard trùng phút để phát đúng giây giao thừa)
+            # Kiểm tra phát Quà Chúc Mừng Năm Mới 2027 (chạy trước guard trùng phút để phát đúng giây đầu năm)
             if not getattr(self, "_new_year_2027_done", False) and NEW_YEAR_2027_START <= now < NEW_YEAR_2027_END:
                 asyncio.create_task(self._check_and_run_new_year_2027(now))
 
@@ -606,14 +615,21 @@ class SysCog(commands.Cog):
         await ctx.reply("🌸 Lệnh này chỉ dành riêng cho **👑 Chủ Phòng Trà** thôi cậu nhé!")
         return False
 
-    @commands.command(name="newyear2027", aliases=["tet2027", "giaothua"])
-    async def new_year_2027_status(self, ctx: commands.Context):
-        """[Chỉ Chủ Phòng Trà] Kiểm tra đếm ngược & trạng thái sự kiện lì xì 16.000 💎 Giao Thừa 2027."""
+    @commands.command(name="newyear2027", aliases=["nammoi2027", "happynewyear"])
+    async def new_year_2027_status(self, ctx: commands.Context, mode: str = ""):
+        """[Chỉ Chủ Phòng Trà] Kiểm tra đếm ngược, trạng thái hoặc xem trước (`preview`) Quà Chúc Mừng Năm Mới 2027."""
         if not await self._is_sys_owner(ctx):
             return
+        human_ids, _ = self._collect_human_recipient_ids()
+        if (mode or "").strip().lower() in ("preview", "xemtruoc", "test"):
+            await ctx.reply(
+                content="👀 *(Bản xem trước — chưa phát Nguyên Thạch và chưa khóa sự kiện)*",
+                embed=self._build_new_year_2027_embed(len(human_ids)),
+            )
+            return
+
         now = datetime.datetime.now(VN_TZ)
         status = await db_manager.get_event_reward_status(NEW_YEAR_2027_EVENT_KEY)
-        human_ids, _ = self._collect_human_recipient_ids()
         if status:
             state_txt = f"✅ **Đã phát thành công** cho **{int(status.get('recipient_count') or 0)}** thành viên (`+{int(status.get('amount') or NEW_YEAR_2027_AMOUNT):,} 💎/người`)."
         elif now < NEW_YEAR_2027_START:
@@ -626,13 +642,14 @@ class SysCog(commands.Cog):
 
         targets = [f"#{ch.name} ({g.name})" for g in self.bot.guilds if (ch := find_news_channel(g))]
         embed = discord.Embed(
-            title="🎆 Trạng Thái Lì Xì Giao Thừa 2027",
+            title="🎆 Trạng Thái Quà Chúc Mừng Năm Mới 2027",
             description=(
                 f"**Giờ bot hiện tại (UTC+7):** `{now.strftime('%H:%M:%S %d/%m/%Y')}`\n"
                 f"**Phần thưởng:** **`+{NEW_YEAR_2027_AMOUNT:,} 💎 Nguyên Thạch`** *(100 lượt gacha)*\n"
                 f"**Trạng thái:** {state_txt}\n"
                 f"**Thành viên trong server (không tính bot):** **{len(human_ids)}** *(+ toàn bộ user đã có trong DB)*\n"
-                f"**Kênh thông báo:** {', '.join(targets) if targets else 'Chưa tìm thấy kênh bản tin'}"
+                f"**Kênh thông báo:** {', '.join(targets) if targets else 'Chưa tìm thấy kênh bản tin'}\n"
+                "• *Gõ `!newyear2027 preview` để xem trước thiệp chúc mừng năm mới!*"
             ),
             color=0xF2C666,
         )
@@ -797,7 +814,7 @@ class HelpSelect(discord.ui.Select):
             embed.description = (
                 "• `!ping`: Xem độ trễ kết nối.\n"
                 "• `!sysinfo`, `!hardware`, `!status`: Trạng thái máy chủ Host.\n"
-                "• `!newyear2027` / `!grantall <số> [lý do]` *(Chủ)*: Kiểm tra lịch lì xì Giao Thừa 2027 & phát quà toàn server.\n"
+                "• `!newyear2027 [preview]` / `!grantall <số> [lý do]` *(Chủ)*: Xem đếm ngược/thiệp Chúc Mừng Năm Mới 2027 & phát quà toàn server.\n"
                 "• `!help` (`!trogiup`, `!h`): Hiển thị bảng hướng dẫn này."
             )
             

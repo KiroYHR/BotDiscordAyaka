@@ -740,6 +740,12 @@ class TestPhase19SecurityPermissionsAndBadges(AioHTTPTestCase):
         self.assertEqual(db._ram_users["db_old"]["primogems"], 500 + NEW_YEAR_2027_AMOUNT)
         self.assertNotIn("999", db._ram_users)
         cog._send_guild_news_embed.assert_awaited_once()
+        sent_embed = cog._send_guild_news_embed.await_args.args[0]
+        self.assertIn("Chúc Mừng Năm Mới 2027", sent_embed.title)
+        self.assertIn("Chúc Mừng Năm Mới 2027", sent_embed.description)
+        combined_text = f"{sent_embed.title} {sent_embed.description} {sent_embed.footer.text or ''}".lower()
+        for forbidden in ("chinese", "lunar", "lì xì", "li xi", "tết"):
+            self.assertNotIn(forbidden, combined_text)
         status = await db.get_event_reward_status(NEW_YEAR_2027_EVENT_KEY)
         self.assertEqual(status["recipient_count"], 3)
 

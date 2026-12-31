@@ -84,7 +84,7 @@ const COMMANDS_CATALOG = [
     { cmd: '!filter <blur|contour|emboss|bw>', aliases: '!boloc', cat: 'system', catLabel: 'Tiện Ích', desc: 'Áp dụng bộ lọc hình ảnh cho ảnh đính kèm hoặc ảnh được reply.' },
     { cmd: '!ping', aliases: 'Độ trễ', cat: 'system', catLabel: 'Tiện Ích', desc: 'Kiểm tra độ trễ kết nối hiện tại của bot.' },
     { cmd: '!sysinfo', aliases: '!hardware, !status', cat: 'system', catLabel: 'Tiện Ích', desc: 'Xem thông số CPU, RAM, ổ cứng và hệ điều hành máy chủ.' },
-    { cmd: '!newyear2027 / !grantall <số>', aliases: '!tet2027, !phatqua (Chủ)', cat: 'system', catLabel: 'Tiện Ích', desc: 'Xem đếm ngược lì xì Giao Thừa 2027 (+16.000 💎) & phát quà toàn server.' },
+    { cmd: '!newyear2027 [preview] / !grantall <số>', aliases: '!nammoi2027, !phatqua (Chủ)', cat: 'system', catLabel: 'Tiện Ích', desc: 'Xem đếm ngược & thiệp Quà Chúc Mừng Năm Mới 2027 (+16.000 💎) & phát quà toàn server.' },
     { cmd: '!help', aliases: '!trogiup, !h', cat: 'system', catLabel: 'Tiện Ích', desc: 'Mở bảng hướng dẫn tương tác trực tiếp ngay trên Discord.' },
 ];
 
