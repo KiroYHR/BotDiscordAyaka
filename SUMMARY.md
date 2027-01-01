@@ -317,6 +317,8 @@
 
 - **Sự Kiện Chúc Mừng Năm Mới 2027 (`cogs/sys_cog.py`, `data/database.py`):**
   - Bảng `event_rewards` (PostgreSQL RLS) khóa phát quà 1 lần duy nhất; tự động phát **`+16.000 💎` (100 lượt gacha)** cho toàn bộ thành viên thật + user trong DB vào **`00:00 01/01/2027 (UTC+7)`** và gửi thiệp **Chúc Mừng Năm Mới 2027** (thuần năm mới dương lịch) vào `#bản-tin-hiệp-hội-yashiro`. Kèm lệnh chủ bot **`!newyear2027 [preview]`** & **`!grantall <số> [lý do]`**.
+- **Keepalive Render Bằng GitHub Actions (`.github/workflows/keepalive.yml`):**
+  - Chạy `GET https://botdiscordayaka.onrender.com/api/status` mỗi 10 phút (`timeout 60s`, retry 3 lần cách 20s) để tự đánh thức Render khi dính `503 hibernate-wake-error` (khắc phục giới hạn `HEAD` + timeout `30s` của UptimeRobot gói Free).
 
 ---
 
