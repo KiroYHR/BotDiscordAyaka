@@ -190,15 +190,15 @@ def build_idle_thinking_v5(root_offset: tuple[float, float, float] = (0.0, 0.0, 
         bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -2.0 + sh_b)))
         bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0 - sh_b)))
 
-        # Tay trái ôm sát mặt trước giáp ngực ngay phía trên nơ hồng (clr Base [0.27..0.64], Spr [0.29..0.87])
-        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0 + 1.0 * s2, 38.0, -26.0 - 0.8 * s2)))
-        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(18.0 + 1.2 * s2, 124.0, 12.0)))
-        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0 + 1.2 * s1, 8.0, -8.0)))
+        # Tay trái hạ thấp & mở rộng hơn để tách hẳn khỏi khuỷu tay phải (0% xuyên ống tay áo)
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(16.0 + 1.0 * s2, 26.0, -36.0 - 0.8 * s2)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(12.0 + 1.2 * s2, 92.0, 6.0)))
+        bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0 + 1.0 * s1, 6.0, -6.0)))
 
-        # Tay phải thu khuỷu gọn, bàn tay nâng đỡ cằm thanh lịch (clr Base +0.22, Spr +0.20 toàn bộ chu kỳ)
-        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(54.0 + 1.0 * s2, -34.0, 24.0 + 0.8 * s1)))
-        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(48.0 + 1.2 * c1, -114.0, 18.0)))
-        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(50.0 + 1.8 * s1, 20.0 + 1.2 * c1, -10.0 + 1.4 * s2)))
+        # Tay phải nâng cao & đưa ra trước cằm thanh lịch, tách rõ cả X lẫn Z so với tay trái
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(50.0 + 1.0 * s2, -22.0, 26.0 + 0.8 * s1)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(50.0 + 1.2 * c1, -102.0, 14.0)))
+        bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(44.0 + 1.8 * s1, 18.0 + 1.2 * c1, -10.0 + 1.4 * s2)))
 
         if f in (0, 120, 240):
             _add_thinking_fingers(bone_frames, f)
@@ -287,10 +287,10 @@ def build_idle_lady_pose_v6() -> bytes:
         sh_b = 1.4 * s2
         bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -2.0 + sh_b)))
         bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0 - sh_b)))
-        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0 + 1.0 * s2, 20.0, -24.0 - 0.8 * s2)))
-        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(40.0 + 1.0 * s2, -26.0, 22.0 + 0.8 * s2)))
-        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(22.0 + 1.2 * s2, 128.0, 6.0)))
-        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0 + 1.2 * s2, -130.0, -10.0)))
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(20.0 + 1.0 * s2, 16.0, -28.0 - 0.8 * s2)))
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(38.0 + 1.0 * s2, -22.0, 22.0 + 0.8 * s2)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(18.0 + 1.2 * s2, 88.0, 4.0)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(30.0 + 1.2 * s2, -92.0, -8.0)))
         bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0 + 1.0 * s1, 10.0, -8.0)))
         bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0 + 1.0 * s1, -10.0, 10.0)))
         if f in (0, 120, 240):
@@ -347,10 +347,10 @@ def build_happy_v2() -> bytes:
     bone_frames: list = []
     poses = (
         (0, 0.0, 0.0, 0.0, 0.0, (6.0, 0.0, -32.0), (14.0, 10.0, 0.0), (6.0, 0.0, 32.0), (14.0, -10.0, 0.0)),
-        (16, 0.22, -2.5, -2.0, -5.0, (28.0, 28.0, -22.0), (30.0, 118.0, 16.0), (28.0, -28.0, 22.0), (30.0, -118.0, -16.0)),
-        (34, 0.08, 1.0, 2.0, 5.0, (30.0, 28.0, -20.0), (32.0, 120.0, 16.0), (30.0, -28.0, 20.0), (32.0, -120.0, -16.0)),
-        (52, 0.22, -2.0, -2.0, -4.0, (28.0, 28.0, -22.0), (30.0, 118.0, 16.0), (28.0, -28.0, 22.0), (30.0, -118.0, -16.0)),
-        (72, 0.06, 0.0, 0.0, 2.0, (22.0, 20.0, -26.0), (24.0, 80.0, 10.0), (22.0, -20.0, 26.0), (24.0, -80.0, -10.0)),
+        (16, 0.22, -2.5, -2.0, -5.0, (24.0, 10.0, -24.0), (46.0, 54.0, 14.0), (24.0, -10.0, 24.0), (46.0, -54.0, -14.0)),
+        (34, 0.08, 1.0, 2.0, 5.0, (26.0, 10.0, -22.0), (48.0, 56.0, 14.0), (26.0, -10.0, 22.0), (48.0, -56.0, -14.0)),
+        (52, 0.22, -2.0, -2.0, -4.0, (24.0, 10.0, -24.0), (46.0, 54.0, 14.0), (24.0, -10.0, 24.0), (46.0, -54.0, -14.0)),
+        (72, 0.06, 0.0, 0.0, 2.0, (18.0, 8.0, -28.0), (30.0, 36.0, 8.0), (18.0, -8.0, 28.0), (30.0, -36.0, -8.0)),
         (90, 0.0, 0.0, 0.0, 0.0, (6.0, 0.0, -32.0), (14.0, 10.0, 0.0), (6.0, 0.0, 32.0), (14.0, -10.0, 0.0)),
     )
     for f, gy, body_rx, hx, hz, l_arm, l_elb, r_arm, r_elb in poses:
@@ -456,10 +456,10 @@ def build_bow_v2() -> bytes:
         bone_frames.append(("頭", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(h_rx * 0.6, 0.0, 0.0)))
         bone_frames.append(("左肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, -2.0)))
         bone_frames.append(("右肩", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(0.0, 0.0, 2.0)))
-        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0, 20.0, -24.0)))
-        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(40.0, -26.0, 22.0)))
-        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(22.0, 128.0, 6.0)))
-        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(28.0, -130.0, -10.0)))
+        bone_frames.append(("左腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(20.0, 16.0, -28.0)))
+        bone_frames.append(("右腕", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(38.0, -22.0, 22.0)))
+        bone_frames.append(("左ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(18.0, 88.0, 4.0)))
+        bone_frames.append(("右ひじ", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(30.0, -92.0, -8.0)))
         bone_frames.append(("左手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(6.0, 10.0, -8.0)))
         bone_frames.append(("右手首", f, (0.0, 0.0, 0.0), _quat_from_euler_deg(8.0, -10.0, 10.0)))
         if f in (0, 28, 105):
@@ -496,6 +496,109 @@ def build_nod_v1() -> bytes:
     return _pack_vmd("Kamisato Ayaka", bone_frames, morph_frames)
 
 
+def _quat_mul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
+def _quat_rot(q, v):
+    vx, vy, vz = v
+    qx, qy, qz, qw = q
+    tx = 2.0 * (qy * vz - qz * vy)
+    ty = 2.0 * (qz * vx - qx * vz)
+    tz = 2.0 * (qx * vy - qy * vx)
+    return (
+        vx + qw * tx + (qy * tz - qz * ty),
+        vy + qw * ty + (qz * tx - qx * tz),
+        vz + qw * tz + (qx * ty - qy * tx),
+    )
+
+
+def _seg_dist_3d(p1, p2, q1, q2) -> float:
+    """Khoảng cách ngắn nhất giữa 2 đoạn thẳng 3D (p1-p2) và (q1-q2)."""
+    u = (p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2])
+    v = (q2[0] - q1[0], q2[1] - q1[1], q2[2] - q1[2])
+    w = (p1[0] - q1[0], p1[1] - q1[1], p1[2] - q1[2])
+    a = u[0] * u[0] + u[1] * u[1] + u[2] * u[2]
+    b = u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+    c = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+    d = u[0] * w[0] + u[1] * w[1] + u[2] * w[2]
+    e = v[0] * w[0] + v[1] * w[1] + v[2] * w[2]
+    denom = a * c - b * b
+    if denom < 1e-8:
+        sc = 0.0
+        tc = max(0.0, min(1.0, e / c if c > 1e-8 else 0.0))
+    else:
+        sc = max(0.0, min(1.0, (b * e - c * d) / denom))
+        tc = max(0.0, min(1.0, (a * e - b * d) / denom))
+    dx = w[0] + sc * u[0] - tc * v[0]
+    dy = w[1] + sc * u[1] - tc * v[1]
+    dz = w[2] + sc * u[2] - tc * v[2]
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+
+def verify_vmd_arm_clearance(blob: bytes, min_allowed: float = 0.70) -> float:
+    """Kiểm tra Forward Kinematics 3D từ dữ liệu xương thực của KamisatoAyaka.vrm (đơn vị MMD, 1m = 10)."""
+    count = struct.unpack_from("<I", blob, 50)[0]
+    offset = 54
+    tracks: dict[str, dict[int, tuple[float, float, float, float]]] = {}
+    frames: set[int] = set()
+    for _ in range(count):
+        raw_name = blob[offset:offset + 15].split(b"\x00", 1)[0]
+        bname = raw_name.decode("shift_jis", errors="ignore")
+        frame = struct.unpack_from("<I", blob, offset + 15)[0]
+        quat = struct.unpack_from("<ffff", blob, offset + 31)
+        offset += 111
+        if bname in ("左腕", "左ひじ", "右腕", "右ひじ"):
+            tracks.setdefault(bname, {})[frame] = quat
+            frames.add(frame)
+
+    def _get_q(name: str, f: int):
+        d = tracks.get(name) or {}
+        if f in d:
+            return d[f]
+        keys = sorted(d.keys())
+        if not keys:
+            return (0.0, 0.0, 0.0, 1.0)
+        nearest = min(keys, key=lambda k: abs(k - f))
+        return d[nearest]
+
+    # Tỉ lệ xương thực từ KamisatoAyaka.vrm: vai x=±0.966, cánh tay trên=2.14, cẳng tay=1.74 (MMD units)
+    upper_len, fore_len = 2.14, 1.74
+    sh_x = 0.966
+    min_dist = 999.0
+    for f in sorted(frames):
+        lq1 = _get_q("左腕", f)
+        lq2 = _quat_mul(lq1, _get_q("左ひじ", f))
+        rq1 = _get_q("右腕", f)
+        rq2 = _quat_mul(rq1, _get_q("右ひじ", f))
+
+        l_sh = (sh_x, 0.0, 0.0)
+        l_u = _quat_rot(lq1, (upper_len, 0.0, 0.0))
+        l_el = (l_sh[0] + l_u[0], l_sh[1] + l_u[1], l_sh[2] + l_u[2])
+        l_f = _quat_rot(lq2, (fore_len, 0.0, 0.0))
+        l_ha = (l_el[0] + l_f[0], l_el[1] + l_f[1], l_el[2] + l_f[2])
+
+        r_sh = (-sh_x, 0.0, 0.0)
+        r_u = _quat_rot(rq1, (-upper_len, 0.0, 0.0))
+        r_el = (r_sh[0] + r_u[0], r_sh[1] + r_u[1], r_sh[2] + r_u[2])
+        r_f = _quat_rot(rq2, (-fore_len, 0.0, 0.0))
+        r_ha = (r_el[0] + r_f[0], r_el[1] + r_f[1], r_el[2] + r_f[2])
+
+        dist = _seg_dist_3d(l_el, l_ha, r_el, r_ha)
+        if dist < min_dist:
+            min_dist = dist
+    if min_dist < min_allowed:
+        raise AssertionError(f"Arm clearance too tight: min_dist={min_dist:.3f} < {min_allowed}")
+    return min_dist
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     # Xóa các file cũ để người dùng không chọn nhầm bản lỗi/cache cũ trong IndexedDB
@@ -506,14 +609,19 @@ def main() -> None:
         "Ayaka_Wave_Hello.vmd",
         "Ayaka_Thinking_v3.vmd",
         "Ayaka_Thinking_v4.vmd",
+        "Ayaka_Thinking_v5.vmd",
+        "Ayaka_Thinking_HalfBody_v1.vmd",
         "Ayaka_LadyPose_v3.vmd",
         "Ayaka_LadyPose_v4.vmd",
         "Ayaka_LadyPose_v5.vmd",
+        "Ayaka_LadyPose_v6.vmd",
         "Ayaka_Gentle_v3.vmd",
         "Ayaka_Wave_v3.vmd",
         "Ayaka_Happy_v1.vmd",
+        "Ayaka_Happy_v2.vmd",
         "Ayaka_Curious_v1.vmd",
         "Ayaka_Bow_v1.vmd",
+        "Ayaka_Bow_v2.vmd",
     ):
         old_path = OUT_DIR / old_name
         if old_path.exists():
@@ -521,21 +629,22 @@ def main() -> None:
             print(f"Removed old {old_path.name}")
 
     outputs = {
-        "Ayaka_Thinking_v5.vmd": build_idle_thinking_v5(),
-        "Ayaka_Thinking_HalfBody_v1.vmd": build_idle_thinking_halfbody_v1(),
-        "Ayaka_LadyPose_v6.vmd": build_idle_lady_pose_v6(),
+        "Ayaka_Thinking_v6.vmd": build_idle_thinking_v5(),
+        "Ayaka_Thinking_HalfBody_v2.vmd": build_idle_thinking_halfbody_v1(),
+        "Ayaka_LadyPose_v7.vmd": build_idle_lady_pose_v6(),
         "Ayaka_Gentle_v4.vmd": build_idle_gentle_v4(),
         "Ayaka_Wave_v4.vmd": build_wave_v4(),
-        "Ayaka_Happy_v2.vmd": build_happy_v2(),
+        "Ayaka_Happy_v3.vmd": build_happy_v2(),
         "Ayaka_Curious_v2.vmd": build_curious_v2(),
         "Ayaka_Surprised_v1.vmd": build_surprised_v1(),
-        "Ayaka_Bow_v2.vmd": build_bow_v2(),
+        "Ayaka_Bow_v3.vmd": build_bow_v2(),
         "Ayaka_Nod_v1.vmd": build_nod_v1(),
     }
     for fname, blob in outputs.items():
+        min_d = verify_vmd_arm_clearance(blob, min_allowed=0.70)
         path = OUT_DIR / fname
         path.write_bytes(blob)
-        print(f"Generated {path.name} ({len(blob)} bytes)")
+        print(f"Generated {path.name} ({len(blob)} bytes, min_arm_dist={min_d:.3f})")
 
 
 if __name__ == "__main__":

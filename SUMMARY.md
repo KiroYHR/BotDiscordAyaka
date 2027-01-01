@@ -319,6 +319,10 @@
   - Bảng `event_rewards` (PostgreSQL RLS) khóa phát quà 1 lần duy nhất; tự động phát **`+16.000 💎` (100 lượt gacha)** cho toàn bộ thành viên thật + user trong DB vào **`00:00 01/01/2027 (UTC+7)`** và gửi thiệp **Chúc Mừng Năm Mới 2027** (thuần năm mới dương lịch) vào `#bản-tin-hiệp-hội-yashiro`. Kèm lệnh chủ bot **`!newyear2027 [preview]`** & **`!grantall <số> [lý do]`**.
 - **Keepalive Render Bằng GitHub Actions (`.github/workflows/keepalive.yml`):**
   - Chạy `GET https://botdiscordayaka.onrender.com/api/status` mỗi 10 phút (`timeout 60s`, retry 3 lần cách 20s) để tự đánh thức Render khi dính `503 hibernate-wake-error` (khắc phục giới hạn `HEAD` + timeout `30s` của UptimeRobot gói Free).
+- **AstralAyaka Desktop, Chống Chèn Tay VMD & Nâng Cấp Sinh Tồn Minecraft:**
+  - App **`E:\DuAnCaNhan\AstralAyaka`** (`.NET 10 WPF + WebView2 + React 19 + Three.js + @pixiv/three-vrm`): thay thế hoàn toàn AIRI Desktop, mã hóa API key bằng Windows DPAPI, sẵn cổng `127.0.0.1:48730` chờ nối `AstralLink` mobile.
+  - Sửa chèn tay trên `companion/generate_ayaka_vmd.py` kèm bộ kiểm tra khoảng hở 3D Forward Kinematics (`Ayaka_Thinking_v6`, `Ayaka_Thinking_HalfBody_v2`, `Ayaka_LadyPose_v7`, `Ayaka_Bow_v3`, `Ayaka_Happy_v3`).
+  - Nâng cấp sinh tồn Minecraft cục bộ tại `E:\DuAnCaNhan\Minecraft\airi-minecraft` (`autoGearUp`, `equipBestGear`, `smartSmelt`, `stashValuables`, bodyguard rút lui khi máu thấp).
 
 ---
 
