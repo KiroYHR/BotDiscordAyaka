@@ -74,6 +74,7 @@ AIRI_MODELS: list[dict[str, Any]] = [
 ]
 
 _URL_RE = re.compile(r"https?://\S+", flags=re.IGNORECASE)
+_SPECIAL_TAG_RE = re.compile(r"<\|.*?\|>", flags=re.DOTALL)
 _DISCORD_MENTION_RE = re.compile(r"<(?:@!?|#|@&)\d+>")
 _DISCORD_TS_RE = re.compile(r"<t:\d+(?::[A-Za-z])?>")
 _MARKDOWN_NOISE_RE = re.compile(r"[*_`~#>]+")
@@ -160,7 +161,8 @@ def clean_text_for_tts(text: str, max_chars: int = 800) -> str:
     """Dọn markdown, link URL và tag Discord để TTS đọc tự nhiên, mượt tai."""
     if not text:
         return ""
-    cleaned = _URL_RE.sub("", text)
+    cleaned = _SPECIAL_TAG_RE.sub("", text)
+    cleaned = _URL_RE.sub("", cleaned)
     cleaned = _DISCORD_TS_RE.sub("", cleaned)
     cleaned = _DISCORD_MENTION_RE.sub("", cleaned)
     cleaned = cleaned.replace("•", ". ")

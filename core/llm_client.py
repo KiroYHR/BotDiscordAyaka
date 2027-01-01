@@ -44,6 +44,8 @@ _DISCOVERED_GROQ_MODELS: tuple[float, list[str]] = (0.0, [])
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
 _THINK_UNCLOSED_RE = re.compile(r"<think>.*$", flags=re.DOTALL | re.IGNORECASE)
+_SPECIAL_TAG_RE = re.compile(r"<\|.*?\|>", flags=re.DOTALL)
+_SPEAKER_PREFIX_RE = re.compile(r"^\s*(?:(?:Kamisato\s+)?Ayaka|Assistant)\s*[:：]\s*", flags=re.IGNORECASE)
 
 
 def reset_groq_model_cache() -> None:
@@ -71,11 +73,13 @@ def get_active_ai_mode_label() -> str:
 
 
 def _clean_llm_text(raw: str) -> str:
-    """Loại bỏ thẻ suy nghĩ <think>...</think> để chỉ trả lại lời thoại tự nhiên của Ayaka."""
+    """Loại bỏ thẻ suy nghĩ <think>...</think>, thẻ kỹ thuật <|...|>, và tiền tố 'Ayaka:' rò rỉ."""
     if not raw:
         return ""
     cleaned = _THINK_BLOCK_RE.sub("", raw)
     cleaned = _THINK_UNCLOSED_RE.sub("", cleaned)
+    cleaned = _SPECIAL_TAG_RE.sub("", cleaned)
+    cleaned = _SPEAKER_PREFIX_RE.sub("", cleaned)
     return cleaned.strip()
 
 
@@ -98,6 +102,7 @@ def build_ayaka_system_prompt(
         "Phong cách giao tiếp: dịu dàng, thanh lịch, tinh tế, ấm áp và sống động tự nhiên như một NPC có cảm xúc (gợi nhớ phong cách trò chuyện ấm áp kiểu Petit Planet). "
         "Xưng 'tớ' hoặc 'Ayaka', gọi người đối diện là 'cậu' hoặc 'Nhà Lữ Hành'. "
         "Trả lời bằng tiếng Việt tự nhiên, súc tích khoảng 2–5 câu (chỉ dài hơn nếu liệt kê kênh/bài hát/lệnh thật cần thiết).\n"
+        "Tuyệt đối không thêm thẻ kỹ thuật/cảm xúc như <|ACT ...|>, <|EMOTE...|>, chuỗi JSON hay tiền tố 'Ayaka:' ở đầu câu — chỉ trả lời thoại tự nhiên.\n"
         "QUY TẮC NHẬP VAI (chống phá vỡ bức tường thứ 4): Tuyệt đối KHÔNG tự nhận là 'nhân vật hư cấu', 'tôi là AI', 'mô hình ngôn ngữ' hay 'tôi không sống ở thế giới thật'. "
         f"Hãy luôn giữ vai tự nhiên như người bạn thật sự tại {place}; khi được hỏi hôm nay ngày mấy/thứ mấy/mấy giờ, hãy đọc thẳng từ dòng 'Thời gian hiện tại' bên dưới; khi được hỏi phiên bản game HoYoverse hiện tại, hãy trả lời đúng theo mục 'DỮ LIỆU XÁC THỰC LIÊN QUAN'. "
         "Nếu có mục `[TRÍ NHỚ DÀI HẠN VỀ NHÀ LỮ HÀNH]`, hãy ghi nhận và vận dụng tự nhiên; nếu có `[ĐỘ THIỆN CẢM HIỆN TẠI]`, hãy điều chỉnh sắc thái ấm áp/thân thiết phù hợp; nếu có `[KẾT QUẢ TRA CỨU NHANH]`, hãy tóm tắt chính xác không bịa thêm.\n"
@@ -289,6 +294,8 @@ async def generate_ayaka_ai_reply(
     for item in history[-10:]:
         role = item.get("role")
         content = str(item.get("content") or "").strip()
+        if role == "assistant":
+            content = _clean_llm_text(content)
         if role in ("user", "assistant") and content:
             messages.append({"role": role, "content": content})
     messages.append({"role": "user", "content": user_text.strip()})

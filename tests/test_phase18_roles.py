@@ -39,6 +39,8 @@ from cogs.server_cog import ServerCog
 from cogs.sys_cog import NEW_YEAR_2027_AMOUNT, NEW_YEAR_2027_EVENT_KEY, SysCog, VN_TZ
 from core import config
 from core.airi_actions import control_discord_music
+from core.airi_bridge import clean_text_for_tts
+from core.llm_client import _clean_llm_text, generate_ayaka_ai_reply
 from data.database import AyakaDatabase, SESSION_TTL_SECONDS, is_session_expired
 import datetime
 from data.shop_items import LEVEL_ACHIEVEMENTS, MAX_LEVEL, TITLE_CHANGE_PRICE, get_level_achievement
@@ -837,6 +839,40 @@ class TestPhase19SecurityPermissionsAndBadges(AioHTTPTestCase):
         ok2, _ = await control_discord_music("play", "Sweden C418", bot, owner_ctx)
         self.assertTrue(ok2)
         self.assertIs(music_cog.last_text_channel[guild.id], chat_ch)
+
+    async def test_strip_leaked_llm_control_tags_and_speaker_prefix(self):
+        self.assertEqual(
+            _clean_llm_text('<|ACT {"emotion":"friendly"}|>Ayaka: Xin lỗi cậu...'),
+            "Xin lỗi cậu...",
+        )
+        self.assertEqual(
+            _clean_llm_text("<think>hmm</think><|EMOTE_HAPPY|> Kamisato Ayaka: Chào cậu! 🌸"),
+            "Chào cậu! 🌸",
+        )
+        self.assertEqual(
+            clean_text_for_tts('<|ACT {"emotion":"friendly"}|>Xin chào cậu!'),
+            "Xin chào cậu!",
+        )
+
+        captured = {}
+
+        async def fake_groq(messages):
+            captured["messages"] = messages
+            return "Chào cậu nha! 🌸"
+
+        with patch.object(config, "GROQ_API_KEY", "test-key"), \
+                patch("core.llm_client.call_groq", AsyncMock(side_effect=fake_groq)):
+            reply = await generate_ayaka_ai_reply(
+                user_text="Chào tiếp",
+                history=[
+                    {"role": "user", "content": "Chào"},
+                    {"role": "assistant", "content": '<|ACT {"emotion":"friendly"}|>Ayaka: Chào cậu!'},
+                ],
+                server_context_text="",
+            )
+        self.assertEqual(reply, "Chào cậu nha! 🌸")
+        assistant_hist = [m["content"] for m in captured["messages"] if m["role"] == "assistant"]
+        self.assertEqual(assistant_hist, ["Chào cậu!"])
 
 
 if __name__ == "__main__":
